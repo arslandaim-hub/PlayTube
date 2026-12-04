@@ -20,6 +20,7 @@ sealed interface Destination {
         is SubscriptionsList -> "SubscriptionsList"
         is Downloads -> "Downloads"
         is Channel -> "Channel"
+        is Shorts -> "Shorts"
         is Player -> "Player"
         is Playlist -> "Playlist"
         is Onboarding -> "Onboarding"
@@ -45,6 +46,7 @@ sealed interface Destination {
     @Serializable data object SubscriptionsList : Destination
     @Serializable data object Downloads : Destination
     @Serializable data class Channel(val channelUrl: String) : Destination
+    @Serializable data class Shorts(val videoId: String) : Destination
     @Serializable data class Player(
         val videoId: String,
         val title: String? = null,

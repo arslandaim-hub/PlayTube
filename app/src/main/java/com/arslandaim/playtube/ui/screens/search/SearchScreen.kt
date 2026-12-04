@@ -79,6 +79,7 @@ fun SearchScreen(
 ) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchSort by viewModel.searchSort.collectAsStateWithLifecycle()
+    val searchTypeFilter by viewModel.searchTypeFilter.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
@@ -100,6 +101,7 @@ fun SearchScreen(
     SearchContent(
         searchQuery = searchQuery,
         searchSort = searchSort,
+        searchTypeFilter = searchTypeFilter,
         uiState = uiState,
         suggestions = suggestions,
         searchHistory = searchHistory,
@@ -117,6 +119,7 @@ fun SearchScreen(
         snackbarMessage = viewModel.snackbarMessage,
         onQueryChange = viewModel::onQueryChange,
         onSortChange = viewModel::onSortChange,
+        onTypeFilterChange = viewModel::onTypeFilterChange,
         onToggleGrid = viewModel::toggleGridView,
         onSearch = { rawQuery ->
             val query = rawQuery.trim()
@@ -177,6 +180,7 @@ fun SearchScreen(
 private fun SearchContent(
     searchQuery: String,
     searchSort: SearchSort,
+    searchTypeFilter: SearchTypeFilter,
     uiState: SearchUiState,
     suggestions: List<String>,
     searchHistory: List<com.arslandaim.playtube.data.local.SearchHistoryEntity>,
@@ -194,6 +198,7 @@ private fun SearchContent(
     snackbarMessage: SharedFlow<String>,
     onQueryChange: (String) -> Unit,
     onSortChange: (SearchSort) -> Unit,
+    onTypeFilterChange: (SearchTypeFilter) -> Unit,
     onToggleGrid: () -> Unit,
     onSearch: (String) -> Unit,
     onLoadMore: () -> Unit,
@@ -337,6 +342,31 @@ private fun SearchContent(
                                             tint = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
+                                }
+
+                                // Type Filter Chips (#33)
+                                SearchTypeFilter.entries.forEach { type ->
+                                    val isSelected = searchTypeFilter == type
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { onTypeFilterChange(type) },
+                                        label = {
+                                            Text(
+                                                text = type.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
+                                            )
+                                        },
+                                        shape = CircleShape,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        ),
+                                        border = null,
+                                        modifier = Modifier.height(32.dp)
+                                    )
                                 }
 
                                 SearchSort.entries.forEach { sort ->
@@ -691,6 +721,7 @@ private fun SearchItemRenderer(
                         uploader = video.uploaderName,
                         thumbnailUrl = video.thumbnailUrl,
                         duration = video.duration,
+                        isShort = video.isShort,
                         viewCount = video.viewCount,
                         uploadDate = video.uploadDate,
                         watchProgress = video.watchProgress,

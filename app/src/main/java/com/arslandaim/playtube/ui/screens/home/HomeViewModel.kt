@@ -106,7 +106,7 @@ class HomeViewModel @Inject constructor(
             libraryRepository.getCachedFeed("home_all").collect { cache ->
                 val currentCategory = _internalState.value.selectedCategory
                 if (cache != null && _internalState.value.trendingVideos.isEmpty() && currentCategory.equals("All", ignoreCase = true)) {
-                    val cleanCached = cache.videos.filter { !VideoUtils.isShort(it) }
+                    val cleanCached = cache.videos
                     _internalState.update { it.copy(trendingVideos = cleanCached, isTrendingLoading = false) }
                     playbackPrefetcher.prefetchViewport(cleanCached.map { it.id })
                 }
@@ -182,8 +182,7 @@ class HomeViewModel @Inject constructor(
                                     video.uploaderName in blacklistedIds || 
                                     (video.uploaderUrl != null && video.uploaderUrl in blacklistedIds)
                 val isAi = isBlockAiEnabled && AiContentDetector.isAiContent(video)
-                val isShort = VideoUtils.isShort(video)
-                !isBlacklisted && !isAi && !isShort
+                !isBlacklisted && !isAi
             }
 
             _internalState.update { 
@@ -218,8 +217,7 @@ class HomeViewModel @Inject constructor(
                                     video.uploaderName in blacklistedIds || 
                                     (video.uploaderUrl != null && video.uploaderUrl in blacklistedIds)
                 val isAi = isBlockAiEnabled && AiContentDetector.isAiContent(video)
-                val isShort = VideoUtils.isShort(video)
-                !isBlacklisted && !isAi && !isShort
+                !isBlacklisted && !isAi
             }
 
             _internalState.update { 
@@ -286,8 +284,7 @@ class HomeViewModel @Inject constructor(
                                     video.uploaderName in blacklistedIds || 
                                     (video.uploaderUrl != null && video.uploaderUrl in blacklistedIds)
                 val isAi = isBlockAiEnabled && AiContentDetector.isAiContent(video)
-                val isShort = VideoUtils.isShort(video)
-                !isBlacklisted && !isAi && !isShort
+                !isBlacklisted && !isAi
             }
 
             _internalState.update { 
@@ -332,8 +329,7 @@ class HomeViewModel @Inject constructor(
                                                         video.uploaderName in blacklistedIds || 
                                                         (video.uploaderUrl != null && video.uploaderUrl in blacklistedIds)
                                     val isAi = isBlockAiEnabled && AiContentDetector.isAiContent(video)
-                                    val isShort = VideoUtils.isShort(video)
-                                    !isBlacklisted && !isAi && !isShort
+                                    !isBlacklisted && !isAi
                                 }
                                 _internalState.update { state ->
                                     state.copy(
@@ -381,8 +377,7 @@ class HomeViewModel @Inject constructor(
                                                 video.uploaderName in blacklistedIds || 
                                                 (video.uploaderUrl != null && video.uploaderUrl in blacklistedIds)
                             val isAi = isBlockAiEnabled && AiContentDetector.isAiContent(video)
-                            val isShort = VideoUtils.isShort(video)
-                            !isBlacklisted && !isAi && !isShort
+                            !isBlacklisted && !isAi
                         }
 
                         _internalState.update { state ->

@@ -115,7 +115,6 @@ class GetRecommendationsUseCase @Inject constructor(
                 if (video.uploaderName in blacklistedIds) return false
                 if (video.uploaderUrl != null && video.uploaderUrl in blacklistedIds) return false
                 if (isBlockAiEnabled && AiContentDetector.isAiContent(video)) return false
-                if (VideoUtils.isShort(video)) return false
                 return true
             }
             

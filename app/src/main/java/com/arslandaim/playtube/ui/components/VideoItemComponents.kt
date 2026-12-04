@@ -627,8 +627,26 @@ fun VideoItemRow(
                     )
             )
             
-            // Frosted Glass Pill Duration Badge
-            if (video.duration > 0) {
+            // Frosted Glass Pill Duration Badge or Shorts Badge
+            if (video.isShort) {
+                Surface(
+                    color = Color(0xFFFF0033),
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = "Shorts",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            } else if (video.duration > 0) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.70f),
                     shape = CircleShape,

@@ -56,6 +56,14 @@ fun NavGraph(
     val libraryViewModel: LibraryViewModel = hiltViewModel(activity)
     val mainViewModel: MainViewModel = hiltViewModel(activity)
 
+    val handleVideoClick: (com.arslandaim.playtube.domain.model.VideoItem) -> Unit = { video ->
+        if (video.isShort) {
+            navController.navigate(Destination.Shorts(video.id))
+        } else {
+            playerViewModel.loadVideo(video)
+        }
+    }
+
     val springSpec = spring<Float>(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMediumLow
@@ -122,9 +130,7 @@ fun NavGraph(
                 viewModel = viewModel,
                 libraryViewModel = libraryViewModel,
                 onBarsVisibilityChange = onBarsVisibilityChange,
-                onVideoClick = { video ->
-                    playerViewModel.loadVideo(video)
-                },
+                onVideoClick = handleVideoClick,
                 onChannelClick = { channelUrl: String ->
                     navController.navigate(Destination.Channel(channelUrl))
                 },
@@ -144,9 +150,7 @@ fun NavGraph(
                 viewModel = viewModel,
                 libraryViewModel = libraryViewModel,
                 onBarsVisibilityChange = onBarsVisibilityChange,
-                onVideoClick = { video ->
-                    playerViewModel.loadVideo(video)
-                },
+                onVideoClick = handleVideoClick,
                 onChannelClick = { channelUrl: String ->
                     navController.navigate(Destination.Channel(channelUrl))
                 },
@@ -180,9 +184,7 @@ fun NavGraph(
             LibraryScreen(
                 viewModel = libraryViewModel,
                 onBarsVisibilityChange = onBarsVisibilityChange,
-                onVideoClick = { video ->
-                    playerViewModel.loadVideo(video)
-                },
+                onVideoClick = handleVideoClick,
                 onAddToPlaylistClick = { video ->
                     mainViewModel.showPlaylistSelection(video)
                 },
@@ -202,9 +204,7 @@ fun NavGraph(
                 viewModel = libraryViewModel,
                 onBarsVisibilityChange = onBarsVisibilityChange,
                 onBack = { navController.popBackStack() },
-                onVideoClick = { video ->
-                    playerViewModel.loadVideo(video)
-                },
+                onVideoClick = handleVideoClick,
                 onAddToPlaylistClick = { video ->
                     mainViewModel.showPlaylistSelection(video)
                 }
@@ -251,9 +251,7 @@ fun NavGraph(
                 historyViewModel = libraryViewModel,
                 onBarsVisibilityChange = onBarsVisibilityChange,
                 onBack = { navController.popBackStack() },
-                onVideoClick = { video ->
-                    playerViewModel.loadVideo(video)
-                },
+                onVideoClick = handleVideoClick,
                 onAddToPlaylistClick = { video ->
                     mainViewModel.showPlaylistSelection(video)
                 },
@@ -278,9 +276,7 @@ fun NavGraph(
                     }
                 },
                 onBack = { navController.popBackStack() },
-                onVideoClick = { video ->
-                    playerViewModel.loadVideo(video)
-                },
+                onVideoClick = handleVideoClick,
                 onAddToPlaylistClick = { video ->
                     mainViewModel.showPlaylistSelection(video)
                 },
@@ -355,9 +351,7 @@ fun NavGraph(
                 updateViewModel = updateViewModel,
                 libraryViewModel = libraryViewModel,
                 onBarsVisibilityChange = onBarsVisibilityChange,
-                onVideoClick = { video ->
-                    playerViewModel.loadVideo(video)
-                },
+                onVideoClick = handleVideoClick,
                 onAddToPlaylistClick = { video ->
                     mainViewModel.showPlaylistSelection(video)
                 },
@@ -378,6 +372,19 @@ fun NavGraph(
                     }
                 },
                 onBack = { navController.popBackStack() }
+            )
+        }
+        composable<Destination.Shorts> { backStackEntry ->
+            val route: Destination.Shorts = backStackEntry.toRoute()
+            val viewModel: com.arslandaim.playtube.ui.screens.shorts.ShortsViewModel = hiltViewModel()
+            com.arslandaim.playtube.ui.screens.shorts.ShortsScreen(
+                initialVideoId = route.videoId,
+                viewModel = viewModel,
+                playerViewModel = playerViewModel,
+                onBack = { navController.popBackStack() },
+                onChannelClick = { channelUrl ->
+                    navController.navigate(Destination.Channel(channelUrl))
+                }
             )
         }
         composable<Destination.Onboarding> {

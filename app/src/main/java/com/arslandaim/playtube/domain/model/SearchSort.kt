@@ -27,3 +27,10 @@ enum class DurationFilter(val label: String, val value: String) {
     MEDIUM("Medium (4 - 20 min)", "medium"),
     LONG("Long (> 20 min)", "long")
 }
+
+enum class SearchTypeFilter(val label: String, val value: String) {
+    ALL("All", "all"),
+    VIDEOS("Videos", "videos"),
+    CHANNELS("Channels", "channels"),
+    PLAYLISTS("Playlists & Albums", "playlists")
+}

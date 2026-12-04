@@ -12,6 +12,7 @@ import com.arslandaim.playtube.domain.model.SearchItem
 import com.arslandaim.playtube.domain.model.PlaylistItem
 import com.arslandaim.playtube.domain.model.UploadDateFilter
 import com.arslandaim.playtube.domain.model.DurationFilter
+import com.arslandaim.playtube.domain.model.SearchTypeFilter
 import com.arslandaim.playtube.domain.repository.SearchRepository
 import com.arslandaim.playtube.data.network.NewPipeInitializer
 import com.arslandaim.playtube.utils.Constants
@@ -33,7 +34,8 @@ class SearchRepositoryImpl @Inject constructor(
         query: String,
         sort: SearchSort,
         uploadDate: UploadDateFilter,
-        duration: DurationFilter
+        duration: DurationFilter,
+        type: SearchTypeFilter
     ): PaginatedList<SearchItem> {
         initializer.ensureInitialized()
         return withContext(Dispatchers.IO) {
@@ -44,7 +46,9 @@ class SearchRepositoryImpl @Inject constructor(
                 val contentFilters = mutableListOf<String>()
                 
                 // Base filter
-                if (sort == SearchSort.UPLOAD_DATE) {
+                if (type != SearchTypeFilter.ALL) {
+                    contentFilters.add(type.value)
+                } else if (sort == SearchSort.UPLOAD_DATE) {
                     contentFilters.add("videos")
                 } else {
                     contentFilters.add("all")
@@ -108,6 +112,7 @@ class SearchRepositoryImpl @Inject constructor(
         sort: SearchSort,
         uploadDate: UploadDateFilter,
         duration: DurationFilter,
+        type: SearchTypeFilter,
         page: Page
     ): PaginatedList<SearchItem> {
         initializer.ensureInitialized()
@@ -118,7 +123,9 @@ class SearchRepositoryImpl @Inject constructor(
                 val sortFilter = sort.value
                 val contentFilters = mutableListOf<String>()
                 
-                if (sort == SearchSort.UPLOAD_DATE) {
+                if (type != SearchTypeFilter.ALL) {
+                    contentFilters.add(type.value)
+                } else if (sort == SearchSort.UPLOAD_DATE) {
                     contentFilters.add("videos")
                 } else {
                     contentFilters.add("all")
