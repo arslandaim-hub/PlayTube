@@ -139,7 +139,8 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onVideoClick: (VideoItem) -> Unit,
     onChannelClick: (String) -> Unit,
-    onAddToPlaylistClick: (VideoItem) -> Unit
+    onAddToPlaylistClick: (VideoItem) -> Unit,
+    onOpenAsShort: ((String) -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
@@ -258,6 +259,7 @@ fun PlayerScreen(
             onVideoClick = onVideoClick,
             onChannelClick = onChannelClick,
             onAddToPlaylistClick = onAddToPlaylistClick,
+            onOpenAsShort = onOpenAsShort,
             onRetry = { viewModel.currentVideoItem?.let { viewModel.loadVideo(it) } },
             repeatMode = repeatMode,
             onRepeatClick = viewModel::cycleRepeatMode,
@@ -363,6 +365,7 @@ private fun PlayerContent(
     onVideoClick: (VideoItem) -> Unit,
     onChannelClick: (String) -> Unit,
     onAddToPlaylistClick: (VideoItem) -> Unit,
+    onOpenAsShort: ((String) -> Unit)? = null,
     onRetry: () -> Unit,
     repeatMode: RepeatMode,
     onRepeatClick: () -> Unit,
@@ -1371,6 +1374,7 @@ private fun PlayerContent(
                                         onShareClick = onShareVideo,
                                         onRepeatClick = onRepeatClick,
                                         onToggleAudioOnly = { onSetAudioOnlyMode(!isAudioOnlyMode) },
+                                        onOpenAsShort = if (onOpenAsShort != null) { { onOpenAsShort(videoId) } } else null,
                                         onChannelClick = onChannelClick,
                                         onCommentsClick = { showCommentsSheet = true }
                                     )

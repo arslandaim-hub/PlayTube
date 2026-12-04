@@ -223,7 +223,11 @@ fun PlayerOverlay(
                     onBack = safeMinimize,
                     onVideoClick = onVideoClick,
                     onChannelClick = onChannelClick,
-                    onAddToPlaylistClick = onAddToPlaylistClick
+                    onAddToPlaylistClick = onAddToPlaylistClick,
+                    onOpenAsShort = { vId ->
+                        safeMinimize()
+                        navController?.navigate(com.arslandaim.playtube.ui.navigation.Destination.Shorts(vId))
+                    }
                 )
             }
         } else {

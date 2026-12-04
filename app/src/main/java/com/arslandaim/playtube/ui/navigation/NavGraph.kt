@@ -57,7 +57,7 @@ fun NavGraph(
     val mainViewModel: MainViewModel = hiltViewModel(activity)
 
     val handleVideoClick: (com.arslandaim.playtube.domain.model.VideoItem) -> Unit = { video ->
-        if (video.isShort) {
+        if (video.isShort || VideoUtils.isShort(video)) {
             navController.navigate(Destination.Shorts(video.id))
         } else {
             playerViewModel.loadVideo(video)

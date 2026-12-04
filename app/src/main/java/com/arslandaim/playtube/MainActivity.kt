@@ -658,6 +658,7 @@ class MainActivity : AppCompatActivity() {
 fun PlayTubeBottomBar(navController: androidx.navigation.NavHostController) {
     val items = listOf(
         Triple(Destination.Home, Icons.Default.Home, stringResource(R.string.tab_for_you)),
+        Triple(Destination.Shorts(), Icons.Default.PlayCircle, "Shorts"),
         Triple(Destination.Subscriptions, Icons.Default.Subscriptions, stringResource(R.string.subscriptions)),
         Triple(Destination.Search(""), Icons.Default.Search, stringResource(R.string.search)),
         Triple(Destination.Library, Icons.Default.LibraryMusic, stringResource(R.string.library))

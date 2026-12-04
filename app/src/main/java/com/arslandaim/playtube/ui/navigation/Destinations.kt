@@ -46,7 +46,9 @@ sealed interface Destination {
     @Serializable data object SubscriptionsList : Destination
     @Serializable data object Downloads : Destination
     @Serializable data class Channel(val channelUrl: String) : Destination
-    @Serializable data class Shorts(val videoId: String) : Destination
+    @Serializable data class Shorts(val videoId: String = "") : Destination {
+        override val isTopLevel: Boolean get() = true
+    }
     @Serializable data class Player(
         val videoId: String,
         val title: String? = null,

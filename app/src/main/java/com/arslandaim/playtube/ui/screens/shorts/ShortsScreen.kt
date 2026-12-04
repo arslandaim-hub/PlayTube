@@ -257,7 +257,7 @@ private fun ShortPageItem(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 80.dp, bottom = 24.dp)
+                .padding(start = 16.dp, end = 80.dp, bottom = 90.dp)
         ) {
             if (video.uploaderName.isNotBlank()) {
                 Row(
@@ -301,7 +301,7 @@ private fun ShortPageItem(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = 24.dp),
+                .padding(end = 16.dp, bottom = 90.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {

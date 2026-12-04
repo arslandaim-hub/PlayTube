@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Share
@@ -90,6 +91,7 @@ fun UnifiedMetadataHub(
     onShareClick: () -> Unit,
     onRepeatClick: () -> Unit,
     onToggleAudioOnly: () -> Unit = {},
+    onOpenAsShort: (() -> Unit)? = null,
     onChannelClick: (String) -> Unit,
     onCommentsClick: () -> Unit
 ) {
@@ -134,7 +136,8 @@ fun UnifiedMetadataHub(
             onDownloadClick = onDownloadClick,
             onShareClick = onShareClick,
             onRepeatClick = onRepeatClick,
-            onToggleAudioOnly = onToggleAudioOnly
+            onToggleAudioOnly = onToggleAudioOnly,
+            onOpenAsShort = onOpenAsShort
         )
         
         Spacer(modifier = Modifier.height(10.dp))
@@ -404,7 +407,8 @@ fun PlayerActionRow(
     onDownloadClick: () -> Unit,
     onShareClick: () -> Unit,
     onRepeatClick: () -> Unit,
-    onToggleAudioOnly: () -> Unit = {}
+    onToggleAudioOnly: () -> Unit = {},
+    onOpenAsShort: (() -> Unit)? = null
 ) {
     val hideLikes = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideLikeCounts
     val defaultLikeText = if (isFavorite) stringResource(R.string.liked) else stringResource(R.string.like)
@@ -430,6 +434,15 @@ fun PlayerActionRow(
             active = isAudioOnlyMode,
             onClick = onToggleAudioOnly
         )
+
+        if (onOpenAsShort != null) {
+            PlayerActionPill(
+                icon = Icons.Default.PlayArrow,
+                label = "Shorts",
+                active = false,
+                onClick = onOpenAsShort
+            )
+        }
         
         PlayerActionPill(
             icon = if (repeatMode == RepeatMode.REPEAT_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,

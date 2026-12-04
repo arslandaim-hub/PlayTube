@@ -29,44 +29,61 @@ class ShortsViewModel @Inject constructor(
     private val loadedSeeds = mutableSetOf<String>()
 
     fun initShorts(initialVideoId: String) {
-        if (loadedSeeds.contains(initialVideoId)) return
-        loadedSeeds.add(initialVideoId)
+        if (initialVideoId.isNotBlank()) {
+            if (loadedSeeds.contains(initialVideoId)) return
+            loadedSeeds.add(initialVideoId)
 
-        // Seed with initial item
-        val initialItem = VideoItem(
-            id = initialVideoId,
-            title = "Loading...",
-            thumbnailUrl = VideoUtils.getThumbnailForList(initialVideoId),
-            uploaderName = "",
-            uploaderUrl = null,
-            viewCount = 0,
-            uploadDate = null,
-            duration = 0,
-            isShort = true
-        )
-        _shorts.value = listOf(initialItem)
+            // Seed with initial item
+            val initialItem = VideoItem(
+                id = initialVideoId,
+                title = "Loading...",
+                thumbnailUrl = VideoUtils.getThumbnailForList(initialVideoId),
+                uploaderName = "",
+                uploaderUrl = null,
+                viewCount = 0,
+                uploadDate = null,
+                duration = 0,
+                isShort = true
+            )
+            _shorts.value = listOf(initialItem)
 
-        // Discover more Shorts asynchronously
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val bundle = videoRepository.getStreamBundle(initialVideoId)
-                val relatedShorts = bundle.relatedVideos.filter { VideoUtils.isShort(it) }
-                if (relatedShorts.isNotEmpty()) {
-                    _shorts.value = (_shorts.value + relatedShorts).distinctBy { it.id }
-                } else {
-                    val trending = videoRepository.getTrendingVideos().items
-                    val trendingShorts = trending.filter { VideoUtils.isShort(it) }
-                    if (trendingShorts.isNotEmpty()) {
-                        _shorts.value = (_shorts.value + trendingShorts).distinctBy { it.id }
+            // Discover more Shorts asynchronously
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val bundle = videoRepository.getStreamBundle(initialVideoId)
+                    val relatedShorts = bundle.relatedVideos.filter { VideoUtils.isShort(it) }
+                    if (relatedShorts.isNotEmpty()) {
+                        _shorts.value = (_shorts.value + relatedShorts).distinctBy { it.id }
+                    } else {
+                        val trending = videoRepository.getTrendingVideos().items
+                        val trendingShorts = trending.filter { VideoUtils.isShort(it) }
+                        if (trendingShorts.isNotEmpty()) {
+                            _shorts.value = (_shorts.value + trendingShorts).distinctBy { it.id }
+                        }
                     }
+                } catch (_: Exception) {
+                    // Fallback to trending
+                    try {
+                        val trending = videoRepository.getTrendingVideos().items
+                        val trendingShorts = trending.filter { VideoUtils.isShort(it) }
+                        if (trendingShorts.isNotEmpty()) {
+                            _shorts.value = (_shorts.value + trendingShorts).distinctBy { it.id }
+                        }
+                    } catch (_: Exception) {}
                 }
-            } catch (_: Exception) {
-                // Fallback to trending
+            }
+        } else {
+            // Opened directly from bottom bar "Shorts" tab without a specific video!
+            if (_shorts.value.isNotEmpty()) return
+            viewModelScope.launch(Dispatchers.IO) {
                 try {
                     val trending = videoRepository.getTrendingVideos().items
                     val trendingShorts = trending.filter { VideoUtils.isShort(it) }
                     if (trendingShorts.isNotEmpty()) {
-                        _shorts.value = (_shorts.value + trendingShorts).distinctBy { it.id }
+                        _shorts.value = trendingShorts
+                    } else {
+                        val searchResult = videoRepository.getTrendingVideos().items
+                        _shorts.value = searchResult.map { it.copy(isShort = true) }
                     }
                 } catch (_: Exception) {}
             }
