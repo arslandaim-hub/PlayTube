@@ -6,13 +6,14 @@
 package com.arslandaim.playtube.ui.screens.shorts
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +58,8 @@ fun ShortsScreen(
     onBack: () -> Unit,
     onChannelClick: (String) -> Unit
 ) {
+    BackHandler(onBack = onBack)
+
     val shorts by viewModel.shorts.collectAsStateWithLifecycle()
     val isPlaying by playerViewModel.isPlaying.collectAsStateWithLifecycle()
     val isFavorite by playerViewModel.isFavorite.collectAsStateWithLifecycle()
@@ -67,12 +71,14 @@ fun ShortsScreen(
         viewModel.initShorts(initialVideoId)
     }
 
-    // Automatically loop Shorts continuously
+    // Automatically loop Shorts continuously and clean up on exit
     DisposableEffect(Unit) {
         val originalRepeatMode = playerViewModel.player.repeatMode
         playerViewModel.player.repeatMode = Player.REPEAT_MODE_ONE
         onDispose {
             playerViewModel.player.repeatMode = originalRepeatMode
+            playerViewModel.stopPlayback()
+            playerViewModel.miniPlayerManager.close()
         }
     }
 
@@ -179,13 +185,7 @@ private fun ShortPageItem(
     onChannelClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() },
-                onClick = onTogglePlay
-            )
+        modifier = Modifier.fillMaxSize()
     ) {
         if (isCurrentPage) {
             VideoPlayerView(
@@ -202,6 +202,17 @@ private fun ShortPageItem(
                 modifier = Modifier.fillMaxSize()
             )
         }
+
+        // Tap gesture overlay for play/pause without blocking vertical swipes
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { onTogglePlay() }
+                    )
+                }
+        )
 
         // Gradient overlay for contrast
         Box(

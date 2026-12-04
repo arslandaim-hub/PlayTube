@@ -381,7 +381,10 @@ fun NavGraph(
                 initialVideoId = route.videoId,
                 viewModel = viewModel,
                 playerViewModel = playerViewModel,
-                onBack = { navController.popBackStack() },
+                onBack = { 
+                    playerViewModel.stopPlayback()
+                    navController.popBackStack() 
+                },
                 onChannelClick = { channelUrl ->
                     navController.navigate(Destination.Channel(channelUrl))
                 }

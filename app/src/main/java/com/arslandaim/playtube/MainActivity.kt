@@ -225,8 +225,9 @@ class MainActivity : AppCompatActivity() {
 
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
+                val isShortsRoute = currentRoute?.contains("Shorts", ignoreCase = true) == true
                 val playerVisibility by miniPlayerManager.visibilityState.collectAsStateWithLifecycle()
-                val isExpanded = playerVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Expanded
+                val isExpanded = (playerVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Expanded) && !isShortsRoute
 
                 val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
                 val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -419,24 +420,26 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                PlayerOverlay(
-                    isExpanded = isExpanded,
-                    currentVideo = currentVideo,
-                    bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgress else 0.dp,
-                    isIncognito = isIncognitoMode,
-                    viewModel = playerViewModel,
-                    navController = navController,
-                    onClose = { miniPlayerManager.close { playerViewModel.stopPlayback() } },
-                    onMaximize = { miniPlayerManager.maximize() },
-                    onMinimize = { currentVideo?.let { miniPlayerManager.minimize(it) } },
-                    onChannelClick = { url ->
-                        currentVideo?.let { miniPlayerManager.minimize(it) }
-                        navController.navigate(Destination.Channel(url))
-                    },
-                    onVideoClick = { playerViewModel.loadVideo(it) },
-                    onAddToPlaylistClick = { mainViewModel.showPlaylistSelection(it) },
-                    content = {}
-                )
+                if (!isShortsRoute) {
+                    PlayerOverlay(
+                        isExpanded = isExpanded,
+                        currentVideo = currentVideo,
+                        bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgress else 0.dp,
+                        isIncognito = isIncognitoMode,
+                        viewModel = playerViewModel,
+                        navController = navController,
+                        onClose = { miniPlayerManager.close { playerViewModel.stopPlayback() } },
+                        onMaximize = { miniPlayerManager.maximize() },
+                        onMinimize = { currentVideo?.let { miniPlayerManager.minimize(it) } },
+                        onChannelClick = { url ->
+                            currentVideo?.let { miniPlayerManager.minimize(it) }
+                            navController.navigate(Destination.Channel(url))
+                        },
+                        onVideoClick = { playerViewModel.loadVideo(it) },
+                        onAddToPlaylistClick = { mainViewModel.showPlaylistSelection(it) },
+                        content = {}
+                    )
+                }
 
                 // Global Offline Notification
                 var showBanner by remember { mutableStateOf(false) }

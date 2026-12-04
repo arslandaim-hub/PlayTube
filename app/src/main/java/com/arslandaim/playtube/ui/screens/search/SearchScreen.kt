@@ -313,61 +313,64 @@ private fun SearchContent(
                             }
                         }
                         
-                        // Sort Chips Row
-                        AnimatedVisibility(
-                            visible = uiState is SearchUiState.Success && !isSearchFocused,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
+                        // Filter and Sort Chips Row (#33) - Always visible so user can select filter before or after searching
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), // Reduced top padding
-                                horizontalArrangement = Arrangement.spacedBy(8.dp), // Tighter spacing
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            if (uiState is SearchUiState.Success) {
                                 // Better Layout Toggle
                                 Surface(
                                     onClick = onToggleGrid,
                                     shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.size(32.dp) // Smaller size
+                                    modifier = Modifier.size(32.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = if (isGridView) Icons.Default.ViewStream else Icons.Default.GridView,
                                             contentDescription = "Toggle Layout",
-                                            modifier = Modifier.size(18.dp), // Smaller icon
+                                            modifier = Modifier.size(18.dp),
                                             tint = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
+                            }
 
-                                // Type Filter Chips (#33)
-                                SearchTypeFilter.entries.forEach { type ->
-                                    val isSelected = searchTypeFilter == type
-                                    FilterChip(
-                                        selected = isSelected,
-                                        onClick = { onTypeFilterChange(type) },
-                                        label = {
-                                            Text(
-                                                text = type.label,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
-                                            )
-                                        },
-                                        shape = CircleShape,
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        ),
-                                        border = null,
-                                        modifier = Modifier.height(32.dp)
-                                    )
-                                }
+                            // Type Filter Chips (#33)
+                            SearchTypeFilter.entries.forEach { type ->
+                                val isSelected = searchTypeFilter == type
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { onTypeFilterChange(type) },
+                                    label = {
+                                        Text(
+                                            text = type.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    border = null,
+                                    modifier = Modifier.height(32.dp)
+                                )
+                            }
+
+                            if (uiState is SearchUiState.Success) {
+                                VerticalDivider(
+                                    modifier = Modifier.height(20.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                )
 
                                 SearchSort.entries.forEach { sort ->
                                     val isSelected = searchSort == sort
@@ -382,7 +385,7 @@ private fun SearchContent(
                                                     SearchSort.VIEW_COUNT -> stringResource(R.string.sort_most_viewed)
                                                     SearchSort.RATING -> stringResource(R.string.sort_top_rated)
                                                 },
-                                                style = MaterialTheme.typography.labelMedium, // Smaller font
+                                                style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
                                             ) 
                                         },
@@ -394,7 +397,7 @@ private fun SearchContent(
                                             labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                         ),
                                         border = null,
-                                        modifier = Modifier.height(32.dp) // Smaller height
+                                        modifier = Modifier.height(32.dp)
                                     )
                                 }
                             }
