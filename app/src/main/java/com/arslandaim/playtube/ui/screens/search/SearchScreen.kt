@@ -47,6 +47,7 @@ import com.arslandaim.playtube.ui.components.InfiniteScrollGridEffect
 import com.arslandaim.playtube.ui.components.*
 import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.Constants
+import com.arslandaim.playtube.utils.VideoUtils
 import com.arslandaim.playtube.MainViewModel
 import com.arslandaim.playtube.domain.repository.UpdateInfo
 import com.arslandaim.playtube.ui.screens.settings.UpdateViewModel
@@ -117,7 +118,42 @@ fun SearchScreen(
         onQueryChange = viewModel::onQueryChange,
         onSortChange = viewModel::onSortChange,
         onToggleGrid = viewModel::toggleGridView,
-        onSearch = viewModel::search,
+        onSearch = { rawQuery ->
+            val query = rawQuery.trim()
+            if (VideoUtils.isYouTubeUrl(query)) {
+                val videoId = VideoUtils.extractVideoId(query)
+                val playlistId = VideoUtils.extractPlaylistId(query)
+                when {
+                    (query.contains("/playlist?list=") || query.contains("&list=") || query.contains("?list=")) && playlistId.isNotBlank() -> {
+                        viewModel.recordSearchQuery(query)
+                        onPlaylistClick(playlistId)
+                    }
+                    (query.contains("/channel/") || query.contains("/c/") || query.contains("/user/") || query.contains("/@")) -> {
+                        viewModel.recordSearchQuery(query)
+                        onChannelClick(query)
+                    }
+                    videoId.isNotBlank() -> {
+                        viewModel.recordSearchQuery(query)
+                        onVideoClick(
+                            VideoItem(
+                                id = videoId,
+                                title = "Loading...",
+                                thumbnailUrl = VideoUtils.getThumbnailForList(videoId),
+                                uploaderName = "",
+                                uploaderUrl = null,
+                                viewCount = 0,
+                                uploadDate = null,
+                                duration = 0,
+                                isShort = false
+                            )
+                        )
+                    }
+                    else -> viewModel.search(query)
+                }
+            } else {
+                viewModel.search(query)
+            }
+        },
         onLoadMore = viewModel::loadNextPage,
         onDeleteHistory = { viewModel.deleteSearchQuery(it.query) },
         onClearHistory = viewModel::clearSearchHistory,
@@ -654,6 +690,9 @@ private fun SearchItemRenderer(
                         title = video.title,
                         uploader = video.uploaderName,
                         thumbnailUrl = video.thumbnailUrl,
+                        duration = video.duration,
+                        viewCount = video.viewCount,
+                        uploadDate = video.uploadDate,
                         watchProgress = video.watchProgress,
                         isDownloaded = downloadedIds.contains(video.id),
                         isFavorite = favoriteIds.contains(video.id),

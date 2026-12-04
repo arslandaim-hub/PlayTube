@@ -67,6 +67,18 @@ class MainViewModel @Inject constructor(
     val isOnboardingCompleted: StateFlow<Boolean?> = preferencesManager.isOnboardingCompleted
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    val isHideViewCountsEnabled: StateFlow<Boolean> = preferencesManager.isHideViewCountsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val isHideLikeCountsEnabled: StateFlow<Boolean> = preferencesManager.isHideLikeCountsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val isHideSubscriberCountsEnabled: StateFlow<Boolean> = preferencesManager.isHideSubscriberCountsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val isHideCommentsEnabled: StateFlow<Boolean> = preferencesManager.isHideCommentsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     fun toggleIncognitoMode() {
         viewModelScope.launch {
             val current = preferencesManager.isIncognitoMode.first()

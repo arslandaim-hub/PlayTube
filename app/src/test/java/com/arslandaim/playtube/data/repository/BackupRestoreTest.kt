@@ -32,7 +32,11 @@ class BackupRestoreTest {
             ),
             preferences = PlayTubePreferences(
                 isHistoryEnabled = true,
-                isPlayerGesturesEnabled = false
+                isPlayerGesturesEnabled = false,
+                isHideViewCountsEnabled = true,
+                isHideLikeCountsEnabled = true,
+                isHideSubscriberCountsEnabled = true,
+                isHideCommentsEnabled = true
             )
         )
 
@@ -47,6 +51,10 @@ class BackupRestoreTest {
         assertEquals(1, deserialized.localPlaylists?.size)
         assertEquals("My Playlist", deserialized.localPlaylists?.first()?.name)
         assertEquals(false, deserialized.preferences?.isPlayerGesturesEnabled)
+        assertEquals(true, deserialized.preferences?.isHideViewCountsEnabled)
+        assertEquals(true, deserialized.preferences?.isHideLikeCountsEnabled)
+        assertEquals(true, deserialized.preferences?.isHideSubscriberCountsEnabled)
+        assertEquals(true, deserialized.preferences?.isHideCommentsEnabled)
     }
 
     @Test

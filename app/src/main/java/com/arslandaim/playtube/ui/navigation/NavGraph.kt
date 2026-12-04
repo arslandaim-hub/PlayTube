@@ -41,6 +41,7 @@ import com.arslandaim.playtube.ui.screens.settings.RecommendationSettingsScreen
 import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionsScreen
 import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionFeedScreen
 import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionsFeedViewModel
+import com.arslandaim.playtube.utils.VideoUtils
 
 import androidx.navigation.toRoute
 
@@ -322,7 +323,29 @@ fun NavGraph(
             androidx.compose.runtime.LaunchedEffect(search.query) {
                 if (!search.query.isNullOrBlank()) {
                     viewModel.onQueryChange(search.query)
-                    viewModel.search(search.query)
+                    val trimmed = search.query.trim()
+                    if (VideoUtils.isYouTubeUrl(trimmed)) {
+                        val videoId = VideoUtils.extractVideoId(trimmed)
+                        if (videoId.isNotBlank()) {
+                            playerViewModel.loadVideo(
+                                com.arslandaim.playtube.domain.model.VideoItem(
+                                    id = videoId,
+                                    title = "Loading...",
+                                    thumbnailUrl = VideoUtils.getThumbnailForList(videoId),
+                                    uploaderName = "",
+                                    uploaderUrl = null,
+                                    viewCount = 0,
+                                    uploadDate = null,
+                                    duration = 0,
+                                    isShort = false
+                                )
+                            )
+                        } else {
+                            viewModel.search(search.query)
+                        }
+                    } else {
+                        viewModel.search(search.query)
+                    }
                 }
             }
 

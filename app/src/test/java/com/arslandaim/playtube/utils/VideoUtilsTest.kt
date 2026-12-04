@@ -20,6 +20,25 @@ class VideoUtilsTest {
         assertEquals("dQw4w9WgXcQ", VideoUtils.extractVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s"))
         assertEquals("dQw4w9WgXcQ", VideoUtils.extractVideoId("https://youtu.be/dQw4w9WgXcQ?t=10"))
         assertEquals("dQw4w9WgXcQ", VideoUtils.extractVideoId("dQw4w9WgXcQ")) // Raw ID
+
+        // Issue #47: Shortened URLs with tracking and query parameters
+        assertEquals("PeMlggyqz0Y", VideoUtils.extractVideoId("https://youtu.be/PeMlggyqz0Y?si=OJ6StlXlY-m0Y6B7"))
+        assertEquals("PeMlggyqz0Y", VideoUtils.extractVideoId("https://www.youtube.com/watch?v=PeMlggyqz0Y&si=OJ6StlXlY-m0Y6B7"))
+        assertEquals("PeMlggyqz0Y", VideoUtils.extractVideoId("https://www.youtube.com/watch?si=OJ6StlXlY-m0Y6B7&v=PeMlggyqz0Y"))
+        assertEquals("PeMlggyqz0Y", VideoUtils.extractVideoId("https://www.youtube.com/live/PeMlggyqz0Y?si=OJ6StlXlY-m0Y6B7"))
+        assertEquals("PeMlggyqz0Y", VideoUtils.extractVideoId("https://www.youtube.com/shorts/PeMlggyqz0Y?si=OJ6StlXlY-m0Y6B7"))
+    }
+
+    @Test
+    fun `isYouTubeUrl correctly identifies YouTube links`() {
+        assertTrue(VideoUtils.isYouTubeUrl("https://www.youtube.com/watch?v=PeMlggyqz0Y"))
+        assertTrue(VideoUtils.isYouTubeUrl("https://youtu.be/PeMlggyqz0Y?si=OJ6StlXlY-m0Y6B7"))
+        assertTrue(VideoUtils.isYouTubeUrl("https://m.youtube.com/watch?v=PeMlggyqz0Y"))
+        assertTrue(VideoUtils.isYouTubeUrl("youtu.be/PeMlggyqz0Y"))
+        assertFalse(VideoUtils.isYouTubeUrl("https://vimeo.com/12345678"))
+        assertFalse(VideoUtils.isYouTubeUrl("Taylor Swift - Style"))
+        assertFalse(VideoUtils.isYouTubeUrl(""))
+        assertFalse(VideoUtils.isYouTubeUrl(null))
     }
 
     @Test

@@ -161,6 +161,10 @@ class MainActivity : AppCompatActivity() {
             }
             val isBackgroundPlayEnabled by mainViewModel.isBackgroundPlayEnabled.collectAsStateWithLifecycle()
             val isOnboardingCompleted by mainViewModel.isOnboardingCompleted.collectAsStateWithLifecycle()
+            val hideViewCounts by mainViewModel.isHideViewCountsEnabled.collectAsStateWithLifecycle()
+            val hideLikeCounts by mainViewModel.isHideLikeCountsEnabled.collectAsStateWithLifecycle()
+            val hideSubscriberCounts by mainViewModel.isHideSubscriberCountsEnabled.collectAsStateWithLifecycle()
+            val hideComments by mainViewModel.isHideCommentsEnabled.collectAsStateWithLifecycle()
 
             if (isOnboardingCompleted == null) return@setContent
             
@@ -194,7 +198,15 @@ class MainActivity : AppCompatActivity() {
                 appThemeColor = mainViewModel.appThemeColor.collectAsStateWithLifecycle().value,
                 isOledTheme = isOled
             ) {
-                val navController = rememberNavController()
+                CompositionLocalProvider(
+                    com.arslandaim.playtube.ui.theme.LocalVisualMetrics provides com.arslandaim.playtube.ui.theme.VisualMetricsConfig(
+                        hideViewCounts = hideViewCounts,
+                        hideLikeCounts = hideLikeCounts,
+                        hideSubscriberCounts = hideSubscriberCounts,
+                        hideComments = hideComments
+                    )
+                ) {
+                    val navController = rememberNavController()
                 val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
 
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -520,6 +532,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
     }
 
     fun updatePipParams(surfaceBounds: android.graphics.Rect? = null) {

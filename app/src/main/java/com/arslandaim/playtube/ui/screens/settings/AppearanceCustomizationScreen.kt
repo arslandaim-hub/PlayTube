@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BrightnessAuto
@@ -29,8 +30,11 @@ import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,6 +64,10 @@ fun AppearanceCustomizationScreen(
 ) {
     val isDynamicColorEnabled by viewModel.isDynamicColorEnabled.collectAsStateWithLifecycle()
     val isBlockAiContentEnabled by viewModel.isBlockAiContentEnabled.collectAsStateWithLifecycle()
+    val isHideViewCountsEnabled by viewModel.isHideViewCountsEnabled.collectAsStateWithLifecycle()
+    val isHideLikeCountsEnabled by viewModel.isHideLikeCountsEnabled.collectAsStateWithLifecycle()
+    val isHideSubscriberCountsEnabled by viewModel.isHideSubscriberCountsEnabled.collectAsStateWithLifecycle()
+    val isHideCommentsEnabled by viewModel.isHideCommentsEnabled.collectAsStateWithLifecycle()
     val appThemeColor by viewModel.appThemeColor.collectAsStateWithLifecycle()
     val appThemeMode by viewModel.appThemeMode.collectAsStateWithLifecycle()
     val isPlayerGesturesEnabled by viewModel.isPlayerGesturesEnabled.collectAsStateWithLifecycle()
@@ -167,6 +175,43 @@ fun AppearanceCustomizationScreen(
                         icon = Icons.Default.Block,
                         checked = isBlockAiContentEnabled,
                         onCheckedChange = viewModel::setBlockAiContentEnabled
+                    )
+                }
+            }
+
+            // Distraction-Free Category (Issue #40)
+            item {
+                SettingsGroup(title = stringResource(R.string.distraction_free)) {
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.hide_view_counts),
+                        subtitle = stringResource(R.string.hide_view_counts_desc),
+                        icon = Icons.Default.VisibilityOff,
+                        checked = isHideViewCountsEnabled,
+                        onCheckedChange = viewModel::setHideViewCountsEnabled
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.hide_subscriber_counts),
+                        subtitle = stringResource(R.string.hide_subscriber_counts_desc),
+                        icon = Icons.Default.PersonOff,
+                        checked = isHideSubscriberCountsEnabled,
+                        onCheckedChange = viewModel::setHideSubscriberCountsEnabled
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.hide_like_counts),
+                        subtitle = stringResource(R.string.hide_like_counts_desc),
+                        icon = Icons.Default.ThumbUpOffAlt,
+                        checked = isHideLikeCountsEnabled,
+                        onCheckedChange = viewModel::setHideLikeCountsEnabled
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.hide_comments),
+                        subtitle = stringResource(R.string.hide_comments_desc),
+                        icon = Icons.AutoMirrored.Filled.Comment,
+                        checked = isHideCommentsEnabled,
+                        onCheckedChange = viewModel::setHideCommentsEnabled
                     )
                 }
             }

@@ -6,23 +6,33 @@
 package com.arslandaim.playtube.utils
 
 object VideoUtils {
+    private val YOUTUBE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
+
+    fun isYouTubeUrl(input: String?): Boolean {
+        if (input.isNullOrBlank()) return false
+        val trimmed = input.trim()
+        return trimmed.contains("youtube.com", ignoreCase = true) ||
+               trimmed.contains("youtu.be", ignoreCase = true)
+    }
+
     fun extractVideoId(url: String?): String {
         if (url == null) return ""
         val trimmed = url.trim()
         
         val id = when {
-            trimmed.contains("v=") -> trimmed.substringAfter("v=").substringBefore("&")
-            trimmed.contains("/shorts/") -> trimmed.substringAfter("/shorts/").substringBefore("?").substringBefore("/")
-            trimmed.contains("/embed/") -> trimmed.substringAfter("/embed/").substringBefore("?").substringBefore("/")
-            trimmed.contains("/v/") -> trimmed.substringAfter("/v/").substringBefore("?").substringBefore("/")
-            trimmed.contains("youtu.be/") -> trimmed.substringAfter("youtu.be/").substringBefore("?").substringBefore("/")
-            trimmed.contains("/vi/") -> trimmed.substringAfter("/vi/").substringBefore("/")
-            !trimmed.contains("/") && !trimmed.contains("=") -> trimmed // Already an ID
-            else -> trimmed.substringAfterLast("/").substringBefore("?")
+            trimmed.contains("v=") -> trimmed.substringAfter("v=").substringBefore("&").substringBefore("?").substringBefore("#")
+            trimmed.contains("/shorts/") -> trimmed.substringAfter("/shorts/").substringBefore("?").substringBefore("/").substringBefore("&").substringBefore("#")
+            trimmed.contains("/live/") -> trimmed.substringAfter("/live/").substringBefore("?").substringBefore("/").substringBefore("&").substringBefore("#")
+            trimmed.contains("/embed/") -> trimmed.substringAfter("/embed/").substringBefore("?").substringBefore("/").substringBefore("&").substringBefore("#")
+            trimmed.contains("/v/") -> trimmed.substringAfter("/v/").substringBefore("?").substringBefore("/").substringBefore("&").substringBefore("#")
+            trimmed.contains("youtu.be/") -> trimmed.substringAfter("youtu.be/").substringBefore("?").substringBefore("/").substringBefore("&").substringBefore("#")
+            trimmed.contains("/vi/") -> trimmed.substringAfter("/vi/").substringBefore("?").substringBefore("/").substringBefore("&").substringBefore("#")
+            !trimmed.contains("/") && !trimmed.contains("=") && !trimmed.contains(" ") -> trimmed // Already an ID
+            else -> trimmed.substringAfterLast("/").substringBefore("?").substringBefore("&").substringBefore("#")
         }.trim()
 
-        // YouTube video IDs are 11 characters.
-        return if (id.length == 11) id else ""
+        // YouTube video IDs are 11 characters matching standard base64url charset.
+        return if (YOUTUBE_ID_REGEX.matches(id)) id else ""
     }
 
     fun extractPlaylistId(url: String?): String {
@@ -31,8 +41,8 @@ object VideoUtils {
         if (!trimmed.contains("/") && !trimmed.contains("=")) return trimmed
 
         return when {
-            trimmed.contains("list=") -> trimmed.substringAfter("list=").substringBefore("&")
-            else -> trimmed.substringAfterLast("/")
+            trimmed.contains("list=") -> trimmed.substringAfter("list=").substringBefore("&").substringBefore("#")
+            else -> trimmed.substringAfterLast("/").substringBefore("?").substringBefore("&").substringBefore("#")
         }.trim()
     }
 

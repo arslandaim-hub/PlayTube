@@ -184,7 +184,8 @@ fun PremiumChannelCard(
                 overflow = TextOverflow.Ellipsis
             )
             
-            if (channel.subscriberCount != null && channel.subscriberCount >= 0) {
+            val hideSubscribers = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideSubscriberCounts
+            if (!hideSubscribers && channel.subscriberCount != null && channel.subscriberCount >= 0) {
                 Text(
                     text = stringResource(R.string.subscribers_count, VideoUtils.formatNumber(channel.subscriberCount)),
                     style = MaterialTheme.typography.bodySmall,

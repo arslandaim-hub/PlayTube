@@ -223,6 +223,15 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    fun recordSearchQuery(query: String) {
+        if (query.isBlank()) return
+        viewModelScope.launch {
+            if (!isSearchHistoryPaused.first() && !isIncognitoMode.first()) {
+                libraryRepository.addSearchQuery(query.trim())
+            }
+        }
+    }
+
     fun search(query: String) {
         if (query.isBlank()) return
         _searchQuery.value = query

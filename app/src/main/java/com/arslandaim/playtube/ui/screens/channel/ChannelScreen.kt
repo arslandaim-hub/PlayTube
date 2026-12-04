@@ -217,15 +217,17 @@ private fun ChannelHeader(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // Stats Row
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    details.subscriberCount?.let { count ->
-                        Text(
-                            text = if (count < 0) stringResource(R.string.subscribers_hidden) 
-                                   else stringResource(R.string.subscribers_count, VideoUtils.formatNumber(count)),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Black
-                        )
+                if (!com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideSubscriberCounts) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        details.subscriberCount?.let { count ->
+                            Text(
+                                text = if (count < 0) stringResource(R.string.subscribers_hidden) 
+                                       else stringResource(R.string.subscribers_count, VideoUtils.formatNumber(count)),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
                     }
                 }
             }

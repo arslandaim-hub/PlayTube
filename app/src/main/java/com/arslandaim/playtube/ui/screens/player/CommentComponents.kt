@@ -97,7 +97,8 @@ fun CommentItemRow(
                     modifier = Modifier.size(14.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                 )
-                if (comment.likeCount > 0) {
+                val hideLikes = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideLikeCounts
+                if (!hideLikes && comment.likeCount > 0) {
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = VideoUtils.formatNumber(comment.likeCount.toLong()),
