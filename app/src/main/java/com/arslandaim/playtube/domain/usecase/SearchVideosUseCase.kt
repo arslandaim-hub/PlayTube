@@ -10,6 +10,7 @@ import com.arslandaim.playtube.domain.model.SearchSort
 import com.arslandaim.playtube.domain.model.SearchItem
 import com.arslandaim.playtube.domain.model.UploadDateFilter
 import com.arslandaim.playtube.domain.model.DurationFilter
+import com.arslandaim.playtube.domain.model.SearchTypeFilter
 import com.arslandaim.playtube.domain.repository.SearchRepository
 import kotlinx.coroutines.CancellationException
 import org.schabi.newpipe.extractor.Page
@@ -22,10 +23,11 @@ class SearchVideosUseCase @Inject constructor(
         query: String,
         sort: SearchSort = SearchSort.RELEVANCE,
         uploadDate: UploadDateFilter = UploadDateFilter.ALL,
-        duration: DurationFilter = DurationFilter.ALL
+        duration: DurationFilter = DurationFilter.ALL,
+        type: SearchTypeFilter = SearchTypeFilter.ALL
     ): Result<PaginatedList<SearchItem>> {
         return try {
-            Result.success(repository.search(query, sort, uploadDate, duration))
+            Result.success(repository.search(query, sort, uploadDate, duration, type))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Result.failure(e)
@@ -37,10 +39,11 @@ class SearchVideosUseCase @Inject constructor(
         sort: SearchSort,
         uploadDate: UploadDateFilter = UploadDateFilter.ALL,
         duration: DurationFilter = DurationFilter.ALL,
+        type: SearchTypeFilter = SearchTypeFilter.ALL,
         page: Page
     ): Result<PaginatedList<SearchItem>> {
         return try {
-            Result.success(repository.fetchNextPage(query, sort, uploadDate, duration, page))
+            Result.success(repository.fetchNextPage(query, sort, uploadDate, duration, type, page))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Result.failure(e)

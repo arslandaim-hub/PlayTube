@@ -40,6 +40,7 @@ fun VideoMetadata(
     ) {
         val hasUploader = uploaderName.isNotBlank()
         val hasUploadDate = !uploadDate.isNullOrBlank()
+        val hideViewCounts = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideViewCounts
 
         // Channel Name
         if (hasUploader) {
@@ -54,20 +55,23 @@ fun VideoMetadata(
         }
 
         // Views (Always shown as long as count is 0 or more, but adds bullet if uploader exists)
-        val formattedViews = VideoUtils.formatViewCount(viewCount)
-        Text(
-            text = if (hasUploader) " • $formattedViews" 
-                   else if (viewCount == -1L) formattedViews
-                   else "$formattedViews views",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            maxLines = 1
-        )
+        if (!hideViewCounts) {
+            val formattedViews = VideoUtils.formatViewCount(viewCount)
+            Text(
+                text = if (hasUploader) " • $formattedViews"
+                       else if (viewCount == -1L) formattedViews
+                       else "$formattedViews views",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                maxLines = 1
+            )
+        }
 
         // Upload Date
         if (hasUploadDate) {
+            val prefix = if (hasUploader || !hideViewCounts) " • " else ""
             Text(
-                text = " • ${VideoUtils.formatUploadDate(uploadDate)}",
+                text = "$prefix${VideoUtils.formatUploadDate(uploadDate)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 maxLines = 1

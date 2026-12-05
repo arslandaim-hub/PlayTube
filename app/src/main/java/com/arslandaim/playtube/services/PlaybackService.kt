@@ -46,6 +46,7 @@ class PlaybackService : MediaSessionService() {
     @Inject lateinit var preferencesManager: PreferencesManager
     @Inject lateinit var queueManager: QueueManager
     @Inject lateinit var playbackManager: com.arslandaim.playtube.ui.screens.player.PlaybackManager
+    @Inject lateinit var shortsRepository: com.arslandaim.playtube.domain.repository.ShortsRepository
     
     private var mediaSession: MediaSession? = null
     private val serviceJob = SupervisorJob()
@@ -152,6 +153,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        shortsRepository.markSessionStale()
         val player = mediaSession?.player
         // Only stop service if the activity is removed AND nothing is actually playing
         if (player == null || (!player.isPlaying && player.playbackState != androidx.media3.common.Player.STATE_BUFFERING)) {

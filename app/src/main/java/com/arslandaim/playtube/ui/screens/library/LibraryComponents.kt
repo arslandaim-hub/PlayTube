@@ -901,10 +901,11 @@ fun VideoRow(
                 overflow = TextOverflow.Ellipsis
             )
             
-            val metaText = remember(uploader, viewCount, uploadDate) {
+            val hideViewCounts = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideViewCounts
+            val metaText = remember(uploader, viewCount, uploadDate, hideViewCounts) {
                 buildString {
                     append(uploader)
-                    if (viewCount != null) {
+                    if (viewCount != null && !hideViewCounts) {
                         append(" • ")
                         append(VideoUtils.formatViewCount(viewCount))
                         append(" views")
@@ -1198,7 +1199,8 @@ fun ModernChannelCard(
                 letterSpacing = (-0.2).sp
             )
             
-            if (channel.subscriberCount != null && channel.subscriberCount >= 0) {
+            val hideSubscribers = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideSubscriberCounts
+            if (!hideSubscribers && channel.subscriberCount != null && channel.subscriberCount >= 0) {
                 Text(
                     text = "${VideoUtils.formatNumber(channel.subscriberCount)} subscribers",
                     style = MaterialTheme.typography.labelSmall,

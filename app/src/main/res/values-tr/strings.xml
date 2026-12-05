@@ -271,4 +271,36 @@
     <string name="create_new_playlist">Yeni Oynatma Listesi Oluştur</string>
     <string name="playlist_name">Oynatma listesi adı</string>
     <string name="create">Oluştur</string>
+
+    <!-- Shorts -->
+    <string name="shorts">Shorts</string>
+    <string name="dislike">Beğenme</string>
+    <string name="comments">Yorumlar</string>
+    <string name="open_in_full_player">Tam oynatıcıda aç</string>
+    <string name="speed_2x">2x Hız</string>
+    <string name="no_shorts_found">Şu anda Shorts bulunamadı.</string>
+    <string name="short_load_error">Bu Short oynatılamadı</string>
+    <string name="next_short">Sonraki</string>
+    <string name="loading_shorts">Shorts yükleniyor...</string>
+    <string name="refresh_shorts">Shorts akışını yenile</string>
+    <string name="settings_pause_shorts_history">Shorts izleme geçmişini duraklat</string>
+    <string name="settings_pause_shorts_history_desc">İzlenen Shorts videolarını Shorts geçmişine kaydetmeyi durdur</string>
+    <string name="settings_resume_shorts_history_desc">Shorts izleme geçmişi duraklatıldı — devam etmek için kapatın</string>
+
+    <!-- Distraction-Free / Visual Metrics -->
+    <string name="distraction_free">Dikkat Dağıtmayan Mod</string>
+    <string name="hide_view_counts">Görüntüleme Sayılarını Gizle</string>
+    <string name="hide_view_counts_desc">Akışlarda, aramada ve oynatıcıda görüntüleme sayılarını gizle</string>
+    <string name="hide_subscriber_counts">Abone Sayılarını Gizle</string>
+    <string name="hide_subscriber_counts_desc">Kanal abone sayılarını gizle</string>
+    <string name="hide_like_counts">Beğeni Sayılarını Gizle</string>
+    <string name="hide_like_counts_desc">Videolarda ve yorumlarda beğeni sayılarını gizle</string>
+    <string name="hide_comments">Yorumları Gizle</string>
+    <string name="hide_comments_desc">Video oynatıcıda ve Shorts ekranında yorumları gizle</string>
+
+    <!-- Search Type Filters -->
+    <string name="filter_type_all">Tümü</string>
+    <string name="filter_type_videos">Videolar</string>
+    <string name="filter_type_channels">Kanallar</string>
+    <string name="filter_type_playlists">Oynatma Listeleri ve Albümler</string>
 </resources>

@@ -47,6 +47,7 @@ import com.arslandaim.playtube.ui.components.InfiniteScrollGridEffect
 import com.arslandaim.playtube.ui.components.*
 import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.Constants
+import com.arslandaim.playtube.utils.VideoUtils
 import com.arslandaim.playtube.MainViewModel
 import com.arslandaim.playtube.domain.repository.UpdateInfo
 import com.arslandaim.playtube.ui.screens.settings.UpdateViewModel
@@ -69,6 +70,7 @@ fun SearchScreen(
     libraryViewModel: LibraryViewModel,
     onBarsVisibilityChange: (Boolean) -> Unit,
     onVideoClick: (VideoItem) -> Unit,
+    onShortClick: (String) -> Unit = {},
     onChannelClick: (String) -> Unit,
     onPlaylistClick: (String) -> Unit,
     onAddToPlaylistClick: (VideoItem) -> Unit,
@@ -78,6 +80,7 @@ fun SearchScreen(
 ) {
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchSort by viewModel.searchSort.collectAsStateWithLifecycle()
+    val searchTypeFilter by viewModel.searchTypeFilter.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
@@ -99,6 +102,7 @@ fun SearchScreen(
     SearchContent(
         searchQuery = searchQuery,
         searchSort = searchSort,
+        searchTypeFilter = searchTypeFilter,
         uiState = uiState,
         suggestions = suggestions,
         searchHistory = searchHistory,
@@ -116,8 +120,58 @@ fun SearchScreen(
         snackbarMessage = viewModel.snackbarMessage,
         onQueryChange = viewModel::onQueryChange,
         onSortChange = viewModel::onSortChange,
+        onTypeFilterChange = viewModel::onTypeFilterChange,
         onToggleGrid = viewModel::toggleGridView,
-        onSearch = viewModel::search,
+        onSearch = { rawQuery ->
+            val query = rawQuery.trim()
+            if (VideoUtils.isYouTubeUrl(query)) {
+                val videoId = VideoUtils.extractVideoId(query)
+                val playlistId = VideoUtils.extractPlaylistId(query)
+                val isPurePlaylistUrl = query.contains("/playlist", ignoreCase = true) && playlistId.isNotBlank()
+                val isChannelUrl = query.contains("/channel/", ignoreCase = true) ||
+                    query.contains("/c/", ignoreCase = true) ||
+                    query.contains("/user/", ignoreCase = true) ||
+                    query.contains("/@", ignoreCase = true)
+                val isShortsUrl = query.contains("/shorts/", ignoreCase = true)
+                when {
+                    isPurePlaylistUrl -> {
+                        viewModel.recordSearchQuery(query)
+                        onPlaylistClick(playlistId)
+                    }
+                    isChannelUrl -> {
+                        viewModel.recordSearchQuery(query)
+                        onChannelClick(query)
+                    }
+                    isShortsUrl && videoId.isNotBlank() -> {
+                        viewModel.recordSearchQuery(query)
+                        onShortClick(videoId)
+                    }
+                    videoId.isNotBlank() -> {
+                        viewModel.recordSearchQuery(query)
+                        onVideoClick(
+                            VideoItem(
+                                id = videoId,
+                                title = "Loading...",
+                                thumbnailUrl = VideoUtils.getThumbnailForList(videoId),
+                                uploaderName = "",
+                                uploaderUrl = null,
+                                viewCount = 0,
+                                uploadDate = null,
+                                duration = 0,
+                                isShort = false
+                            )
+                        )
+                    }
+                    (query.contains("&list=", ignoreCase = true) || query.contains("?list=", ignoreCase = true)) && playlistId.isNotBlank() -> {
+                        viewModel.recordSearchQuery(query)
+                        onPlaylistClick(playlistId)
+                    }
+                    else -> viewModel.search(query)
+                }
+            } else {
+                viewModel.search(query)
+            }
+        },
         onLoadMore = viewModel::loadNextPage,
         onDeleteHistory = { viewModel.deleteSearchQuery(it.query) },
         onClearHistory = viewModel::clearSearchHistory,
@@ -141,6 +195,7 @@ fun SearchScreen(
 private fun SearchContent(
     searchQuery: String,
     searchSort: SearchSort,
+    searchTypeFilter: SearchTypeFilter,
     uiState: SearchUiState,
     suggestions: List<String>,
     searchHistory: List<com.arslandaim.playtube.data.local.SearchHistoryEntity>,
@@ -158,6 +213,7 @@ private fun SearchContent(
     snackbarMessage: SharedFlow<String>,
     onQueryChange: (String) -> Unit,
     onSortChange: (SearchSort) -> Unit,
+    onTypeFilterChange: (SearchTypeFilter) -> Unit,
     onToggleGrid: () -> Unit,
     onSearch: (String) -> Unit,
     onLoadMore: () -> Unit,
@@ -272,53 +328,85 @@ private fun SearchContent(
                             }
                         }
                         
-                        // Sort Chips Row
-                        AnimatedVisibility(
-                            visible = uiState is SearchUiState.Success && !isSearchFocused,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut()
+                        // Type Filter & Sort Chips Row (#33) - Type chips always visible before/after searching
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), // Reduced top padding
-                                horizontalArrangement = Arrangement.spacedBy(8.dp), // Tighter spacing
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            if (uiState is SearchUiState.Success) {
                                 // Better Layout Toggle
                                 Surface(
                                     onClick = onToggleGrid,
                                     shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.size(32.dp) // Smaller size
+                                    modifier = Modifier.size(32.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = if (isGridView) Icons.Default.ViewStream else Icons.Default.GridView,
                                             contentDescription = "Toggle Layout",
-                                            modifier = Modifier.size(18.dp), // Smaller icon
+                                            modifier = Modifier.size(18.dp),
                                             tint = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
+                            }
+
+                            SearchTypeFilter.entries.forEach { type ->
+                                val isSelected = searchTypeFilter == type
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { onTypeFilterChange(type) },
+                                    label = {
+                                        Text(
+                                            text = when (type) {
+                                                SearchTypeFilter.ALL -> stringResource(R.string.filter_type_all)
+                                                SearchTypeFilter.VIDEOS -> stringResource(R.string.filter_type_videos)
+                                                SearchTypeFilter.CHANNELS -> stringResource(R.string.filter_type_channels)
+                                                SearchTypeFilter.PLAYLISTS -> stringResource(R.string.filter_type_playlists)
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    border = null,
+                                    modifier = Modifier.height(32.dp)
+                                )
+                            }
+
+                            if (uiState is SearchUiState.Success) {
+                                VerticalDivider(
+                                    modifier = Modifier.height(20.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                )
 
                                 SearchSort.entries.forEach { sort ->
                                     val isSelected = searchSort == sort
                                     FilterChip(
                                         selected = isSelected,
                                         onClick = { onSortChange(sort) },
-                                        label = { 
+                                        label = {
                                             Text(
-                                                text = when(sort) {
+                                                text = when (sort) {
                                                     SearchSort.RELEVANCE -> stringResource(R.string.sort_relevance)
                                                     SearchSort.UPLOAD_DATE -> stringResource(R.string.sort_newest)
                                                     SearchSort.VIEW_COUNT -> stringResource(R.string.sort_most_viewed)
                                                     SearchSort.RATING -> stringResource(R.string.sort_top_rated)
                                                 },
-                                                style = MaterialTheme.typography.labelMedium, // Smaller font
+                                                style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
-                                            ) 
+                                            )
                                         },
                                         shape = CircleShape,
                                         colors = FilterChipDefaults.filterChipColors(
@@ -328,7 +416,7 @@ private fun SearchContent(
                                             labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                                         ),
                                         border = null,
-                                        modifier = Modifier.height(32.dp) // Smaller height
+                                        modifier = Modifier.height(32.dp)
                                     )
                                 }
                             }
@@ -654,6 +742,9 @@ private fun SearchItemRenderer(
                         title = video.title,
                         uploader = video.uploaderName,
                         thumbnailUrl = video.thumbnailUrl,
+                        duration = video.duration,
+                        viewCount = video.viewCount,
+                        uploadDate = video.uploadDate,
                         watchProgress = video.watchProgress,
                         isDownloaded = downloadedIds.contains(video.id),
                         isFavorite = favoriteIds.contains(video.id),

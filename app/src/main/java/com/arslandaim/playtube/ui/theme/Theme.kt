@@ -30,6 +30,8 @@ fun PlayTubeTheme(
     isDynamicColorEnabled: Boolean = false,
     appThemeColor: String = "RED",
     isOledTheme: Boolean = false,
+    useLightStatusBarIcons: Boolean = darkTheme || isOledTheme,
+    useLightNavigationBarIcons: Boolean = darkTheme || isOledTheme,
     content: @Composable () -> Unit
 ) {
     val palette = getThemePalette(appThemeColor)
@@ -135,9 +137,9 @@ fun PlayTubeTheme(
             window.statusBarColor = Color.Transparent.toArgb()
             window.navigationBarColor = Color.Transparent.toArgb()
             WindowCompat.getInsetsController(window, view).apply {
-                val isLight = !darkTheme && !isOledTheme
-                isAppearanceLightStatusBars = isLight
-                isAppearanceLightNavigationBars = isLight
+                // isAppearanceLight* = true draws dark icons; false draws white icons
+                isAppearanceLightStatusBars = !useLightStatusBarIcons
+                isAppearanceLightNavigationBars = !useLightNavigationBarIcons
             }
         }
     }

@@ -98,7 +98,7 @@ class VideoRepositoryImpl @Inject constructor(
                         uploaderUrl = streamInfo.uploaderUrl,
                         uploaderThumbnailUrl = streamInfo.uploaderAvatars.maxByOrNull { it.width }?.url ?: streamInfo.uploaderAvatars.firstOrNull()?.url,
                         uploaderSubscriberCount = streamInfo.uploaderSubscriberCount,
-                        description = VideoUtils.sanitizeDescription(streamInfo.description?.content),
+                        description = VideoUtils.sanitizeDescription(streamInfo.description?.content()),
                         viewCount = streamInfo.viewCount,
                         likeCount = streamInfo.likeCount,
                         uploadDate = streamInfo.textualUploadDate ?: streamInfo.uploadDate?.offsetDateTime()?.toLocalDate()?.toString(),
@@ -483,8 +483,33 @@ class VideoRepositoryImpl @Inject constructor(
 
     private fun mapToVideoItem(item: StreamInfoItem, uploaderThumbnailUrl: String? = null): VideoItem {
         val vId = VideoUtils.extractVideoId(item.url)
-        val isShort = VideoUtils.isShort(item)
-        return VideoItem(id = vId, title = item.name ?: "Unknown", thumbnailUrl = VideoUtils.getThumbnailForList(vId), uploaderName = item.uploaderName ?: "Unknown", uploaderUrl = item.uploaderUrl ?: "", uploaderThumbnailUrl = uploaderThumbnailUrl ?: item.uploaderAvatars?.firstOrNull()?.url, viewCount = item.viewCount, subscriberCount = null, duration = item.duration, uploadDate = item.textualUploadDate ?: item.uploadDate?.offsetDateTime()?.toLocalDate()?.toString() ?: "", rawUploadDate = item.uploadDate?.instant?.toEpochMilli(), watchProgress = null, isShort = isShort)
+        val streamType = item.streamType
+        val isLive = streamType == StreamType.LIVE_STREAM ||
+            streamType == StreamType.AUDIO_LIVE_STREAM ||
+            streamType?.name == "LIVE"
+        val isShort = !isLive && VideoUtils.isShort(item)
+        val thumbnailUrl = if (isShort) {
+            item.thumbnails.maxByOrNull { it.width }?.url?.takeIf { it.isNotBlank() }
+                ?: VideoUtils.getThumbnailForList(vId)
+        } else {
+            VideoUtils.getThumbnailForList(vId)
+        }
+        return VideoItem(
+            id = vId,
+            title = item.name ?: "Unknown",
+            thumbnailUrl = thumbnailUrl,
+            uploaderName = item.uploaderName ?: "Unknown",
+            uploaderUrl = item.uploaderUrl ?: "",
+            uploaderThumbnailUrl = uploaderThumbnailUrl ?: item.uploaderAvatars?.firstOrNull()?.url,
+            viewCount = item.viewCount,
+            subscriberCount = null,
+            duration = item.duration,
+            uploadDate = item.textualUploadDate ?: item.uploadDate?.offsetDateTime()?.toLocalDate()?.toString() ?: "",
+            rawUploadDate = item.uploadDate?.instant?.toEpochMilli(),
+            watchProgress = null,
+            isShort = isShort,
+            isLive = isLive
+        )
     }
 
     override suspend fun getPlaylistDetails(playlistUrl: String): PlaylistDetails {
@@ -554,7 +579,7 @@ class VideoRepositoryImpl @Inject constructor(
             authorName = item.uploaderName ?: "Unknown",
             authorThumbnailUrl = item.uploaderAvatars?.firstOrNull()?.url,
             authorUrl = item.uploaderUrl,
-            commentText = VideoUtils.sanitizeDescription(item.commentText.content),
+            commentText = VideoUtils.sanitizeDescription(item.commentText.content()),
             publishedTime = item.textualUploadDate,
             likeCount = item.likeCount,
             isHeartedByUploader = item.isHeartedByUploader,

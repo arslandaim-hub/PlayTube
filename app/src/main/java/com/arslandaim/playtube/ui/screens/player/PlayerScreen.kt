@@ -419,8 +419,12 @@ private fun PlayerContent(
     var showCommentsSheet by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
 
-    LaunchedEffect(videoId) {
-        onLoadComments()
+    val hideComments = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideComments
+
+    LaunchedEffect(videoId, hideComments) {
+        if (!hideComments) {
+            onLoadComments()
+        }
     }
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -637,7 +641,7 @@ private fun PlayerContent(
         }
     }
 
-    if (showCommentsSheet) {
+    if (showCommentsSheet && !hideComments) {
         ModalBottomSheet(
             onDismissRequest = { 
                 showCommentsSheet = false

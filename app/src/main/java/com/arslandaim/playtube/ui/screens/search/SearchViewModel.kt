@@ -19,6 +19,7 @@ import com.arslandaim.playtube.data.local.SearchHistoryEntity
 import com.arslandaim.playtube.data.local.SubscriptionEntity
 import com.arslandaim.playtube.domain.model.SearchItem
 import com.arslandaim.playtube.domain.model.SearchSort
+import com.arslandaim.playtube.domain.model.SearchTypeFilter
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.SubtitleItem
 import com.arslandaim.playtube.domain.model.VideoItem
@@ -64,6 +65,9 @@ class SearchViewModel @Inject constructor(
 
     private val _searchSort = MutableStateFlow(SearchSort.RELEVANCE)
     val searchSort: StateFlow<SearchSort> = _searchSort.asStateFlow()
+
+    private val _searchTypeFilter = MutableStateFlow(SearchTypeFilter.ALL)
+    val searchTypeFilter: StateFlow<SearchTypeFilter> = _searchTypeFilter.asStateFlow()
 
     private val _isSortingNewest = MutableStateFlow(false)
     val isSortingNewest: StateFlow<Boolean> = _isSortingNewest.asStateFlow()
@@ -209,11 +213,26 @@ class SearchViewModel @Inject constructor(
         triggerSearch()
     }
 
+    fun onTypeFilterChange(type: SearchTypeFilter) {
+        if (_searchTypeFilter.value == type) return
+        _searchTypeFilter.value = type
+        triggerSearch()
+    }
+
     private fun triggerSearch() {
         if (_searchQuery.value.isNotBlank()) {
             _internalUiState.value = SearchUiState.Loading
             _isSortingNewest.value = (_searchSort.value == SearchSort.UPLOAD_DATE)
             search(_searchQuery.value)
+        }
+    }
+
+    fun recordSearchQuery(query: String) {
+        if (query.isBlank()) return
+        viewModelScope.launch {
+            if (!isSearchHistoryPaused.first() && !isIncognitoMode.first()) {
+                libraryRepository.addSearchQuery(query.trim())
+            }
         }
     }
 
@@ -243,7 +262,7 @@ class SearchViewModel @Inject constructor(
             if (_isSortingNewest.value) {
                 performDeepSearch(query)
             } else {
-                searchVideosUseCase(query, _searchSort.value)
+                searchVideosUseCase(query, _searchSort.value, type = _searchTypeFilter.value)
                     .onSuccess { result ->
                         nextPage = result.nextPage
                         _internalUiState.value = SearchUiState.Success(result.items)
@@ -265,7 +284,7 @@ class SearchViewModel @Inject constructor(
 
         try {
             // Initial Page
-            val initialResult = searchVideosUseCase(query, SearchSort.UPLOAD_DATE).getOrThrow()
+            val initialResult = searchVideosUseCase(query, SearchSort.UPLOAD_DATE, type = _searchTypeFilter.value).getOrThrow()
             allItems.addAll(initialResult.items)
             currentKeys.addAll(initialResult.items.map { it.uniqueKey })
             currentPage = initialResult.nextPage
@@ -277,7 +296,12 @@ class SearchViewModel @Inject constructor(
                 if (currentPage == null) break
                 
                 delay(100) // Small delay to prevent rate limiting and allow UI to breathe
-                val nextResult = searchVideosUseCase.fetchNextPage(query, SearchSort.UPLOAD_DATE, page = currentPage).getOrThrow()
+                val nextResult = searchVideosUseCase.fetchNextPage(
+                    query,
+                    SearchSort.UPLOAD_DATE,
+                    type = _searchTypeFilter.value,
+                    page = currentPage
+                ).getOrThrow()
                 
                 val newItems = nextResult.items.filter { it.uniqueKey !in currentKeys }
                 allItems.addAll(newItems)
@@ -311,7 +335,7 @@ class SearchViewModel @Inject constructor(
 
         isFetchingNextPage.value = true
         viewModelScope.launch {
-            searchVideosUseCase.fetchNextPage(currentQuery, _searchSort.value, page = currentPage)
+            searchVideosUseCase.fetchNextPage(currentQuery, _searchSort.value, type = _searchTypeFilter.value, page = currentPage)
                 .onSuccess { result ->
                     _internalUiState.update { currentState ->
                         if (currentState is SearchUiState.Success) {

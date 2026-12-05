@@ -52,10 +52,6 @@ class NewPipeInitializer @Inject constructor(
                             }
                             return PoTokenResult(vData, token, token)
                         }
-
-                        override fun getWebEmbedClientPoToken(s: String): PoTokenResult? = getWebClientPoToken(s)
-                        override fun getAndroidClientPoToken(s: String): PoTokenResult? = null
-                        override fun getIosClientPoToken(s: String): PoTokenResult? = null
                     }
                     
                     YoutubeStreamExtractor.setPoTokenProvider(poTokenImpl)

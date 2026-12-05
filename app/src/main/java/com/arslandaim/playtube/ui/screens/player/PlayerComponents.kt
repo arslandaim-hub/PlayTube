@@ -140,17 +140,19 @@ fun UnifiedMetadataHub(
         Spacer(modifier = Modifier.height(10.dp))
 
         // 4. Comments Preview
-        CommentsPreviewCard(
-            comments = comments,
-            totalCount = commentCount,
-            onClick = onCommentsClick
-        )
+        if (!com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideComments) {
+            CommentsPreviewCard(
+                comments = comments,
+                totalCount = commentCount,
+                onClick = onCommentsClick
+            )
 
-        Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider(
-            thickness = 0.5.dp, 
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
-        )
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
+            )
+        }
     }
 }
 
@@ -247,6 +249,7 @@ fun VideoHeaderSection(
         
         Spacer(modifier = Modifier.height(4.dp))
         
+        val hideViewCounts = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideViewCounts
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -255,19 +258,21 @@ fun VideoHeaderSection(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            Text(
-                text = "${VideoUtils.formatViewCount(viewCount)} views",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Black
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "•",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+            if (!hideViewCounts) {
+                Text(
+                    text = "${VideoUtils.formatViewCount(viewCount)} views",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Black
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "•",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
             Text(
                 text = VideoUtils.formatUploadDate(uploadDate),
                 style = MaterialTheme.typography.labelMedium,
@@ -346,7 +351,8 @@ fun ChannelInfoSection(
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if ((subscriberCount != null) && (subscriberCount > 0)) {
+                val hideSubscribers = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideSubscriberCounts
+                if (!hideSubscribers && (subscriberCount != null) && (subscriberCount > 0)) {
                     Text(
                         text = "${VideoUtils.formatNumber(subscriberCount)} subscribers",
                         style = MaterialTheme.typography.labelSmall,
@@ -400,8 +406,9 @@ fun PlayerActionRow(
     onRepeatClick: () -> Unit,
     onToggleAudioOnly: () -> Unit = {}
 ) {
+    val hideLikes = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideLikeCounts
     val defaultLikeText = if (isFavorite) stringResource(R.string.liked) else stringResource(R.string.like)
-    val likeLabel = if (likeCount > 0) VideoUtils.formatNumber(likeCount) else defaultLikeText
+    val likeLabel = if (!hideLikes && likeCount > 0) VideoUtils.formatNumber(likeCount) else defaultLikeText
 
     Row(
         modifier = Modifier

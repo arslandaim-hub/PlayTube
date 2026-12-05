@@ -90,6 +90,7 @@ class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var connectivityObserver: ConnectivityObserver
     @Inject lateinit var miniPlayerManager: MiniPlayerManager
+    @Inject lateinit var shortsRepository: com.arslandaim.playtube.domain.repository.ShortsRepository
     
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -99,6 +100,7 @@ class MainActivity : AppCompatActivity() {
 
     private val mainViewModel: MainViewModel by viewModels()
     private val playerViewModel: com.arslandaim.playtube.ui.screens.player.PlayerViewModel by viewModels()
+    private val shortsViewModel: com.arslandaim.playtube.ui.screens.shorts.ShortsViewModel by viewModels()
     private val updateViewModel: UpdateViewModel by viewModels()
 
     private val pendingDeepLink = MutableStateFlow<Intent?>(null)
@@ -107,6 +109,10 @@ class MainActivity : AppCompatActivity() {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        if (savedInstanceState == null) {
+            shortsRepository.markSessionStale()
+        }
 
         pendingDeepLink.value = intent
 
@@ -161,6 +167,10 @@ class MainActivity : AppCompatActivity() {
             }
             val isBackgroundPlayEnabled by mainViewModel.isBackgroundPlayEnabled.collectAsStateWithLifecycle()
             val isOnboardingCompleted by mainViewModel.isOnboardingCompleted.collectAsStateWithLifecycle()
+            val hideViewCounts by mainViewModel.isHideViewCountsEnabled.collectAsStateWithLifecycle()
+            val hideLikeCounts by mainViewModel.isHideLikeCountsEnabled.collectAsStateWithLifecycle()
+            val hideSubscriberCounts by mainViewModel.isHideSubscriberCountsEnabled.collectAsStateWithLifecycle()
+            val hideComments by mainViewModel.isHideCommentsEnabled.collectAsStateWithLifecycle()
 
             if (isOnboardingCompleted == null) return@setContent
             
@@ -188,13 +198,30 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            val navController = rememberNavController()
+            val navBackStackEntry by navController.currentBackStackEntryAsState()
+            val currentRoute = navBackStackEntry?.destination?.route
+            val currentScreen = remember<Destination?>(currentRoute) { currentRoute.toDestination() }
+            val isMainRoute = currentScreen?.isTopLevel == true
+            val isOnboarding = currentScreen is Destination.Onboarding
+            val isShortsRoute = currentScreen is Destination.Shorts
+
             PlayTubeTheme(
                 darkTheme = darkTheme,
                 isDynamicColorEnabled = mainViewModel.isDynamicColorEnabled.collectAsStateWithLifecycle().value,
                 appThemeColor = mainViewModel.appThemeColor.collectAsStateWithLifecycle().value,
-                isOledTheme = isOled
+                isOledTheme = isOled,
+                useLightStatusBarIcons = darkTheme || isOled || isShortsRoute,
+                useLightNavigationBarIcons = darkTheme || isOled
             ) {
-                val navController = rememberNavController()
+                CompositionLocalProvider(
+                    com.arslandaim.playtube.ui.theme.LocalVisualMetrics provides com.arslandaim.playtube.ui.theme.VisualMetricsConfig(
+                        hideViewCounts = hideViewCounts,
+                        hideLikeCounts = hideLikeCounts,
+                        hideSubscriberCounts = hideSubscriberCounts,
+                        hideComments = hideComments
+                    )
+                ) {
                 val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
 
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -211,8 +238,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentRoute = navBackStackEntry?.destination?.route
                 val playerVisibility by miniPlayerManager.visibilityState.collectAsStateWithLifecycle()
                 val isExpanded = playerVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Expanded
 
@@ -234,10 +259,6 @@ class MainActivity : AppCompatActivity() {
 
                 val isIncognitoMode by mainViewModel.isIncognitoMode.collectAsStateWithLifecycle()
                 val isOffline by mainViewModel.isOffline.collectAsStateWithLifecycle()
-
-                val currentScreen = remember<Destination?>(currentRoute) { currentRoute.toDestination() }
-                val isMainRoute = currentScreen?.isTopLevel == true
-                val isOnboarding = currentScreen is Destination.Onboarding
                 
                 LaunchedEffect(currentRoute) {
                     val isPlayer = currentRoute?.contains("Player") == true
@@ -250,12 +271,21 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                // Pause main player audio cleanly when user enters the Shorts tab
+                LaunchedEffect(isShortsRoute) {
+                    if (isShortsRoute && playerViewModel.player.isPlaying) {
+                        playerViewModel.player.pause()
+                    }
+                }
+
                 val showBars by remember(isMainRoute, isOnboarding, uiState.isInPipMode) {
                     derivedStateOf { isMainRoute && !uiState.isInPipMode && !isOnboarding }
                 }
 
                 val showTopBarActual by remember(showBars, currentScreen) {
-                    derivedStateOf { showBars && currentScreen !is Destination.Search }
+                    derivedStateOf {
+                        showBars && currentScreen !is Destination.Search && currentScreen !is Destination.Shorts
+                    }
                 }
                 
                 val barsVisibilityProgress by animateFloatAsState(
@@ -399,7 +429,10 @@ class MainActivity : AppCompatActivity() {
                                             .navigationBarsPadding()
                                             .height(MainActivity.BOTTOM_BAR_HEIGHT)
                                     ) {
-                                        PlayTubeBottomBar(navController = navController)
+                                        PlayTubeBottomBar(
+                                            navController = navController,
+                                            onShortsReselected = { shortsViewModel.refreshFeed() }
+                                        )
                                     }
                                 }
                             }
@@ -407,24 +440,26 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                PlayerOverlay(
-                    isExpanded = isExpanded,
-                    currentVideo = currentVideo,
-                    bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgress else 0.dp,
-                    isIncognito = isIncognitoMode,
-                    viewModel = playerViewModel,
-                    navController = navController,
-                    onClose = { miniPlayerManager.close { playerViewModel.stopPlayback() } },
-                    onMaximize = { miniPlayerManager.maximize() },
-                    onMinimize = { currentVideo?.let { miniPlayerManager.minimize(it) } },
-                    onChannelClick = { url ->
-                        currentVideo?.let { miniPlayerManager.minimize(it) }
-                        navController.navigate(Destination.Channel(url))
-                    },
-                    onVideoClick = { playerViewModel.loadVideo(it) },
-                    onAddToPlaylistClick = { mainViewModel.showPlaylistSelection(it) },
-                    content = {}
-                )
+                if (!isShortsRoute || isExpanded) {
+                    PlayerOverlay(
+                        isExpanded = isExpanded,
+                        currentVideo = currentVideo,
+                        bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgress else 0.dp,
+                        isIncognito = isIncognitoMode,
+                        viewModel = playerViewModel,
+                        navController = navController,
+                        onClose = { miniPlayerManager.close { playerViewModel.stopPlayback() } },
+                        onMaximize = { miniPlayerManager.maximize() },
+                        onMinimize = { currentVideo?.let { miniPlayerManager.minimize(it) } },
+                        onChannelClick = { url ->
+                            currentVideo?.let { miniPlayerManager.minimize(it) }
+                            navController.navigate(Destination.Channel(url))
+                        },
+                        onVideoClick = { playerViewModel.loadVideo(it) },
+                        onAddToPlaylistClick = { mainViewModel.showPlaylistSelection(it) },
+                        content = {}
+                    )
+                }
 
                 // Global Offline Notification
                 var showBanner by remember { mutableStateOf(false) }
@@ -517,6 +552,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         )
                     }
+                }
                 }
             }
         }
@@ -632,6 +668,11 @@ class MainActivity : AppCompatActivity() {
                 val query = data.getQueryParameter("search_query") ?: data.getQueryParameter("q")
                 if (!query.isNullOrBlank()) navController.navigate(Destination.Search(query)) { launchSingleTop = true }
             }
+            url.contains("/shorts/") && videoId.isNotBlank() -> {
+                navController.navigate(Destination.Shorts(initialVideoId = videoId)) {
+                    launchSingleTop = true
+                }
+            }
             videoId.isNotBlank() -> playerViewModel.loadVideo(VideoItem(id = videoId, title = "Loading...", thumbnailUrl = "", uploaderName = "", uploaderUrl = null, viewCount = 0, uploadDate = null, duration = 0, isShort = false))
         }
         intent.action = null
@@ -639,9 +680,16 @@ class MainActivity : AppCompatActivity() {
 }
 
 @Composable
-fun PlayTubeBottomBar(navController: androidx.navigation.NavHostController) {
-    val items = listOf(
+fun PlayTubeBottomBar(
+    navController: androidx.navigation.NavHostController,
+    onShortsReselected: () -> Unit = {}
+) {
+    val shortsOutlined = androidx.compose.ui.res.painterResource(R.drawable.ic_shorts)
+    val shortsFilled = androidx.compose.ui.res.painterResource(R.drawable.ic_shorts_filled)
+
+    val items: List<Triple<Destination, androidx.compose.ui.graphics.vector.ImageVector?, String>> = listOf(
         Triple(Destination.Home, Icons.Default.Home, stringResource(R.string.tab_for_you)),
+        Triple(Destination.Shorts(), null, stringResource(R.string.shorts)),
         Triple(Destination.Subscriptions, Icons.Default.Subscriptions, stringResource(R.string.subscriptions)),
         Triple(Destination.Search(""), Icons.Default.Search, stringResource(R.string.search)),
         Triple(Destination.Library, Icons.Default.LibraryMusic, stringResource(R.string.library))
@@ -662,18 +710,27 @@ fun PlayTubeBottomBar(navController: androidx.navigation.NavHostController) {
             } == true
             
             NavigationBarItem(
-                icon = { 
-                    Icon(
-                        imageVector = icon, 
-                        contentDescription = null, 
-                        modifier = Modifier.size(20.dp)
-                    ) 
+                icon = {
+                    if (icon != null) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(
+                            painter = if (isSelected) shortsFilled else shortsOutlined,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 },
                 label = { 
                     Text(
                         text = label, 
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
                     ) 
                 },
                 selected = isSelected,
@@ -693,6 +750,8 @@ fun PlayTubeBottomBar(navController: androidx.navigation.NavHostController) {
                             launchSingleTop = true
                             restoreState = true
                         }
+                    } else if (destination is Destination.Shorts) {
+                        onShortsReselected()
                     }
                 }
             )

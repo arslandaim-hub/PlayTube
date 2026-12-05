@@ -12,6 +12,7 @@ import com.arslandaim.playtube.domain.model.SearchItem
 import com.arslandaim.playtube.domain.model.PlaylistItem
 import com.arslandaim.playtube.domain.model.UploadDateFilter
 import com.arslandaim.playtube.domain.model.DurationFilter
+import com.arslandaim.playtube.domain.model.SearchTypeFilter
 import com.arslandaim.playtube.domain.repository.SearchRepository
 import com.arslandaim.playtube.data.network.NewPipeInitializer
 import com.arslandaim.playtube.utils.Constants
@@ -22,6 +23,7 @@ import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import javax.inject.Inject
@@ -33,7 +35,8 @@ class SearchRepositoryImpl @Inject constructor(
         query: String,
         sort: SearchSort,
         uploadDate: UploadDateFilter,
-        duration: DurationFilter
+        duration: DurationFilter,
+        type: SearchTypeFilter
     ): PaginatedList<SearchItem> {
         initializer.ensureInitialized()
         return withContext(Dispatchers.IO) {
@@ -43,8 +46,10 @@ class SearchRepositoryImpl @Inject constructor(
                 val sortFilter = sort.value
                 val contentFilters = mutableListOf<String>()
                 
-                // Base filter
-                if (sort == SearchSort.UPLOAD_DATE) {
+                // Base filter: respect explicit type filter, or use "videos" when sorting/filtering video-only criteria
+                if (type != SearchTypeFilter.ALL) {
+                    contentFilters.add(type.value)
+                } else if (sort == SearchSort.UPLOAD_DATE || duration != DurationFilter.ALL || uploadDate != UploadDateFilter.ALL) {
                     contentFilters.add("videos")
                 } else {
                     contentFilters.add("all")
@@ -108,6 +113,7 @@ class SearchRepositoryImpl @Inject constructor(
         sort: SearchSort,
         uploadDate: UploadDateFilter,
         duration: DurationFilter,
+        type: SearchTypeFilter,
         page: Page
     ): PaginatedList<SearchItem> {
         initializer.ensureInitialized()
@@ -118,7 +124,9 @@ class SearchRepositoryImpl @Inject constructor(
                 val sortFilter = sort.value
                 val contentFilters = mutableListOf<String>()
                 
-                if (sort == SearchSort.UPLOAD_DATE) {
+                if (type != SearchTypeFilter.ALL) {
+                    contentFilters.add(type.value)
+                } else if (sort == SearchSort.UPLOAD_DATE || duration != DurationFilter.ALL || uploadDate != UploadDateFilter.ALL) {
                     contentFilters.add("videos")
                 } else {
                     contentFilters.add("all")
@@ -178,12 +186,22 @@ class SearchRepositoryImpl @Inject constructor(
         val videoId = VideoUtils.extractVideoId(item.url)
         val uploadDate = item.textualUploadDate ?: item.uploadDate?.offsetDateTime()?.toLocalDate()?.toString() ?: ""
         val rawUploadDate = item.uploadDate?.instant?.toEpochMilli() ?: VideoUtils.parseTextualUploadDate(item.textualUploadDate)
-        val isShort = VideoUtils.isShort(item)
+        val streamType = item.streamType
+        val isLive = streamType == StreamType.LIVE_STREAM ||
+            streamType == StreamType.AUDIO_LIVE_STREAM ||
+            streamType?.name == "LIVE"
+        val isShort = !isLive && VideoUtils.isShort(item)
+        val thumbnailUrl = if (isShort) {
+            item.thumbnails.maxByOrNull { it.width }?.url?.takeIf { it.isNotBlank() }
+                ?: VideoUtils.getThumbnailForList(videoId)
+        } else {
+            VideoUtils.getThumbnailForList(videoId)
+        }
         
         return VideoItem(
             id = videoId,
             title = item.name ?: "Unknown Title",
-            thumbnailUrl = VideoUtils.getThumbnailForList(videoId),
+            thumbnailUrl = thumbnailUrl,
             uploaderName = item.uploaderName ?: "Unknown Channel",
             uploaderUrl = item.uploaderUrl ?: "",
             uploaderThumbnailUrl = item.uploaderAvatars?.firstOrNull()?.url,
@@ -192,7 +210,8 @@ class SearchRepositoryImpl @Inject constructor(
             duration = item.duration,
             uploadDate = uploadDate,
             rawUploadDate = rawUploadDate,
-            isShort = isShort
+            isShort = isShort,
+            isLive = isLive
         )
     }
 

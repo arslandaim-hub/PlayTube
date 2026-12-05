@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -41,6 +42,8 @@ import com.arslandaim.playtube.ui.screens.settings.RecommendationSettingsScreen
 import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionsScreen
 import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionFeedScreen
 import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionsFeedViewModel
+import com.arslandaim.playtube.ui.screens.shorts.ShortsScreen
+import com.arslandaim.playtube.ui.screens.shorts.ShortsViewModel
 
 import androidx.navigation.toRoute
 
@@ -54,6 +57,7 @@ fun NavGraph(
     val playerViewModel: PlayerViewModel = hiltViewModel(activity)
     val libraryViewModel: LibraryViewModel = hiltViewModel(activity)
     val mainViewModel: MainViewModel = hiltViewModel(activity)
+    val shortsViewModel: ShortsViewModel = hiltViewModel(activity)
 
     val springSpec = spring<Float>(
         dampingRatio = Spring.DampingRatioNoBouncy,
@@ -117,6 +121,15 @@ fun NavGraph(
     ) {
         composable<Destination.Home> {
             val viewModel: HomeViewModel = hiltViewModel()
+            val navigateToShortsTab: () -> Unit = {
+                navController.navigate(Destination.Shorts()) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
             HomeScreen(
                 viewModel = viewModel,
                 libraryViewModel = libraryViewModel,
@@ -124,6 +137,10 @@ fun NavGraph(
                 onVideoClick = { video ->
                     playerViewModel.loadVideo(video)
                 },
+                onShortClick = {
+                    navigateToShortsTab()
+                },
+                onSeeAllShortsClick = navigateToShortsTab,
                 onChannelClick = { channelUrl: String ->
                     navController.navigate(Destination.Channel(channelUrl))
                 },
@@ -132,6 +149,27 @@ fun NavGraph(
                 },
                 onNavigateToDownloads = {
                     navController.navigate(Destination.Downloads) {
+                        launchSingleTop = true
+                    }
+                }
+            )
+        }
+        composable<Destination.Shorts> { backStackEntry ->
+            val shortsDest: Destination.Shorts = backStackEntry.toRoute()
+            ShortsScreen(
+                initialVideoId = shortsDest.initialVideoId,
+                viewModel = shortsViewModel,
+                onChannelClick = { channelUrl ->
+                    navController.navigate(Destination.Channel(channelUrl))
+                },
+                onAddToPlaylistClick = { video ->
+                    mainViewModel.showPlaylistSelection(video)
+                },
+                onOpenInFullPlayer = { video ->
+                    playerViewModel.loadVideo(video)
+                },
+                onSearchClick = {
+                    navController.navigate(Destination.Search()) {
                         launchSingleTop = true
                     }
                 }
@@ -334,6 +372,11 @@ fun NavGraph(
                 onBarsVisibilityChange = onBarsVisibilityChange,
                 onVideoClick = { video ->
                     playerViewModel.loadVideo(video)
+                },
+                onShortClick = { videoId ->
+                    navController.navigate(Destination.Shorts(initialVideoId = videoId)) {
+                        launchSingleTop = true
+                    }
                 },
                 onAddToPlaylistClick = { video ->
                     mainViewModel.showPlaylistSelection(video)

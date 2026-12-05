@@ -23,9 +23,11 @@ import androidx.room.TypeConverters
         LocalPlaylistVideoEntity::class,
         FeedCacheEntity::class,
         DownloadMissionEntity::class,
-        DownloadChunkEntity::class
+        DownloadChunkEntity::class,
+        ShortsHistoryEntity::class,
+        ShortsInterestEntity::class
     ],
-    version = 16
+    version = 17
 )
 @TypeConverters(Converters::class)
 abstract class PlayTubeDatabase : RoomDatabase() {
@@ -40,4 +42,6 @@ abstract class PlayTubeDatabase : RoomDatabase() {
     abstract fun blacklistDao(): BlacklistDao
     abstract fun localPlaylistDao(): LocalPlaylistDao
     abstract fun feedCacheDao(): FeedCacheDao
+    abstract fun shortsHistoryDao(): ShortsHistoryDao
+    abstract fun shortsInterestDao(): ShortsInterestDao
 }

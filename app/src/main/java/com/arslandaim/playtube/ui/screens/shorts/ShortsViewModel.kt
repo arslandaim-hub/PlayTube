@@ -1,0 +1,1061 @@
+/*
+ * PlayTube Project Original (2026)
+ * arslandaim-hub (GitHub.com/arslandaim-hub)
+ * Licenced Under GPL-3.0+
+*/
+package com.arslandaim.playtube.ui.screens.shorts
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import coil3.ImageLoader
+import coil3.request.ImageRequest
+import com.arslandaim.playtube.data.local.FavoriteEntity
+import com.arslandaim.playtube.data.local.SubscriptionEntity
+import com.arslandaim.playtube.domain.model.CommentItem
+import com.arslandaim.playtube.domain.model.ShortMetadata
+import com.arslandaim.playtube.domain.model.StreamBundle
+import com.arslandaim.playtube.domain.model.StreamItem
+import com.arslandaim.playtube.domain.model.SubtitleItem
+import com.arslandaim.playtube.domain.model.VideoItem
+import com.arslandaim.playtube.domain.repository.LibraryRepository
+import com.arslandaim.playtube.domain.repository.ShortsRepository
+import com.arslandaim.playtube.domain.repository.VideoRepository
+import com.arslandaim.playtube.domain.usecase.DownloadVideoUseCase
+import com.arslandaim.playtube.domain.usecase.GetVideoStreamsUseCase
+import com.arslandaim.playtube.domain.usecase.ToggleFavoriteUseCase
+import com.arslandaim.playtube.domain.usecase.ToggleSubscriptionUseCase
+import com.arslandaim.playtube.ui.components.DownloadDialogState
+import com.arslandaim.playtube.utils.PTLog
+import com.arslandaim.playtube.utils.VideoUtils
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.Page
+import javax.inject.Inject
+
+@UnstableApi
+@HiltViewModel
+class ShortsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val shortsRepository: ShortsRepository,
+    private val videoRepository: VideoRepository,
+    libraryRepository: LibraryRepository,
+    private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
+    private val toggleSubscriptionUseCase: ToggleSubscriptionUseCase,
+    private val getVideoStreamsUseCase: GetVideoStreamsUseCase,
+    private val downloadVideoUseCase: DownloadVideoUseCase,
+    private val imageLoader: ImageLoader,
+    val playerPool: ShortsPlayerPool
+) : ViewModel() {
+
+    companion object {
+        private const val TAG = "ShortsViewModel"
+        private const val PAGINATION_THRESHOLD = 6
+        private const val STREAM_PREFETCH_WINDOW = 4
+        private const val MAX_RECOVERY_ATTEMPTS = 2
+        private const val CACHE_PRUNE_RADIUS = 15
+    }
+
+    private val _shorts = MutableStateFlow<List<VideoItem>>(emptyList())
+    val shorts: StateFlow<List<VideoItem>> = _shorts.asStateFlow()
+
+    private val _metadataMap = MutableStateFlow<Map<String, ShortMetadata>>(emptyMap())
+    val metadataMap: StateFlow<Map<String, ShortMetadata>> = _metadataMap.asStateFlow()
+
+    private val _isInitialLoading = MutableStateFlow(true)
+    val isInitialLoading: StateFlow<Boolean> = _isInitialLoading.asStateFlow()
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _isLoadingMore = MutableStateFlow(false)
+    val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
+
+    private val _paginationError = MutableStateFlow(false)
+    val paginationError: StateFlow<Boolean> = _paginationError.asStateFlow()
+
+    private val _feedError = MutableStateFlow<String?>(null)
+    val feedError: StateFlow<String?> = _feedError.asStateFlow()
+
+    private val _activeIndex = MutableStateFlow(0)
+    val activeIndex: StateFlow<Int> = _activeIndex.asStateFlow()
+
+    // Live Room-backed Likes (Favorites) and Subscriptions
+    val likedVideoIds: StateFlow<Set<String>> = libraryRepository.getFavorites()
+        .map { list -> list.mapTo(HashSet()) { it.videoId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val subscribedKeys: StateFlow<Set<String>> = libraryRepository.getSubscriptions()
+        .map { list ->
+            buildSet {
+                list.forEach { sub ->
+                    add(sub.channelId)
+                    VideoUtils.extractChannelId(sub.channelId)?.let { add(it) }
+                    if (sub.name.isNotBlank()) add(sub.name.lowercase())
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    // Tracks optimistic +1 / -1 like count adjustment for Shorts toggled during this session
+    private val _sessionLikeDelta = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val sessionLikeDelta: StateFlow<Map<String, Int>> = _sessionLikeDelta.asStateFlow()
+
+    private val _dislikedVideoIds = MutableStateFlow<Set<String>>(emptySet())
+    val dislikedVideoIds: StateFlow<Set<String>> = _dislikedVideoIds.asStateFlow()
+
+    // Comments Sheet State
+    private val _commentsState = MutableStateFlow(ShortsCommentsState())
+    val commentsState: StateFlow<ShortsCommentsState> = _commentsState.asStateFlow()
+
+    // Download Dialog State
+    private val _downloadState = MutableStateFlow<DownloadDialogState>(DownloadDialogState.Idle)
+    val downloadState: StateFlow<DownloadDialogState> = _downloadState.asStateFlow()
+
+    private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val snackbarMessage: SharedFlow<String> = _snackbarMessage.asSharedFlow()
+
+    private val _advanceToNextEvent = MutableSharedFlow<Int>(extraBufferCapacity = 2)
+    val advanceToNextEvent: SharedFlow<Int> = _advanceToNextEvent.asSharedFlow()
+
+    private val _scrollToPageEvent = MutableSharedFlow<Int>(extraBufferCapacity = 2)
+    val scrollToPageEvent: SharedFlow<Int> = _scrollToPageEvent.asSharedFlow()
+
+    private val loadMoreMutex = Mutex()
+    private val prefetchSemaphore = Semaphore(3)
+    private val resolvedBundles = mutableMapOf<String, StreamBundle>()
+    private val inFlightResolutions = HashSet<String>()
+    private val recoveryCounts = mutableMapOf<String, Int>()
+    private var activeTrackedVideo: VideoItem? = null
+    private var lastActivatedVideoId: String? = null
+    private var activePlaySegmentStartMs: Long = 0L
+    private var activePlayAccumulatedMs: Long = 0L
+    private var activeTrackedDurationMs: Long = 0L
+    private var lastHandledInitialVideoId: String? = null
+    private var initialLoadJob: Job? = null
+    private var refreshJob: Job? = null
+    private var stagedFeedFillJob: Job? = null
+    private var handledStaleSinceResume: Boolean = false
+    private var commentsJob: Job? = null
+    private var repliesJob: Job? = null
+
+    init {
+        observePlayerErrors()
+        observeActivePlaybackTime()
+    }
+
+    private fun observeActivePlaybackTime() {
+        viewModelScope.launch {
+            playerPool.isPlaying.collect { playing ->
+                if (activeTrackedVideo == null) {
+                    activePlaySegmentStartMs = 0L
+                    return@collect
+                }
+                if (playing) {
+                    if (activePlaySegmentStartMs == 0L) {
+                        activePlaySegmentStartMs = System.currentTimeMillis()
+                    }
+                } else {
+                    if (activePlaySegmentStartMs > 0L) {
+                        activePlayAccumulatedMs += (System.currentTimeMillis() - activePlaySegmentStartMs).coerceAtLeast(0L)
+                        activePlaySegmentStartMs = 0L
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            playerPool.durationMs.collect { dur ->
+                if (dur > 0L && activeTrackedVideo != null) {
+                    activeTrackedDurationMs = dur
+                }
+            }
+        }
+    }
+
+    private fun isSessionRefreshInFlight(): Boolean {
+        return stagedFeedFillJob?.isActive == true ||
+            initialLoadJob?.isActive == true ||
+            refreshJob?.isActive == true
+    }
+
+    fun initialize(initialVideoId: String? = null) {
+        if (consumeAndOpenStagedShort()) return
+        val cleanInitialId = initialVideoId?.trim()?.takeIf { it.length == 11 }
+        if (_shorts.value.isNotEmpty()) {
+            if (cleanInitialId != null && cleanInitialId != lastHandledInitialVideoId) {
+                openSpecificShort(cleanInitialId)
+            } else if (shortsRepository.isSessionStale() && !handledStaleSinceResume && !isSessionRefreshInFlight()) {
+                handledStaleSinceResume = true
+                refreshFeed()
+            }
+            return
+        }
+        if (initialLoadJob?.isActive == true && cleanInitialId == lastHandledInitialVideoId) {
+            return
+        }
+        lastHandledInitialVideoId = cleanInitialId
+        if (shortsRepository.isSessionStale()) {
+            handledStaleSinceResume = true
+        }
+        loadInitialFeed(cleanInitialId)
+    }
+
+    fun onScreenResumed() {
+        if (consumeAndOpenStagedShort()) return
+        if (_shorts.value.isNotEmpty() &&
+            shortsRepository.isSessionStale() &&
+            !handledStaleSinceResume &&
+            !isSessionRefreshInFlight()
+        ) {
+            handledStaleSinceResume = true
+            refreshFeed()
+            return
+        }
+        val current = _shorts.value.getOrNull(_activeIndex.value)
+        if (current != null && activeTrackedVideo?.id != current.id) {
+            beginTrackingVideo(current)
+        }
+    }
+
+    fun onScreenPaused() {
+        handledStaleSinceResume = false
+        flushActiveWatchEngagement()
+    }
+
+    private fun consumeAndOpenStagedShort(): Boolean {
+        val staged = shortsRepository.consumeStagedShort() ?: return false
+        openStagedShort(staged)
+        return true
+    }
+
+    /**
+     * Immediately opens a [VideoItem] tapped from the Home screen Shorts shelf with full metadata
+     * (zero "Loading..." placeholder), preserving close-and-reopen staleness semantics and scrolling
+     * the pager cleanly to the exact target index.
+     */
+    fun openStagedShort(video: VideoItem) {
+        val normalized = video.copy(isShort = true)
+        lastHandledInitialVideoId = normalized.id
+        shortsRepository.markVideoSeen(normalized.id)
+
+        val currentList = _shorts.value
+        val wasSessionStale = shortsRepository.isSessionStale()
+        val needsFreshFeed = currentList.isEmpty() || (wasSessionStale && !handledStaleSinceResume)
+
+        if (needsFreshFeed) {
+            if (wasSessionStale) {
+                handledStaleSinceResume = true
+            }
+            stagedFeedFillJob?.cancel()
+            initialLoadJob?.cancel()
+            refreshJob?.cancel()
+            _isRefreshing.value = false
+            flushActiveWatchEngagement()
+            playerPool.reset()
+            lastActivatedVideoId = null
+            resolvedBundles.clear()
+            recoveryCounts.clear()
+            _metadataMap.value = emptyMap()
+            _feedError.value = null
+            _paginationError.value = false
+            _isInitialLoading.value = false
+
+            _shorts.value = listOf(normalized)
+            _activeIndex.value = 0
+            _scrollToPageEvent.tryEmit(0)
+            onPageSettled(0)
+
+            stagedFeedFillJob = viewModelScope.launch {
+                try {
+                    if (wasSessionStale) {
+                        shortsRepository.resetSession(preserveHistoryAvoidance = true)
+                    }
+                    shortsRepository.markVideoSeen(normalized.id)
+                    val fresh = shortsRepository.loadInitialShorts(null)
+                    if (fresh.isNotEmpty()) {
+                        _shorts.update { existing ->
+                            val existingIds = existing.mapTo(HashSet()) { it.id }
+                            existing + fresh.filter { it.id !in existingIds }
+                        }
+                        prefetchUpcomingWindow(_activeIndex.value)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    PTLog.w(TAG, "Failed to populate Shorts feed after staged Short: ${e.message}")
+                }
+            }
+            return
+        }
+
+        val existingIdx = currentList.indexOfFirst { it.id == normalized.id }
+        if (existingIdx != -1) {
+            _activeIndex.value = existingIdx
+            _scrollToPageEvent.tryEmit(existingIdx)
+            onPageSettled(existingIdx)
+            return
+        }
+
+        _shorts.update { listOf(normalized) + it }
+        _activeIndex.value = 0
+        _scrollToPageEvent.tryEmit(0)
+        onPageSettled(0)
+    }
+
+    private fun beginTrackingVideo(video: VideoItem) {
+        activeTrackedVideo = video
+        activePlayAccumulatedMs = 0L
+        activeTrackedDurationMs = if (video.duration > 0L) video.duration * 1000L else 0L
+        activePlaySegmentStartMs = if (playerPool.isPlaying.value) System.currentTimeMillis() else 0L
+    }
+
+    private fun openSpecificShort(videoId: String) {
+        lastHandledInitialVideoId = videoId
+        val existingIdx = _shorts.value.indexOfFirst { it.id == videoId }
+        if (existingIdx != -1) {
+            _activeIndex.value = existingIdx
+            _scrollToPageEvent.tryEmit(existingIdx)
+            onPageSettled(existingIdx)
+            return
+        }
+        viewModelScope.launch {
+            val placeholder = VideoItem(
+                id = videoId,
+                title = "Loading...",
+                thumbnailUrl = VideoUtils.getHighResThumbnail(videoId),
+                uploaderName = "",
+                uploaderUrl = null,
+                viewCount = 0L,
+                uploadDate = null,
+                duration = 0L,
+                isShort = true
+            )
+            _shorts.update { listOf(placeholder) + it }
+            _activeIndex.value = 0
+            _scrollToPageEvent.tryEmit(0)
+            onPageSettled(0)
+        }
+    }
+
+    fun loadInitialFeed(initialVideoId: String? = null) {
+        stagedFeedFillJob?.cancel()
+        refreshJob?.cancel()
+        initialLoadJob?.cancel()
+        initialLoadJob = viewModelScope.launch {
+            _isInitialLoading.value = true
+            _feedError.value = null
+            lastActivatedVideoId = null
+            try {
+                val initial = shortsRepository.loadInitialShorts(initialVideoId)
+                if (initial.isEmpty()) {
+                    _feedError.value = "No Shorts available right now. Check your connection and retry."
+                } else {
+                    _shorts.value = initial
+                    _activeIndex.value = 0
+                    prefetchThumbnails(initial.take(4))
+                    onPageSettled(0)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PTLog.e(TAG, "Failed to load initial Shorts feed", e)
+                _feedError.value = e.message ?: "Unable to load Shorts"
+            } finally {
+                _isInitialLoading.value = false
+            }
+        }
+    }
+
+    fun refreshFeed() {
+        if (refreshJob?.isActive == true) return
+        stagedFeedFillJob?.cancel()
+        initialLoadJob?.cancel()
+        handledStaleSinceResume = true
+        refreshJob = viewModelScope.launch {
+            val hadExistingFeed = _shorts.value.isNotEmpty()
+            flushActiveWatchEngagement()
+            playerPool.pauseAll()
+            _isRefreshing.value = true
+            if (!hadExistingFeed) {
+                _isInitialLoading.value = true
+            }
+            _feedError.value = null
+            _paginationError.value = false
+            try {
+                shortsRepository.resetSession(preserveHistoryAvoidance = true)
+                val fresh = shortsRepository.loadInitialShorts(null)
+                if (fresh.isEmpty()) {
+                    if (hadExistingFeed) {
+                        _snackbarMessage.tryEmit("Could not load fresh Shorts right now")
+                    } else {
+                        _feedError.value = "Could not load fresh Shorts. Please retry."
+                    }
+                } else {
+                    playerPool.reset()
+                    lastActivatedVideoId = null
+                    resolvedBundles.clear()
+                    recoveryCounts.clear()
+                    _metadataMap.value = emptyMap()
+                    _shorts.value = fresh
+                    _activeIndex.value = 0
+                    _scrollToPageEvent.tryEmit(0)
+                    prefetchThumbnails(fresh.take(4))
+                    onPageSettled(0)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PTLog.e(TAG, "Failed to refresh Shorts feed", e)
+                if (hadExistingFeed) {
+                    _snackbarMessage.tryEmit("Unable to refresh Shorts. Check your connection.")
+                } else {
+                    _feedError.value = e.message ?: "Unable to refresh Shorts"
+                }
+            } finally {
+                _isRefreshing.value = false
+                _isInitialLoading.value = false
+            }
+        }
+    }
+
+    /**
+     * Called when the VerticalPager settles on [index].
+     * Coordinates immediate playback handoff, standby `n+1` preloading,
+     * sliding-window StreamBundle prefetching (`n+1..n+4`), cache pruning, and proactive pagination.
+     */
+    fun onPageSettled(index: Int) {
+        val list = _shorts.value
+        if (index !in list.indices) return
+        val current = list[index]
+        val alreadyActive = (lastActivatedVideoId == current.id && _activeIndex.value == index)
+
+        if (activeTrackedVideo?.id != current.id) {
+            flushActiveWatchEngagement()
+            beginTrackingVideo(current)
+        }
+        _activeIndex.value = index
+
+        if (!alreadyActive) {
+            lastActivatedVideoId = current.id
+            val cachedBundle = resolvedBundles[current.id]
+
+            // 1. Immediate player activation (instant promotion if preloaded in standby slot!)
+            playerPool.activate(current.id, cachedBundle)
+
+            // 2. If active Short's StreamBundle isn't resolved yet, resolve it at top priority
+            if (cachedBundle == null) {
+                resolveAndPrepareShort(current, isActive = true)
+            } else {
+                publishMetadataFromBundle(current.id, cachedBundle)
+            }
+        }
+
+        // 3 & 4. Preload standby (n+1), prefetch n+1..n+4 bundles & thumbnails
+        prefetchUpcomingWindow(index)
+
+        // 5. Bound memory caches to a sliding window around the current page
+        pruneCachesAround(index, list)
+
+        // 6. Proactively paginate well before the user reaches the end
+        val remaining = list.lastIndex - index
+        if (remaining <= PAGINATION_THRESHOLD && stagedFeedFillJob?.isActive != true) {
+            loadMoreShorts()
+        }
+    }
+
+    private fun prefetchUpcomingWindow(index: Int) {
+        val list = _shorts.value
+        if (index !in list.indices) return
+        val prefetchEnd = (index + STREAM_PREFETCH_WINDOW).coerceAtMost(list.lastIndex)
+        for (i in (index + 1)..prefetchEnd) {
+            val upcoming = list[i]
+            val isImmediateNext = (i == index + 1)
+            val existing = resolvedBundles[upcoming.id]
+            if (existing != null) {
+                if (isImmediateNext) {
+                    playerPool.preloadNext(upcoming.id, existing)
+                }
+            } else {
+                prefetchShortStream(upcoming, preloadIntoStandby = isImmediateNext)
+            }
+        }
+
+        val upcomingThumbs = list.subList((index + 1).coerceAtMost(list.size), (index + 4).coerceAtMost(list.size))
+        if (upcomingThumbs.isNotEmpty()) {
+            prefetchThumbnails(upcomingThumbs)
+        }
+    }
+
+    private fun pruneCachesAround(activeIdx: Int, list: List<VideoItem>) {
+        if (list.size <= CACHE_PRUNE_RADIUS * 2 + 2) return
+        val start = (activeIdx - CACHE_PRUNE_RADIUS).coerceAtLeast(0)
+        val end = (activeIdx + CACHE_PRUNE_RADIUS).coerceAtMost(list.lastIndex)
+        val retainIds = HashSet<String>(end - start + 2)
+        for (i in start..end) {
+            retainIds.add(list[i].id)
+        }
+        resolvedBundles.keys.retainAll(retainIds)
+        recoveryCounts.keys.retainAll(retainIds)
+        _metadataMap.update { map ->
+            if (map.size > retainIds.size + 4) map.filterKeys { it in retainIds } else map
+        }
+        playerPool.pruneTrackingCaches(retainIds)
+    }
+
+    fun retryLoadMore() {
+        loadMoreShorts()
+    }
+
+    private fun loadMoreShorts() {
+        viewModelScope.launch {
+            if (!loadMoreMutex.tryLock()) return@launch
+            try {
+                _isLoadingMore.value = true
+                _paginationError.value = false
+                val more = shortsRepository.loadMoreShorts()
+                if (more.isNotEmpty()) {
+                    _shorts.update { existing ->
+                        val existingIds = existing.mapTo(HashSet()) { it.id }
+                        val trulyNew = more.filter { it.id !in existingIds }
+                        existing + trulyNew
+                    }
+                    // Immediately prefetch stream for the newly appended immediate-next item if user was near end
+                    val currentIdx = _activeIndex.value
+                    val updatedList = _shorts.value
+                    val nextIdx = currentIdx + 1
+                    if (nextIdx in updatedList.indices) {
+                        val nextItem = updatedList[nextIdx]
+                        val existingBundle = resolvedBundles[nextItem.id]
+                        if (existingBundle != null) {
+                            playerPool.preloadNext(nextItem.id, existingBundle)
+                        } else {
+                            prefetchShortStream(nextItem, preloadIntoStandby = true)
+                        }
+                    }
+                    prefetchThumbnails(more.take(3))
+                } else {
+                    _paginationError.value = true
+                }
+            } catch (e: Exception) {
+                PTLog.w(TAG, "Pagination failed: ${e.message}")
+                _paginationError.value = true
+            } finally {
+                _isLoadingMore.value = false
+                loadMoreMutex.unlock()
+            }
+        }
+    }
+
+    private fun resolveAndPrepareShort(video: VideoItem, isActive: Boolean, forceRefresh: Boolean = false) {
+        viewModelScope.launch {
+            _metadataMap.update { map ->
+                val prev = map[video.id] ?: ShortMetadata(videoId = video.id)
+                map + (video.id to prev.copy(isLoading = true, errorMessage = null))
+            }
+            try {
+                val bundle = withContext(Dispatchers.IO) {
+                    videoRepository.getStreamBundle(video.id, forceRefresh = forceRefresh)
+                }
+                resolvedBundles[video.id] = bundle
+                shortsRepository.ingestRelatedShorts(bundle.relatedVideos)
+                publishMetadataFromBundle(video.id, bundle)
+
+                // If still active, start playback immediately
+                val currentShortId = _shorts.value.getOrNull(_activeIndex.value)?.id
+                if (isActive && currentShortId == video.id) {
+                    playerPool.onStreamResolved(video.id, bundle, forceReload = forceRefresh)
+                } else {
+                    val nextShortId = _shorts.value.getOrNull(_activeIndex.value + 1)?.id
+                    if (nextShortId == video.id) {
+                        playerPool.preloadNext(video.id, bundle)
+                    }
+                }
+            } catch (e: Exception) {
+                PTLog.w(TAG, "Failed to resolve Short ${video.id}: ${e.message}")
+                _metadataMap.update { map ->
+                    val prev = map[video.id] ?: ShortMetadata(videoId = video.id)
+                    map + (video.id to prev.copy(
+                        isLoading = false,
+                        isStreamReady = false,
+                        errorMessage = e.message ?: "Failed to load Short"
+                    ))
+                }
+            }
+        }
+    }
+
+    private fun prefetchShortStream(video: VideoItem, preloadIntoStandby: Boolean) {
+        if (resolvedBundles.containsKey(video.id)) return
+        synchronized(inFlightResolutions) {
+            if (!inFlightResolutions.add(video.id)) return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                prefetchSemaphore.withPermit {
+                    val bundle = videoRepository.getStreamBundle(video.id, forceRefresh = false)
+                    withContext(Dispatchers.Main.immediate) {
+                        resolvedBundles[video.id] = bundle
+                        shortsRepository.ingestRelatedShorts(bundle.relatedVideos)
+                        publishMetadataFromBundle(video.id, bundle)
+
+                        val curIdx = _activeIndex.value
+                        val list = _shorts.value
+                        if (list.getOrNull(curIdx)?.id == video.id) {
+                            playerPool.onStreamResolved(video.id, bundle)
+                        } else if (preloadIntoStandby && list.getOrNull(curIdx + 1)?.id == video.id) {
+                            playerPool.preloadNext(video.id, bundle)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                PTLog.w(TAG, "Prefetch failed for Short ${video.id}: ${e.message}")
+            } finally {
+                synchronized(inFlightResolutions) {
+                    inFlightResolutions.remove(video.id)
+                }
+            }
+        }
+    }
+
+    fun retryShort(video: VideoItem) {
+        recoveryCounts[video.id] = 0
+        resolvedBundles.remove(video.id)
+        resolveAndPrepareShort(video, isActive = true, forceRefresh = true)
+    }
+
+    private fun observePlayerErrors() {
+        viewModelScope.launch {
+            playerPool.playbackErrors.collect { (videoId, error) ->
+                val attempts = recoveryCounts.getOrDefault(videoId, 0)
+                val video = _shorts.value.firstOrNull { it.id == videoId } ?: return@collect
+
+                val isRecoverable = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+
+                if (isRecoverable && attempts < MAX_RECOVERY_ATTEMPTS) {
+                    recoveryCounts[videoId] = attempts + 1
+                    PTLog.d(TAG, "Hot-swap recovery attempt ${attempts + 1} for Short $videoId")
+                    resolvedBundles.remove(videoId)
+                    resolveAndPrepareShort(video, isActive = true, forceRefresh = true)
+                } else {
+                    _metadataMap.update { map ->
+                        val prev = map[videoId] ?: ShortMetadata(videoId = videoId)
+                        map + (videoId to prev.copy(
+                            isLoading = false,
+                            isStreamReady = false,
+                            errorMessage = "Video unavailable"
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun publishMetadataFromBundle(videoId: String, bundle: StreamBundle) {
+        _metadataMap.update { map ->
+            map + (videoId to ShortMetadata(
+                videoId = videoId,
+                title = bundle.title,
+                uploaderName = bundle.uploaderName,
+                uploaderUrl = bundle.uploaderUrl,
+                uploaderThumbnailUrl = bundle.uploaderThumbnailUrl,
+                uploaderSubscriberCount = bundle.uploaderSubscriberCount,
+                description = bundle.description,
+                viewCount = bundle.viewCount,
+                likeCount = bundle.likeCount,
+                uploadDate = bundle.uploadDate,
+                isStreamReady = bundle.videoStreams.isNotEmpty(),
+                isLoading = false,
+                errorMessage = if (bundle.videoStreams.isEmpty()) "No playable stream found" else null
+            ))
+        }
+    }
+
+    private fun enrichVideoWithMetadata(video: VideoItem, bundle: StreamBundle? = resolvedBundles[video.id]): VideoItem {
+        val meta = _metadataMap.value[video.id]
+        return video.copy(
+            title = bundle?.title?.takeIf { it.isNotBlank() }
+                ?: meta?.title?.takeIf { it.isNotBlank() }
+                ?: video.title,
+            thumbnailUrl = bundle?.thumbnailUrl?.takeIf { it.isNotBlank() } ?: video.thumbnailUrl,
+            uploaderName = bundle?.uploaderName?.takeIf { it.isNotBlank() }
+                ?: meta?.uploaderName?.takeIf { it.isNotBlank() }
+                ?: video.uploaderName,
+            uploaderUrl = bundle?.uploaderUrl?.takeIf { it.isNotBlank() }
+                ?: meta?.uploaderUrl?.takeIf { it.isNotBlank() }
+                ?: video.uploaderUrl,
+            uploaderThumbnailUrl = bundle?.uploaderThumbnailUrl
+                ?: meta?.uploaderThumbnailUrl
+                ?: video.uploaderThumbnailUrl
+        )
+    }
+
+    private fun flushActiveWatchEngagement(useDetachedScope: Boolean = false) {
+        val previous = activeTrackedVideo ?: return
+        var totalPlayedMs = activePlayAccumulatedMs
+        if (activePlaySegmentStartMs > 0L) {
+            totalPlayedMs += (System.currentTimeMillis() - activePlaySegmentStartMs).coerceAtLeast(0L)
+        }
+        val recordedDurationMs = activeTrackedDurationMs
+
+        activeTrackedVideo = null
+        activePlaySegmentStartMs = 0L
+        activePlayAccumulatedMs = 0L
+        activeTrackedDurationMs = 0L
+
+        if (totalPlayedMs < 350L) return
+
+        val enriched = enrichVideoWithMetadata(previous)
+        val durationMs = when {
+            recordedDurationMs > 0L -> recordedDurationMs
+            previous.duration > 0L -> previous.duration * 1000L
+            else -> 30_000L
+        }
+
+        val scope = if (useDetachedScope) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+        } else {
+            viewModelScope
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                shortsRepository.onShortWatched(
+                    video = enriched,
+                    watchTimeMs = totalPlayedMs,
+                    durationMs = durationMs
+                )
+            } catch (e: Exception) {
+                PTLog.w(TAG, "Failed to flush Short watch engagement: ${e.message}")
+            }
+        }
+    }
+
+    private fun prefetchThumbnails(videos: List<VideoItem>) {
+        videos.forEach { video ->
+            val request = ImageRequest.Builder(context)
+                .data(video.thumbnailUrl)
+                .build()
+            imageLoader.enqueue(request)
+            video.uploaderThumbnailUrl?.takeIf { it.isNotBlank() }?.let { avatar ->
+                imageLoader.enqueue(ImageRequest.Builder(context).data(avatar).build())
+            }
+        }
+    }
+
+    // --- User Actions ---
+
+    fun toggleLike(video: VideoItem, forceLikeOnly: Boolean = false) {
+        val currentlyLiked = video.id in likedVideoIds.value
+        if (forceLikeOnly && currentlyLiked) return
+
+        val willBeLiked = !currentlyLiked
+        val enriched = enrichVideoWithMetadata(video)
+        val relatedVideos = resolvedBundles[video.id]?.relatedVideos.orEmpty()
+
+        // Clear dislike if liking
+        if (willBeLiked) {
+            _dislikedVideoIds.update { it - video.id }
+        }
+        _sessionLikeDelta.update { map ->
+            val curDelta = map[video.id] ?: 0
+            val nextDelta = if (currentlyLiked) (curDelta - 1).coerceAtLeast(-1) else (curDelta + 1).coerceAtMost(1)
+            map + (video.id to nextDelta)
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            toggleFavoriteUseCase(
+                FavoriteEntity(
+                    videoId = video.id,
+                    title = enriched.title,
+                    thumbnailUrl = enriched.thumbnailUrl,
+                    uploaderName = enriched.uploaderName
+                )
+            )
+            // Feed the Shorts-isolated learning algorithm & immediately queue related Shorts
+            shortsRepository.onShortLiked(
+                video = enriched,
+                relatedVideos = relatedVideos,
+                isLiked = willBeLiked
+            )
+        }
+    }
+
+    fun dislikeAndAdvance(video: VideoItem, currentPageIndex: Int) {
+        val alreadyDisliked = video.id in _dislikedVideoIds.value
+        if (alreadyDisliked) {
+            _dislikedVideoIds.update { it - video.id }
+            return
+        }
+
+        _dislikedVideoIds.update { it + video.id }
+        val enriched = enrichVideoWithMetadata(video)
+
+        // If previously liked, remove like
+        if (video.id in likedVideoIds.value) {
+            toggleLike(video)
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                shortsRepository.onShortDisliked(enriched)
+            } catch (e: Exception) {
+                PTLog.w(TAG, "Mark Short disliked failed: ${e.message}")
+            }
+        }
+
+        _snackbarMessage.tryEmit("We'll show fewer Shorts like this")
+        if (currentPageIndex + 1 < _shorts.value.size) {
+            _advanceToNextEvent.tryEmit(currentPageIndex + 1)
+        }
+    }
+
+    fun toggleSubscribe(video: VideoItem) {
+        val meta = _metadataMap.value[video.id]
+        val uploaderUrl = meta?.uploaderUrl?.takeIf { it.isNotBlank() }
+            ?: video.uploaderUrl?.takeIf { it.isNotBlank() }
+            ?: return
+        val channelId = VideoUtils.extractChannelId(uploaderUrl) ?: uploaderUrl
+        val channelName = meta?.uploaderName?.takeIf { it.isNotBlank() } ?: video.uploaderName
+        val avatarUrl = meta?.uploaderThumbnailUrl ?: video.uploaderThumbnailUrl
+        val subCount = meta?.uploaderSubscriberCount ?: video.subscriberCount
+
+        viewModelScope.launch(Dispatchers.IO) {
+            toggleSubscriptionUseCase(
+                SubscriptionEntity(
+                    channelId = channelId,
+                    name = channelName,
+                    thumbnailUrl = avatarUrl,
+                    subscriberCount = subCount
+                )
+            )
+        }
+    }
+
+    fun isSubscribed(video: VideoItem): Boolean {
+        val keys = subscribedKeys.value
+        val meta = _metadataMap.value[video.id]
+        val url = meta?.uploaderUrl ?: video.uploaderUrl
+        val extracted = VideoUtils.extractChannelId(url)
+        val name = (meta?.uploaderName?.takeIf { it.isNotBlank() } ?: video.uploaderName).lowercase()
+        return (extracted != null && extracted in keys) ||
+            (url != null && url in keys) ||
+            (name.isNotBlank() && name in keys)
+    }
+
+    // --- Comments Sheet ---
+
+    fun openComments(videoId: String) {
+        val current = _commentsState.value
+        if (current.videoId == videoId && current.comments.isNotEmpty()) {
+            _commentsState.update { it.copy(isVisible = true) }
+            return
+        }
+
+        commentsJob?.cancel()
+        _commentsState.value = ShortsCommentsState(
+            isVisible = true,
+            videoId = videoId,
+            isFetching = true
+        )
+        commentsJob = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { videoRepository.getComments(videoId) }
+                _commentsState.update {
+                    if (it.videoId != videoId) it
+                    else it.copy(
+                        comments = result.items,
+                        nextPage = result.nextPage,
+                        isFetching = false
+                    )
+                }
+            } catch (e: Exception) {
+                PTLog.w(TAG, "Failed to load comments for Short $videoId: ${e.message}")
+                _commentsState.update {
+                    if (it.videoId != videoId) it
+                    else it.copy(isFetching = false)
+                }
+            }
+        }
+    }
+
+    fun loadMoreComments() {
+        val state = _commentsState.value
+        val page = state.nextPage ?: return
+        val videoId = state.videoId ?: return
+        if (state.isFetching) return
+
+        _commentsState.update { it.copy(isFetching = true) }
+        commentsJob = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { videoRepository.fetchNextCommentsPage(videoId, page) }
+                _commentsState.update { cur ->
+                    if (cur.videoId != videoId) cur
+                    else {
+                        val existingIds = cur.comments.mapTo(HashSet()) { it.commentId }
+                        cur.copy(
+                            comments = cur.comments + result.items.filter { it.commentId !in existingIds },
+                            nextPage = result.nextPage,
+                            isFetching = false
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                PTLog.w(TAG, "Failed to load more comments: ${e.message}")
+                _commentsState.update { it.copy(isFetching = false) }
+            }
+        }
+    }
+
+    fun openCommentReplies(parent: CommentItem) {
+        val videoId = _commentsState.value.videoId ?: return
+        repliesJob?.cancel()
+        _commentsState.update {
+            it.copy(
+                activeReplyParent = parent,
+                replies = emptyList(),
+                repliesNextPage = null,
+                isFetchingReplies = true
+            )
+        }
+        repliesJob = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { videoRepository.getCommentReplies(videoId, parent) }
+                _commentsState.update {
+                    it.copy(
+                        replies = result.items,
+                        repliesNextPage = result.nextPage,
+                        isFetchingReplies = false
+                    )
+                }
+            } catch (e: Exception) {
+                PTLog.w(TAG, "Failed to load replies: ${e.message}")
+                _commentsState.update { it.copy(isFetchingReplies = false) }
+            }
+        }
+    }
+
+    fun loadMoreReplies() {
+        val state = _commentsState.value
+        val parent = state.activeReplyParent ?: return
+        val page = state.repliesNextPage ?: return
+        val videoId = state.videoId ?: return
+        if (state.isFetchingReplies) return
+
+        _commentsState.update { it.copy(isFetchingReplies = true) }
+        repliesJob = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    videoRepository.fetchNextCommentRepliesPage(videoId, parent.commentId, page)
+                }
+                _commentsState.update { cur ->
+                    val existingIds = cur.replies.mapTo(HashSet()) { it.commentId }
+                    cur.copy(
+                        replies = cur.replies + result.items.filter { it.commentId !in existingIds },
+                        repliesNextPage = result.nextPage,
+                        isFetchingReplies = false
+                    )
+                }
+            } catch (e: Exception) {
+                PTLog.w(TAG, "Failed to load more replies: ${e.message}")
+                _commentsState.update { it.copy(isFetchingReplies = false) }
+            }
+        }
+    }
+
+    fun closeCommentReplies() {
+        repliesJob?.cancel()
+        _commentsState.update {
+            it.copy(activeReplyParent = null, replies = emptyList(), repliesNextPage = null, isFetchingReplies = false)
+        }
+    }
+
+    fun dismissComments() {
+        _commentsState.update { it.copy(isVisible = false) }
+    }
+
+    // --- Download Support ---
+
+    fun prepareDownload(video: VideoItem) {
+        viewModelScope.launch {
+            val cached = resolvedBundles[video.id]
+            if (cached != null) {
+                _downloadState.value = DownloadDialogState.ShowDialog(video, cached)
+                return@launch
+            }
+            _downloadState.value = DownloadDialogState.Loading(video)
+            getVideoStreamsUseCase(video.id)
+                .onSuccess { bundle ->
+                    resolvedBundles[video.id] = bundle
+                    _downloadState.value = DownloadDialogState.ShowDialog(video, bundle)
+                }
+                .onFailure {
+                    _downloadState.value = DownloadDialogState.Idle
+                    _snackbarMessage.tryEmit("Failed to prepare download")
+                }
+        }
+    }
+
+    fun confirmDownload(video: VideoItem, bundle: StreamBundle, stream: StreamItem, downloadSubtitles: Boolean) {
+        viewModelScope.launch {
+            val selectedSubtitle: SubtitleItem? = if (downloadSubtitles) bundle.subtitles.firstOrNull() else null
+            val isAudioOnly = stream.quality.contains("kbps", ignoreCase = true)
+            downloadVideoUseCase(
+                videoId = video.id,
+                url = if (isAudioOnly) null else stream.url,
+                title = bundle.title.ifBlank { video.title },
+                thumbnailUrl = bundle.thumbnailUrl ?: video.thumbnailUrl,
+                uploaderName = bundle.uploaderName.ifBlank { video.uploaderName },
+                quality = stream.quality,
+                format = stream.format,
+                audioUrl = if (isAudioOnly) stream.url else if (stream.isAdaptive) bundle.bestAudioStreamUrl else null,
+                subtitleUrl = selectedSubtitle?.url,
+                subtitleLanguage = selectedSubtitle?.languageTag
+            )
+            _downloadState.value = DownloadDialogState.Idle
+            _snackbarMessage.tryEmit("Download started")
+        }
+    }
+
+    fun dismissDownloadDialog() {
+        _downloadState.value = DownloadDialogState.Idle
+    }
+
+    override fun onCleared() {
+        flushActiveWatchEngagement(useDetachedScope = true)
+        playerPool.release()
+    }
+}
+
+data class ShortsCommentsState(
+    val isVisible: Boolean = false,
+    val videoId: String? = null,
+    val comments: List<CommentItem> = emptyList(),
+    val nextPage: Page? = null,
+    val isFetching: Boolean = false,
+    val activeReplyParent: CommentItem? = null,
+    val replies: List<CommentItem> = emptyList(),
+    val repliesNextPage: Page? = null,
+    val isFetchingReplies: Boolean = false
+)

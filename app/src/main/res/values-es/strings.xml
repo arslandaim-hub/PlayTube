@@ -270,4 +270,36 @@
     <string name="create_new_playlist">Crear nueva lista</string>
     <string name="playlist_name">Nombre de la lista</string>
     <string name="create">Crear</string>
+
+    <!-- Shorts -->
+    <string name="shorts">Shorts</string>
+    <string name="dislike">No me gusta</string>
+    <string name="comments">Comentarios</string>
+    <string name="open_in_full_player">Abrir en el reproductor</string>
+    <string name="speed_2x">Velocidad 2x</string>
+    <string name="no_shorts_found">No se encontraron Shorts.</string>
+    <string name="short_load_error">No se pudo reproducir este Short</string>
+    <string name="next_short">Siguiente</string>
+    <string name="loading_shorts">Cargando Shorts...</string>
+    <string name="refresh_shorts">Actualizar Shorts</string>
+    <string name="settings_pause_shorts_history">Pausar historial de Shorts</string>
+    <string name="settings_pause_shorts_history_desc">Dejar de guardar los Shorts vistos en tu historial de Shorts</string>
+    <string name="settings_resume_shorts_history_desc">Historial de Shorts en pausa — desactiva para reanudar</string>
+
+    <!-- Distraction-Free / Visual Metrics -->
+    <string name="distraction_free">Modo sin distracciones</string>
+    <string name="hide_view_counts">Ocultar vistas</string>
+    <string name="hide_view_counts_desc">Ocultar el conteo de vistas en inicio, búsqueda y reproductor</string>
+    <string name="hide_subscriber_counts">Ocultar suscriptores</string>
+    <string name="hide_subscriber_counts_desc">Ocultar la cantidad de suscriptores de los canales</string>
+    <string name="hide_like_counts">Ocultar «Me gusta»</string>
+    <string name="hide_like_counts_desc">Ocultar el conteo de «Me gusta» en videos y comentarios</string>
+    <string name="hide_comments">Ocultar comentarios</string>
+    <string name="hide_comments_desc">Ocultar la sección de comentarios en el reproductor y Shorts</string>
+
+    <!-- Search Type Filters -->
+    <string name="filter_type_all">Todo</string>
+    <string name="filter_type_videos">Videos</string>
+    <string name="filter_type_channels">Canales</string>
+    <string name="filter_type_playlists">Listas y álbumes</string>
 </resources>

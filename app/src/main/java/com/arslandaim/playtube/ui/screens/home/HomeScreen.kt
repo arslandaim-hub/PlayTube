@@ -70,6 +70,8 @@ fun HomeScreen(
     libraryViewModel: com.arslandaim.playtube.ui.screens.library.LibraryViewModel,
     onBarsVisibilityChange: (Boolean) -> Unit,
     onVideoClick: (VideoItem) -> Unit,
+    onShortClick: (VideoItem) -> Unit,
+    onSeeAllShortsClick: () -> Unit,
     onChannelClick: (String) -> Unit,
     onAddToPlaylistClick: (VideoItem) -> Unit,
     onNavigateToDownloads: () -> Unit // New parameter
@@ -99,6 +101,7 @@ fun HomeScreen(
         onLoadMore = viewModel::loadNextTrendingPage,
         onFavoriteClick = viewModel::toggleFavorite,
         onNotInterestedClick = viewModel::markNotInterested,
+        onShortNotInterestedClick = viewModel::markShortNotInterested,
         onBlockChannelClick = viewModel::blockChannel,
         onDownloadClick = viewModel::prepareDownload,
         onDownloadConfirm = viewModel::download,
@@ -108,6 +111,11 @@ fun HomeScreen(
         onCategorySelected = viewModel::selectCategory,
         onBarsVisibilityChange = onBarsVisibilityChange,
         onVideoClick = onVideoClick,
+        onShortClick = { short ->
+            viewModel.stageShortForPlayback(short)
+            onShortClick(short)
+        },
+        onSeeAllShortsClick = onSeeAllShortsClick,
         onChannelClick = onChannelClick,
         onNavigateToDownloads = onNavigateToDownloads // Pass it down
     )
@@ -294,6 +302,7 @@ private fun HomeContent(
     onLoadMore: () -> Unit,
     onFavoriteClick: (VideoItem) -> Unit,
     onNotInterestedClick: (VideoItem) -> Unit,
+    onShortNotInterestedClick: (VideoItem) -> Unit,
     onBlockChannelClick: (VideoItem) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
     onDownloadConfirm: (VideoItem, com.arslandaim.playtube.domain.model.StreamBundle, String?, String?, String?, Boolean, Boolean) -> Unit,
@@ -303,6 +312,8 @@ private fun HomeContent(
     onCategorySelected: (String) -> Unit,
     onBarsVisibilityChange: (Boolean) -> Unit,
     onVideoClick: (VideoItem) -> Unit,
+    onShortClick: (VideoItem) -> Unit,
+    onSeeAllShortsClick: () -> Unit,
     onChannelClick: (String) -> Unit,
     onNavigateToDownloads: () -> Unit // New parameter
 ) {
@@ -405,6 +416,68 @@ private fun HomeContent(
                             onActionClick = { onRefresh() }
                         )
                     } else {
+                        val isAllTab = currentCategory.equals("All", ignoreCase = true)
+                        val firstShelfShorts = remember(state.shortsShelfVideos) {
+                            state.shortsShelfVideos.take(4)
+                        }
+                        val secondShelfShorts = remember(state.shortsShelfVideos) {
+                            state.shortsShelfVideos.drop(4).take(4)
+                        }
+
+                        val shortsSlots: Map<Int, @Composable () -> Unit> = remember(
+                            isAllTab,
+                            firstShelfShorts,
+                            secondShelfShorts,
+                            state.isShortsShelfLoading,
+                            videos.size >= 10,
+                            savedVideoIds,
+                            onShortClick,
+                            onSeeAllShortsClick,
+                            onShortNotInterestedClick,
+                            onAddToPlaylistClick,
+                            onChannelClick,
+                            onBlockChannelClick
+                        ) {
+                            if (!isAllTab) {
+                                emptyMap()
+                            } else {
+                                buildMap {
+                                    if (firstShelfShorts.isNotEmpty()) {
+                                        put(2) {
+                                            HomeShortsShelf(
+                                                shorts = firstShelfShorts,
+                                                savedVideoIds = savedVideoIds,
+                                                onShortClick = onShortClick,
+                                                onSeeAllClick = onSeeAllShortsClick,
+                                                onNotInterestedClick = onShortNotInterestedClick,
+                                                onAddToPlaylistClick = onAddToPlaylistClick,
+                                                onChannelClick = onChannelClick,
+                                                onBlockChannelClick = onBlockChannelClick
+                                            )
+                                        }
+                                        if (secondShelfShorts.isNotEmpty() && videos.size >= 10) {
+                                            put(10) {
+                                                HomeShortsShelf(
+                                                    shorts = secondShelfShorts,
+                                                    savedVideoIds = savedVideoIds,
+                                                    onShortClick = onShortClick,
+                                                    onSeeAllClick = onSeeAllShortsClick,
+                                                    onNotInterestedClick = onShortNotInterestedClick,
+                                                    onAddToPlaylistClick = onAddToPlaylistClick,
+                                                    onChannelClick = onChannelClick,
+                                                    onBlockChannelClick = onBlockChannelClick
+                                                )
+                                            }
+                                        }
+                                    } else if (state.isShortsShelfLoading) {
+                                        put(2) {
+                                            HomeShortsShelfSkeleton()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         VideoList(
                             videos = videos,
                             downloadedIds = downloadedIds,
@@ -425,6 +498,7 @@ private fun HomeContent(
                                     onVideoClick = onVideoClick
                                 )
                             },
+                            interleavedSlots = shortsSlots,
                             contentPadding = PaddingValues(
                                 top = 0.dp,
                                 bottom = 100.dp

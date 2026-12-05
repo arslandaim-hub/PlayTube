@@ -58,4 +58,10 @@ abstract class RepositoryModule {
     abstract fun bindSponsorBlockRepository(
         sponsorBlockRepositoryImpl: SponsorBlockRepositoryImpl
     ): SponsorBlockRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindShortsRepository(
+        shortsRepositoryImpl: ShortsRepositoryImpl
+    ): ShortsRepository
 }

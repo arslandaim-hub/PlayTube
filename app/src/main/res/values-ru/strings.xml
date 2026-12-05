@@ -269,4 +269,36 @@
     <string name="create_new_playlist">Создать плейлист</string>
     <string name="playlist_name">Название плейлиста</string>
     <string name="create">Создать</string>
+
+    <!-- Shorts -->
+    <string name="shorts">Shorts</string>
+    <string name="dislike">Не нравится</string>
+    <string name="comments">Комментарии</string>
+    <string name="open_in_full_player">Открыть в плеере</string>
+    <string name="speed_2x">Скорость 2x</string>
+    <string name="no_shorts_found">Shorts пока не найдены.</string>
+    <string name="short_load_error">Не удалось воспроизвести этот Short</string>
+    <string name="next_short">Далее</string>
+    <string name="loading_shorts">Загрузка Shorts...</string>
+    <string name="refresh_shorts">Обновить Shorts</string>
+    <string name="settings_pause_shorts_history">Приостановить историю Shorts</string>
+    <string name="settings_pause_shorts_history_desc">Не сохранять просмотренные Shorts в истории Shorts</string>
+    <string name="settings_resume_shorts_history_desc">История Shorts приостановлена — отключите, чтобы возобновить</string>
+
+    <!-- Distraction-Free / Visual Metrics -->
+    <string name="distraction_free">Режим без отвлечений</string>
+    <string name="hide_view_counts">Скрыть просмотры</string>
+    <string name="hide_view_counts_desc">Скрыть число просмотров в ленте, поиске и плеере</string>
+    <string name="hide_subscriber_counts">Скрыть подписчиков</string>
+    <string name="hide_subscriber_counts_desc">Скрыть количество подписчиков каналов</string>
+    <string name="hide_like_counts">Скрыть лайки</string>
+    <string name="hide_like_counts_desc">Скрыть количество лайков у видео и комментариев</string>
+    <string name="hide_comments">Скрыть комментарии</string>
+    <string name="hide_comments_desc">Скрыть раздел комментариев в плеере и Shorts</string>
+
+    <!-- Search Type Filters -->
+    <string name="filter_type_all">Все</string>
+    <string name="filter_type_videos">Видео</string>
+    <string name="filter_type_channels">Каналы</string>
+    <string name="filter_type_playlists">Плейлисты и альбомы</string>
 </resources>

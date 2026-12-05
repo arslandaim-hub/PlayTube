@@ -184,7 +184,8 @@ fun PremiumChannelCard(
                 overflow = TextOverflow.Ellipsis
             )
             
-            if (channel.subscriberCount != null && channel.subscriberCount >= 0) {
+            val hideSubscribers = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideSubscriberCounts
+            if (!hideSubscribers && channel.subscriberCount != null && channel.subscriberCount >= 0) {
                 Text(
                     text = stringResource(R.string.subscribers_count, VideoUtils.formatNumber(channel.subscriberCount)),
                     style = MaterialTheme.typography.bodySmall,
@@ -391,12 +392,33 @@ fun VideoList(
     onLoadMore: (() -> Unit)? = null,
     isLoadingMore: Boolean = false,
     header: (@Composable () -> Unit)? = null,
+    interleavedSlots: Map<Int, @Composable () -> Unit> = emptyMap(),
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(bottom = 100.dp)
 ) {
     val configuration = LocalConfiguration.current
     val screenWidth = configuration.screenWidthDp
     val columns = Constants.calculateGridColumns(screenWidth)
+
+    // Align interleaved full-width slots to row boundaries on multi-column grids to avoid orphan gaps
+    val alignedSlots = remember(interleavedSlots, columns, videos.size) {
+        if (interleavedSlots.isEmpty()) {
+            emptyList()
+        } else {
+            val grouped = linkedMapOf<Int, MutableList<Pair<Int, @Composable () -> Unit>>>()
+            interleavedSlots.entries.sortedBy { it.key }.forEach { (rawPos, slotContent) ->
+                val clamped = rawPos.coerceIn(0, videos.size)
+                val boundary = if (clamped == 0 || clamped == videos.size || columns <= 1) {
+                    clamped
+                } else {
+                    val rem = clamped % columns
+                    if (rem == 0) clamped else (clamped + (columns - rem)).coerceAtMost(videos.size)
+                }
+                grouped.getOrPut(boundary) { mutableListOf() }.add(rawPos to slotContent)
+            }
+            grouped.entries.sortedBy { it.key }.map { it.key to it.value }
+        }
+    }
 
     if (columns > 1) {
         val gridState = rememberLazyGridState()
@@ -420,50 +442,65 @@ fun VideoList(
                 }
             }
 
-            items(
-                items = videos,
-                key = { video -> video.id },
-                contentType = { "video" }
-            ) { video ->
-                val currentOnFavoriteClick = remember(video, onFavoriteClick) {
-                    if (onFavoriteClick != null) { { onFavoriteClick(video) } } else null
+            var cursor = 0
+            alignedSlots.forEach { (boundary, slotsAtBoundary) ->
+                if (boundary > cursor) {
+                    val segment = videos.subList(cursor, boundary)
+                    items(
+                        items = segment,
+                        key = { video -> video.id },
+                        contentType = { "video" }
+                    ) { video ->
+                        VideoListItemWrapper(
+                            video = video,
+                            downloadedIds = downloadedIds,
+                            favoriteIds = favoriteIds,
+                            savedVideoIds = savedVideoIds,
+                            onVideoClick = onVideoClick,
+                            onChannelClick = onChannelClick,
+                            onFavoriteClick = onFavoriteClick,
+                            onNotInterestedClick = onNotInterestedClick,
+                            onBlockChannelClick = onBlockChannelClick,
+                            onDownloadClick = onDownloadClick,
+                            onAddToPlaylistClick = onAddToPlaylistClick,
+                            onRemoveFromPlaylistClick = onRemoveFromPlaylistClick
+                        )
+                    }
+                    cursor = boundary
                 }
-                val currentOnNotInterestedClick = remember(video, onNotInterestedClick) {
-                    if (onNotInterestedClick != null) { { onNotInterestedClick(video) } } else null
+                slotsAtBoundary.forEach { (rawPos, slotContent) ->
+                    item(
+                        key = "interleaved_slot_$rawPos",
+                        contentType = "interleaved_slot",
+                        span = { GridItemSpan(columns) }
+                    ) {
+                        slotContent()
+                    }
                 }
-                val currentOnBlockChannelClick = remember(video, onBlockChannelClick) {
-                    if (onBlockChannelClick != null) { { onBlockChannelClick(video) } } else null
-                }
-                val currentOnDownloadClick = remember(video, onDownloadClick) {
-                    if (onDownloadClick != null) { { onDownloadClick(video) } } else null
-                }
-                val currentOnAddToPlaylistClick = remember(video, onAddToPlaylistClick) {
-                    if (onAddToPlaylistClick != null) { { onAddToPlaylistClick(video) } } else null
-                }
-                val currentOnRemoveFromPlaylistClick = remember(video, onRemoveFromPlaylistClick) {
-                    if (onRemoveFromPlaylistClick != null) { { onRemoveFromPlaylistClick(video) } } else null
-                }
-                val currentOnChannelClick = remember(video, onChannelClick) {
-                    if (onChannelClick != null && video.uploaderUrl != null) { { onChannelClick(video.uploaderUrl) } } else null
-                }
-                val currentOnClick = remember(video, onVideoClick) {
-                    { onVideoClick(video) }
-                }
+            }
 
-                VideoItemRow(
-                    video = video,
-                    isDownloaded = downloadedIds.contains(video.id),
-                    isFavorite = favoriteIds.contains(video.id),
-                    isSaved = savedVideoIds.contains(video.id),
-                    onFavoriteClick = currentOnFavoriteClick,
-                    onNotInterestedClick = currentOnNotInterestedClick,
-                    onBlockChannelClick = currentOnBlockChannelClick,
-                    onDownloadClick = currentOnDownloadClick,
-                    onAddToPlaylistClick = currentOnAddToPlaylistClick,
-                    onRemoveFromPlaylistClick = currentOnRemoveFromPlaylistClick,
-                    onChannelClick = currentOnChannelClick,
-                    onClick = currentOnClick
-                )
+            if (cursor < videos.size) {
+                val remaining = videos.subList(cursor, videos.size)
+                items(
+                    items = remaining,
+                    key = { video -> video.id },
+                    contentType = { "video" }
+                ) { video ->
+                    VideoListItemWrapper(
+                        video = video,
+                        downloadedIds = downloadedIds,
+                        favoriteIds = favoriteIds,
+                        savedVideoIds = savedVideoIds,
+                        onVideoClick = onVideoClick,
+                        onChannelClick = onChannelClick,
+                        onFavoriteClick = onFavoriteClick,
+                        onNotInterestedClick = onNotInterestedClick,
+                        onBlockChannelClick = onBlockChannelClick,
+                        onDownloadClick = onDownloadClick,
+                        onAddToPlaylistClick = onAddToPlaylistClick,
+                        onRemoveFromPlaylistClick = onRemoveFromPlaylistClick
+                    )
+                }
             }
             
             if (isLoadingMore) {
@@ -499,49 +536,64 @@ fun VideoList(
                 }
             }
 
-            items(
-                items = videos,
-                key = { video -> video.id },
-                contentType = { "video" }
-            ) { video ->
-                val currentOnFavoriteClick = remember(video, onFavoriteClick) {
-                    if (onFavoriteClick != null) { { onFavoriteClick(video) } } else null
+            var cursor = 0
+            alignedSlots.forEach { (boundary, slotsAtBoundary) ->
+                if (boundary > cursor) {
+                    val segment = videos.subList(cursor, boundary)
+                    items(
+                        items = segment,
+                        key = { video -> video.id },
+                        contentType = { "video" }
+                    ) { video ->
+                        VideoListItemWrapper(
+                            video = video,
+                            downloadedIds = downloadedIds,
+                            favoriteIds = favoriteIds,
+                            savedVideoIds = savedVideoIds,
+                            onVideoClick = onVideoClick,
+                            onChannelClick = onChannelClick,
+                            onFavoriteClick = onFavoriteClick,
+                            onNotInterestedClick = onNotInterestedClick,
+                            onBlockChannelClick = onBlockChannelClick,
+                            onDownloadClick = onDownloadClick,
+                            onAddToPlaylistClick = onAddToPlaylistClick,
+                            onRemoveFromPlaylistClick = onRemoveFromPlaylistClick
+                        )
+                    }
+                    cursor = boundary
                 }
-                val currentOnNotInterestedClick = remember(video, onNotInterestedClick) {
-                    if (onNotInterestedClick != null) { { onNotInterestedClick(video) } } else null
+                slotsAtBoundary.forEach { (rawPos, slotContent) ->
+                    item(
+                        key = "interleaved_slot_$rawPos",
+                        contentType = "interleaved_slot"
+                    ) {
+                        slotContent()
+                    }
                 }
-                val currentOnBlockChannelClick = remember(video, onBlockChannelClick) {
-                    if (onBlockChannelClick != null) { { onBlockChannelClick(video) } } else null
-                }
-                val currentOnDownloadClick = remember(video, onDownloadClick) {
-                    if (onDownloadClick != null) { { onDownloadClick(video) } } else null
-                }
-                val currentOnAddToPlaylistClick = remember(video, onAddToPlaylistClick) {
-                    if (onAddToPlaylistClick != null) { { onAddToPlaylistClick(video) } } else null
-                }
-                val currentOnRemoveFromPlaylistClick = remember(video, onRemoveFromPlaylistClick) {
-                    if (onRemoveFromPlaylistClick != null) { { onRemoveFromPlaylistClick(video) } } else null
-                }
-                val currentOnChannelClick = remember(video, onChannelClick) {
-                    if (onChannelClick != null && video.uploaderUrl != null) { { onChannelClick(video.uploaderUrl) } } else null
-                }
-                val currentOnClick = remember(video, onVideoClick) {
-                    { onVideoClick(video) }
-                }
+            }
 
-                VideoItemRow(
-                    video = video,
-                    isDownloaded = downloadedIds.contains(video.id),
-                    isFavorite = favoriteIds.contains(video.id),
-                    onFavoriteClick = currentOnFavoriteClick,
-                    onNotInterestedClick = currentOnNotInterestedClick,
-                    onBlockChannelClick = currentOnBlockChannelClick,
-                    onDownloadClick = currentOnDownloadClick,
-                    onAddToPlaylistClick = currentOnAddToPlaylistClick,
-                    onRemoveFromPlaylistClick = currentOnRemoveFromPlaylistClick,
-                    onChannelClick = currentOnChannelClick,
-                    onClick = currentOnClick
-                )
+            if (cursor < videos.size) {
+                val remaining = videos.subList(cursor, videos.size)
+                items(
+                    items = remaining,
+                    key = { video -> video.id },
+                    contentType = { "video" }
+                ) { video ->
+                    VideoListItemWrapper(
+                        video = video,
+                        downloadedIds = downloadedIds,
+                        favoriteIds = favoriteIds,
+                        savedVideoIds = savedVideoIds,
+                        onVideoClick = onVideoClick,
+                        onChannelClick = onChannelClick,
+                        onFavoriteClick = onFavoriteClick,
+                        onNotInterestedClick = onNotInterestedClick,
+                        onBlockChannelClick = onBlockChannelClick,
+                        onDownloadClick = onDownloadClick,
+                        onAddToPlaylistClick = onAddToPlaylistClick,
+                        onRemoveFromPlaylistClick = onRemoveFromPlaylistClick
+                    )
+                }
             }
 
             if (isLoadingMore) {
@@ -558,6 +610,62 @@ fun VideoList(
             }
         }
     }
+}
+
+@Composable
+private fun VideoListItemWrapper(
+    video: VideoItem,
+    downloadedIds: Set<String>,
+    favoriteIds: Set<String>,
+    savedVideoIds: Set<String>,
+    onVideoClick: (VideoItem) -> Unit,
+    onChannelClick: ((String) -> Unit)?,
+    onFavoriteClick: ((VideoItem) -> Unit)?,
+    onNotInterestedClick: ((VideoItem) -> Unit)?,
+    onBlockChannelClick: ((VideoItem) -> Unit)?,
+    onDownloadClick: ((VideoItem) -> Unit)?,
+    onAddToPlaylistClick: ((VideoItem) -> Unit)?,
+    onRemoveFromPlaylistClick: ((VideoItem) -> Unit)?
+) {
+    val currentOnFavoriteClick = remember(video, onFavoriteClick) {
+        if (onFavoriteClick != null) { { onFavoriteClick(video) } } else null
+    }
+    val currentOnNotInterestedClick = remember(video, onNotInterestedClick) {
+        if (onNotInterestedClick != null) { { onNotInterestedClick(video) } } else null
+    }
+    val currentOnBlockChannelClick = remember(video, onBlockChannelClick) {
+        if (onBlockChannelClick != null) { { onBlockChannelClick(video) } } else null
+    }
+    val currentOnDownloadClick = remember(video, onDownloadClick) {
+        if (onDownloadClick != null) { { onDownloadClick(video) } } else null
+    }
+    val currentOnAddToPlaylistClick = remember(video, onAddToPlaylistClick) {
+        if (onAddToPlaylistClick != null) { { onAddToPlaylistClick(video) } } else null
+    }
+    val currentOnRemoveFromPlaylistClick = remember(video, onRemoveFromPlaylistClick) {
+        if (onRemoveFromPlaylistClick != null) { { onRemoveFromPlaylistClick(video) } } else null
+    }
+    val currentOnChannelClick = remember(video, onChannelClick) {
+        if (onChannelClick != null && video.uploaderUrl != null) { { onChannelClick(video.uploaderUrl) } } else null
+    }
+    val currentOnClick = remember(video, onVideoClick) {
+        { onVideoClick(video) }
+    }
+
+    VideoItemRow(
+        video = video,
+        isDownloaded = downloadedIds.contains(video.id),
+        isFavorite = favoriteIds.contains(video.id),
+        isSaved = savedVideoIds.contains(video.id),
+        onFavoriteClick = currentOnFavoriteClick,
+        onNotInterestedClick = currentOnNotInterestedClick,
+        onBlockChannelClick = currentOnBlockChannelClick,
+        onDownloadClick = currentOnDownloadClick,
+        onAddToPlaylistClick = currentOnAddToPlaylistClick,
+        onRemoveFromPlaylistClick = currentOnRemoveFromPlaylistClick,
+        onChannelClick = currentOnChannelClick,
+        onClick = currentOnClick
+    )
 }
 
 @Composable

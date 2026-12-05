@@ -16,6 +16,7 @@ import com.arslandaim.playtube.domain.model.SearchItem
 import com.arslandaim.playtube.domain.model.SearchSort
 import com.arslandaim.playtube.domain.repository.LibraryRepository
 import com.arslandaim.playtube.domain.repository.SearchRepository
+import com.arslandaim.playtube.domain.repository.ShortsRepository
 import com.arslandaim.playtube.domain.repository.VideoRepository
 import com.arslandaim.playtube.domain.usecase.DownloadVideoUseCase
 import com.arslandaim.playtube.domain.usecase.GetVideoStreamsUseCase
@@ -32,6 +33,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -42,6 +44,7 @@ import javax.inject.Inject
 class HomeViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val searchRepository: SearchRepository,
+    private val shortsRepository: ShortsRepository,
     private val preferencesManager: PreferencesManager,
     private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
     private val getVideoStreamsUseCase: GetVideoStreamsUseCase,
@@ -52,6 +55,11 @@ class HomeViewModel @Inject constructor(
     private val getTrendingVideosUseCase: com.arslandaim.playtube.domain.usecase.GetTrendingVideosUseCase,
     private val playbackPrefetcher: com.arslandaim.playtube.data.network.PlaybackPrefetcher
 ) : ViewModel() {
+
+    companion object {
+        private const val HOME_SHORTS_CACHE_KEY = "home_shorts_shelf"
+        private const val HOME_SHORTS_SHELF_COUNT = 8
+    }
 
     private val _internalState = MutableStateFlow(HomeState())
 
@@ -80,6 +88,7 @@ class HomeViewModel @Inject constructor(
     val downloadState: StateFlow<DownloadDialogState> = _downloadState.asStateFlow()
 
     private var trendingFetchJob: Job? = null
+    private var shortsShelfJob: Job? = null
 
     private fun getCategorySearchQuery(category: String): String {
         return when (category.lowercase()) {
@@ -112,19 +121,75 @@ class HomeViewModel @Inject constructor(
                 }
             }
         }
+        // Hydrate cached Home Shorts shelf once on cold start to avoid layout jump
+        viewModelScope.launch {
+            val cache = libraryRepository.getCachedFeed(HOME_SHORTS_CACHE_KEY).firstOrNull()
+            if (cache != null && _internalState.value.shortsShelfVideos.isEmpty()) {
+                val cachedShorts = cache.videos.distinctBy { it.id }.take(HOME_SHORTS_SHELF_COUNT)
+                if (cachedShorts.isNotEmpty()) {
+                    _internalState.update {
+                        it.copy(shortsShelfVideos = cachedShorts, isShortsShelfLoading = false)
+                    }
+                }
+            }
+        }
         loadTrending()
+        loadHomeShortsShelf()
+    }
+
+    fun loadHomeShortsShelf() {
+        shortsShelfJob?.cancel()
+        shortsShelfJob = viewModelScope.launch {
+            fetchHomeShortsShelf()
+        }
+    }
+
+    private suspend fun fetchHomeShortsShelf() {
+        val hadExisting = _internalState.value.shortsShelfVideos.isNotEmpty()
+        if (!hadExisting) {
+            _internalState.update { it.copy(isShortsShelfLoading = true) }
+        }
+        try {
+            val freshShorts = shortsRepository.loadHomeShortsShelf(HOME_SHORTS_SHELF_COUNT)
+                .distinctBy { it.id }
+            if (freshShorts.isNotEmpty()) {
+                _internalState.update {
+                    it.copy(
+                        shortsShelfVideos = freshShorts,
+                        isShortsShelfLoading = false
+                    )
+                }
+                libraryRepository.updateCachedFeed(HOME_SHORTS_CACHE_KEY, freshShorts)
+            } else {
+                _internalState.update { it.copy(isShortsShelfLoading = false) }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Never disrupt the Home video feed if the Shorts shelf fails to load
+            _internalState.update { it.copy(isShortsShelfLoading = false) }
+        }
     }
 
     fun refresh() {
+        shortsShelfJob?.cancel()
         viewModelScope.launch {
             _isRefreshing.value = true
-            val category = _internalState.value.selectedCategory
-            when {
-                category.equals("All", ignoreCase = true) -> fetchTrending(isRefresh = true)
-                category.equals("Trending", ignoreCase = true) -> fetchPureTrending()
-                else -> fetchCategoryVideos(category)
+            try {
+                val category = _internalState.value.selectedCategory
+                when {
+                    category.equals("All", ignoreCase = true) -> coroutineScope {
+                        val trendingDeferred = async { fetchTrending(isRefresh = true) }
+                        val shortsDeferred = async { fetchHomeShortsShelf() }
+                        trendingDeferred.await()
+                        shortsDeferred.await()
+                    }
+                    category.equals("Trending", ignoreCase = true) -> fetchPureTrending()
+                    else -> fetchCategoryVideos(category)
+                }
+            } finally {
+                _isRefreshing.value = false
             }
-            _isRefreshing.value = false
         }
     }
 
@@ -510,6 +575,22 @@ class HomeViewModel @Inject constructor(
         _internalState.update { it.copy(isPersonalized = false) }
     }
 
+    fun stageShortForPlayback(video: VideoItem) {
+        shortsRepository.stageShortForPlayback(video)
+    }
+
+    fun markShortNotInterested(video: VideoItem) {
+        viewModelScope.launch {
+            val remainingShorts = _internalState.value.shortsShelfVideos.filter { it.id != video.id }
+            _internalState.update { state ->
+                state.copy(shortsShelfVideos = remainingShorts)
+            }
+            shortsRepository.onShortDisliked(video)
+            libraryRepository.updateCachedFeed(HOME_SHORTS_CACHE_KEY, remainingShorts)
+            _snackbarMessage.emit("Short hidden from feed")
+        }
+    }
+
     fun markNotInterested(video: VideoItem) {
         viewModelScope.launch {
             markNotInterestedUseCase(video)
@@ -533,13 +614,18 @@ class HomeViewModel @Inject constructor(
             }
             _snackbarMessage.emit("Channel '${video.uploaderName}' blocked")
 
+            val matchesBlockedChannel: (VideoItem) -> Boolean = { candidate ->
+                (video.uploaderName.isNotBlank() && candidate.uploaderName == video.uploaderName) ||
+                    (!video.uploaderUrl.isNullOrBlank() && candidate.uploaderUrl == video.uploaderUrl)
+            }
+            val remainingShorts = _internalState.value.shortsShelfVideos.filterNot(matchesBlockedChannel)
             _internalState.update { state ->
                 state.copy(
-                    trendingVideos = state.trendingVideos.filter { 
-                        it.uploaderName != video.uploaderName && it.uploaderUrl != video.uploaderUrl 
-                    }
+                    trendingVideos = state.trendingVideos.filterNot(matchesBlockedChannel),
+                    shortsShelfVideos = remainingShorts
                 )
             }
+            libraryRepository.updateCachedFeed(HOME_SHORTS_CACHE_KEY, remainingShorts)
         }
     }
 }
@@ -547,6 +633,8 @@ class HomeViewModel @Inject constructor(
 data class HomeState(
     val selectedCategory: String = "All",
     val trendingVideos: List<VideoItem> = emptyList(),
+    val shortsShelfVideos: List<VideoItem> = emptyList(),
+    val isShortsShelfLoading: Boolean = false,
     val continuePlayingVideos: List<VideoItem> = emptyList(),
     val nextTrendingPage: org.schabi.newpipe.extractor.Page? = null,
     val isTrendingLoading: Boolean = true,

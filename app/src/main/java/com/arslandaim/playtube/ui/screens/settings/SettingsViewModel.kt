@@ -47,6 +47,9 @@ class SettingsViewModel @Inject constructor(
     val isSearchHistoryPaused: StateFlow<Boolean> = preferencesManager.isSearchHistoryPaused
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val isShortsHistoryPaused: StateFlow<Boolean> = preferencesManager.isShortsHistoryPaused
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     val isPipEnabled: StateFlow<Boolean> = preferencesManager.isPipEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
@@ -61,6 +64,18 @@ class SettingsViewModel @Inject constructor(
 
     val isBlockAiContentEnabled: StateFlow<Boolean> = preferencesManager.isBlockAiContentEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val isHideViewCountsEnabled: StateFlow<Boolean> = preferencesManager.isHideViewCountsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val isHideLikeCountsEnabled: StateFlow<Boolean> = preferencesManager.isHideLikeCountsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val isHideSubscriberCountsEnabled: StateFlow<Boolean> = preferencesManager.isHideSubscriberCountsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val isHideCommentsEnabled: StateFlow<Boolean> = preferencesManager.isHideCommentsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val appThemeColor: StateFlow<String> = preferencesManager.appThemeColor
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "RED")
@@ -145,6 +160,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setShortsHistoryPaused(paused: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setShortsHistoryPaused(paused)
+        }
+    }
+
     fun setPipEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesManager.setPipEnabled(enabled)
@@ -172,6 +193,30 @@ class SettingsViewModel @Inject constructor(
     fun setBlockAiContentEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesManager.setBlockAiContentEnabled(enabled)
+        }
+    }
+
+    fun setHideViewCountsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setHideViewCountsEnabled(enabled)
+        }
+    }
+
+    fun setHideLikeCountsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setHideLikeCountsEnabled(enabled)
+        }
+    }
+
+    fun setHideSubscriberCountsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setHideSubscriberCountsEnabled(enabled)
+        }
+    }
+
+    fun setHideCommentsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setHideCommentsEnabled(enabled)
         }
     }
 

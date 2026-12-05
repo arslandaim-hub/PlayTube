@@ -174,6 +174,7 @@ class DataManagerRepositoryImpl @Inject constructor(
             val prefs = PlayTubePreferences(
                 isHistoryEnabled = preferencesManager.isHistoryEnabled.first(),
                 isSearchHistoryPaused = preferencesManager.isSearchHistoryPaused.first(),
+                isShortsHistoryPaused = preferencesManager.isShortsHistoryPaused.first(),
                 isPipEnabled = preferencesManager.isPipEnabled.first(),
                 isBackgroundPlayEnabled = preferencesManager.isBackgroundPlayEnabled.first(),
                 isSubtitlesEnabled = preferencesManager.isSubtitlesEnabled.first(),
@@ -184,6 +185,10 @@ class DataManagerRepositoryImpl @Inject constructor(
                 isPlayerGesturesEnabled = preferencesManager.isPlayerGesturesEnabled.first(),
                 isDynamicColorEnabled = preferencesManager.isDynamicColorEnabled.first(),
                 isBlockAiContentEnabled = preferencesManager.isBlockAiContentEnabled.first(),
+                isHideViewCountsEnabled = preferencesManager.isHideViewCountsEnabled.first(),
+                isHideLikeCountsEnabled = preferencesManager.isHideLikeCountsEnabled.first(),
+                isHideSubscriberCountsEnabled = preferencesManager.isHideSubscriberCountsEnabled.first(),
+                isHideCommentsEnabled = preferencesManager.isHideCommentsEnabled.first(),
                 appThemeColor = preferencesManager.appThemeColor.first(),
                 appThemeMode = preferencesManager.appThemeMode.first(),
                 isAutoplayEnabled = preferencesManager.isAutoplayEnabled.first(),
@@ -306,6 +311,9 @@ class DataManagerRepositoryImpl @Inject constructor(
                 coroutineScope {
                     launch { preferencesManager.setHistoryEnabled(prefs.isHistoryEnabled) }
                     launch { preferencesManager.setSearchHistoryPaused(prefs.isSearchHistoryPaused) }
+                    prefs.isShortsHistoryPaused?.let { paused ->
+                        launch { preferencesManager.setShortsHistoryPaused(paused) }
+                    }
                     launch { preferencesManager.setPipEnabled(prefs.isPipEnabled) }
                     launch { preferencesManager.setBackgroundPlayEnabled(prefs.isBackgroundPlayEnabled) }
                     launch { preferencesManager.setSubtitlesEnabled(prefs.isSubtitlesEnabled) }
@@ -321,6 +329,18 @@ class DataManagerRepositoryImpl @Inject constructor(
                     }
                     prefs.isBlockAiContentEnabled?.let { blockAi ->
                         launch { preferencesManager.setBlockAiContentEnabled(blockAi) }
+                    }
+                    prefs.isHideViewCountsEnabled?.let { hideViews ->
+                        launch { preferencesManager.setHideViewCountsEnabled(hideViews) }
+                    }
+                    prefs.isHideLikeCountsEnabled?.let { hideLikes ->
+                        launch { preferencesManager.setHideLikeCountsEnabled(hideLikes) }
+                    }
+                    prefs.isHideSubscriberCountsEnabled?.let { hideSubs ->
+                        launch { preferencesManager.setHideSubscriberCountsEnabled(hideSubs) }
+                    }
+                    prefs.isHideCommentsEnabled?.let { hideComments ->
+                        launch { preferencesManager.setHideCommentsEnabled(hideComments) }
                     }
                     prefs.appThemeColor?.let { themeColor ->
                         launch { preferencesManager.setAppThemeColor(themeColor) }
@@ -398,6 +418,7 @@ data class PlayTubeBackup(
 data class PlayTubePreferences(
     @SerializedName("isHistoryEnabled") val isHistoryEnabled: Boolean = true,
     @SerializedName("isSearchHistoryPaused") val isSearchHistoryPaused: Boolean = false,
+    @SerializedName("isShortsHistoryPaused") val isShortsHistoryPaused: Boolean? = false,
     @SerializedName("isPipEnabled") val isPipEnabled: Boolean = false,
     @SerializedName("isBackgroundPlayEnabled") val isBackgroundPlayEnabled: Boolean = false,
     @SerializedName("isSubtitlesEnabled") val isSubtitlesEnabled: Boolean = false,
@@ -408,6 +429,10 @@ data class PlayTubePreferences(
     @SerializedName("isPlayerGesturesEnabled") val isPlayerGesturesEnabled: Boolean? = true,
     @SerializedName("isDynamicColorEnabled") val isDynamicColorEnabled: Boolean? = null,
     @SerializedName("isBlockAiContentEnabled") val isBlockAiContentEnabled: Boolean? = null,
+    @SerializedName("isHideViewCountsEnabled") val isHideViewCountsEnabled: Boolean? = null,
+    @SerializedName("isHideLikeCountsEnabled") val isHideLikeCountsEnabled: Boolean? = null,
+    @SerializedName("isHideSubscriberCountsEnabled") val isHideSubscriberCountsEnabled: Boolean? = null,
+    @SerializedName("isHideCommentsEnabled") val isHideCommentsEnabled: Boolean? = null,
     @SerializedName("appThemeColor") val appThemeColor: String? = null,
     @SerializedName("appThemeMode") val appThemeMode: String? = null,
     @SerializedName("isAutoplayEnabled") val isAutoplayEnabled: Boolean? = null,

@@ -46,6 +46,17 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
             preferences[SEARCH_HISTORY_PAUSED] ?: false
         }
 
+    open val isShortsHistoryPaused: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }.map { preferences ->
+            preferences[SHORTS_HISTORY_PAUSED] ?: false
+        }
+
     open val isPipEnabled: Flow<Boolean> = dataStore.data
         .catch { exception ->
             if (exception is IOException) {
@@ -126,6 +137,38 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
             else throw exception
         }.map { preferences ->
             preferences[BLOCK_AI_CONTENT_ENABLED] ?: true
+        }
+
+    open val isHideViewCountsEnabled: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences())
+            else throw exception
+        }.map { preferences ->
+            preferences[HIDE_VIEW_COUNTS] ?: false
+        }
+
+    open val isHideLikeCountsEnabled: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences())
+            else throw exception
+        }.map { preferences ->
+            preferences[HIDE_LIKE_COUNTS] ?: false
+        }
+
+    open val isHideSubscriberCountsEnabled: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences())
+            else throw exception
+        }.map { preferences ->
+            preferences[HIDE_SUBSCRIBER_COUNTS] ?: false
+        }
+
+    open val isHideCommentsEnabled: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences())
+            else throw exception
+        }.map { preferences ->
+            preferences[HIDE_COMMENTS] ?: false
         }
 
     open val appThemeColor: Flow<String> = dataStore.data
@@ -263,6 +306,12 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
     suspend fun setSearchHistoryPaused(paused: Boolean) {
         dataStore.edit { preferences ->
             preferences[SEARCH_HISTORY_PAUSED] = paused
+        }
+    }
+
+    suspend fun setShortsHistoryPaused(paused: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[SHORTS_HISTORY_PAUSED] = paused
         }
     }
 
@@ -422,9 +471,34 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         }
     }
 
+    suspend fun setHideViewCountsEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[HIDE_VIEW_COUNTS] = enabled
+        }
+    }
+
+    suspend fun setHideLikeCountsEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[HIDE_LIKE_COUNTS] = enabled
+        }
+    }
+
+    suspend fun setHideSubscriberCountsEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[HIDE_SUBSCRIBER_COUNTS] = enabled
+        }
+    }
+
+    suspend fun setHideCommentsEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[HIDE_COMMENTS] = enabled
+        }
+    }
+
     companion object {
         val HISTORY_ENABLED = booleanPreferencesKey("history_enabled")
         val SEARCH_HISTORY_PAUSED = booleanPreferencesKey("search_history_paused")
+        val SHORTS_HISTORY_PAUSED = booleanPreferencesKey("shorts_history_paused")
         val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
         val BACKGROUND_PLAY_ENABLED = booleanPreferencesKey("background_play_enabled")
         val SUBTITLES_ENABLED = booleanPreferencesKey("subtitles_enabled")
@@ -433,6 +507,10 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
         val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
         val BLOCK_AI_CONTENT_ENABLED = booleanPreferencesKey("block_ai_content_enabled")
+        val HIDE_VIEW_COUNTS = booleanPreferencesKey("hide_view_counts")
+        val HIDE_LIKE_COUNTS = booleanPreferencesKey("hide_like_counts")
+        val HIDE_SUBSCRIBER_COUNTS = booleanPreferencesKey("hide_subscriber_counts")
+        val HIDE_COMMENTS = booleanPreferencesKey("hide_comments")
         val APP_THEME_COLOR = stringPreferencesKey("app_theme_color")
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val RECOMMENDATIONS_PAUSED = booleanPreferencesKey("recommendations_paused")

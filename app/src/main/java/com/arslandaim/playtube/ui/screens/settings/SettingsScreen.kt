@@ -108,6 +108,7 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val isSearchHistoryPaused by viewModel.isSearchHistoryPaused.collectAsStateWithLifecycle()
+    val isShortsHistoryPaused by viewModel.isShortsHistoryPaused.collectAsStateWithLifecycle()
     val isPipEnabled by viewModel.isPipEnabled.collectAsStateWithLifecycle()
     val isBackgroundPlayEnabled by viewModel.isBackgroundPlayEnabled.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
@@ -117,6 +118,7 @@ fun SettingsScreen(
 
     SettingsContent(
         isSearchHistoryPaused = isSearchHistoryPaused,
+        isShortsHistoryPaused = isShortsHistoryPaused,
         isPipEnabled = isPipEnabled,
         isBackgroundPlayEnabled = isBackgroundPlayEnabled,
         appLanguage = appLanguage,
@@ -124,6 +126,7 @@ fun SettingsScreen(
         isAutoUpdateEnabled = isAutoUpdateEnabled,
         updateInfo = updateInfo,
         onSetSearchHistoryPaused = viewModel::setSearchHistoryPaused,
+        onSetShortsHistoryPaused = viewModel::setShortsHistoryPaused,
         onSetPipEnabled = viewModel::setPipEnabled,
         onSetBackgroundPlayEnabled = viewModel::setBackgroundPlayEnabled,
         onSetAppLanguage = viewModel::setAppLanguage,
@@ -141,6 +144,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsContent(
     isSearchHistoryPaused: Boolean,
+    isShortsHistoryPaused: Boolean,
     isPipEnabled: Boolean,
     isBackgroundPlayEnabled: Boolean,
     appLanguage: String?,
@@ -148,6 +152,7 @@ private fun SettingsContent(
     isAutoUpdateEnabled: Boolean,
     updateInfo: com.arslandaim.playtube.domain.repository.UpdateInfo,
     onSetSearchHistoryPaused: (Boolean) -> Unit,
+    onSetShortsHistoryPaused: (Boolean) -> Unit,
     onSetPipEnabled: (Boolean) -> Unit,
     onSetBackgroundPlayEnabled: (Boolean) -> Unit,
     onSetAppLanguage: (String?) -> Unit,
@@ -293,6 +298,17 @@ private fun SettingsContent(
                         icon = Icons.Default.Pause,
                         checked = isSearchHistoryPaused,
                         onCheckedChange = onSetSearchHistoryPaused
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.settings_pause_shorts_history),
+                        subtitle = stringResource(
+                            if (isShortsHistoryPaused) R.string.settings_resume_shorts_history_desc
+                            else R.string.settings_pause_shorts_history_desc
+                        ),
+                        icon = Icons.Default.Pause,
+                        checked = isShortsHistoryPaused,
+                        onCheckedChange = onSetShortsHistoryPaused
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     if (isPipSupported) {

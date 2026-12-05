@@ -10,6 +10,7 @@ import com.arslandaim.playtube.domain.model.SearchSort
 import com.arslandaim.playtube.domain.model.SearchItem
 import com.arslandaim.playtube.domain.model.UploadDateFilter
 import com.arslandaim.playtube.domain.model.DurationFilter
+import com.arslandaim.playtube.domain.model.SearchTypeFilter
 import org.schabi.newpipe.extractor.Page
 
 interface SearchRepository {
@@ -17,7 +18,8 @@ interface SearchRepository {
         query: String,
         sort: SearchSort = SearchSort.RELEVANCE,
         uploadDate: UploadDateFilter = UploadDateFilter.ALL,
-        duration: DurationFilter = DurationFilter.ALL
+        duration: DurationFilter = DurationFilter.ALL,
+        type: SearchTypeFilter = SearchTypeFilter.ALL
     ): PaginatedList<SearchItem>
 
     suspend fun fetchNextPage(
@@ -25,6 +27,7 @@ interface SearchRepository {
         sort: SearchSort,
         uploadDate: UploadDateFilter = UploadDateFilter.ALL,
         duration: DurationFilter = DurationFilter.ALL,
+        type: SearchTypeFilter = SearchTypeFilter.ALL,
         page: Page
     ): PaginatedList<SearchItem>
 
