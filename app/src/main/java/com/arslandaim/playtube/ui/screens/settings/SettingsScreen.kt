@@ -595,7 +595,7 @@ fun ConfirmationDialog(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(2.dp)
             ) {
                 Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
             }

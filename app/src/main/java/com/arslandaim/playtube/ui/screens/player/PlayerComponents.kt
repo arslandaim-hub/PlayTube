@@ -375,7 +375,7 @@ fun ChannelInfoSection(
                         contentColor = MaterialTheme.colorScheme.surface
                     )
                 },
-                shape = CircleShape,
+                shape = RoundedCornerShape(2.dp),
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 modifier = Modifier.height(38.dp)
             ) {
@@ -502,7 +502,7 @@ fun PlayerActionPill(
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             onClick()
         },
-        shape = CircleShape,
+        shape = RoundedCornerShape(2.dp),
         color = backgroundColor,
         modifier = modifier.height(36.dp)
     ) {

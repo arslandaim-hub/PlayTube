@@ -146,12 +146,13 @@ fun ModernSectionHeader(
         if (showSeeAll) {
             TextButton(
                 onClick = onSeeAllClick,
+                shape = RoundedCornerShape(2.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 modifier = Modifier
                     .height(34.dp)
                     .background(
                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f), 
-                        CircleShape
+                        RoundedCornerShape(2.dp)
                     )
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1223,7 +1224,7 @@ fun ModernChannelCard(
                     contentColor = MaterialTheme.colorScheme.surface
                 )
             },
-            shape = CircleShape,
+            shape = RoundedCornerShape(2.dp),
             contentPadding = PaddingValues(horizontal = 18.dp),
             modifier = Modifier.height(36.dp)
         ) {

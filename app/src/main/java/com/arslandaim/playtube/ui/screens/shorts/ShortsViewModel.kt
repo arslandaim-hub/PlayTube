@@ -137,8 +137,17 @@ class ShortsViewModel @Inject constructor(
     private val _advanceToNextEvent = MutableSharedFlow<Int>(extraBufferCapacity = 2)
     val advanceToNextEvent: SharedFlow<Int> = _advanceToNextEvent.asSharedFlow()
 
-    private val _scrollToPageEvent = MutableSharedFlow<Int>(extraBufferCapacity = 2)
-    val scrollToPageEvent: SharedFlow<Int> = _scrollToPageEvent.asSharedFlow()
+    /**
+     * Pending programmatic pager jump (Home shelf tap, deep link, refresh).
+     *
+     * Modeled as state (not a one-shot SharedFlow event) so the request survives until the pager is
+     * composed and actually collecting. Previously the jump was emitted from the ON_RESUME lifecycle
+     * callback before the pager's LaunchedEffect started collecting, so it was silently dropped and the
+     * restored pager page (the Short the user left watching) took over playback.
+     */
+    private val _pendingScrollRequest = MutableStateFlow<ShortsScrollRequest?>(null)
+    val pendingScrollRequest: StateFlow<ShortsScrollRequest?> = _pendingScrollRequest.asStateFlow()
+    private var scrollRequestToken = 0L
 
     private val loadMoreMutex = Mutex()
     private val prefetchSemaphore = Semaphore(3)
@@ -241,6 +250,30 @@ class ShortsViewModel @Inject constructor(
         flushActiveWatchEngagement()
     }
 
+    /**
+     * Opens a Short staged from the Home shelf (if any) immediately, so the Shorts pager is composed
+     * directly on the tapped page instead of briefly restoring the previously watched one.
+     * Safe to call when nothing is staged (returns false).
+     */
+    fun openPendingStagedShort(): Boolean = consumeAndOpenStagedShort()
+
+    /**
+     * Called by the UI once it has processed [pendingScrollRequest] with the given [token].
+     */
+    fun onScrollRequestHandled(token: Long) {
+        _pendingScrollRequest.update { current -> if (current?.token == token) null else current }
+    }
+
+    private fun requestScrollTo(index: Int) {
+        val videoId = _shorts.value.getOrNull(index)?.id ?: return
+        scrollRequestToken += 1
+        _pendingScrollRequest.value = ShortsScrollRequest(
+            videoId = videoId,
+            page = index,
+            token = scrollRequestToken
+        )
+    }
+
     private fun consumeAndOpenStagedShort(): Boolean {
         val staged = shortsRepository.consumeStagedShort() ?: return false
         openStagedShort(staged)
@@ -259,7 +292,11 @@ class ShortsViewModel @Inject constructor(
 
         val currentList = _shorts.value
         val wasSessionStale = shortsRepository.isSessionStale()
-        val needsFreshFeed = currentList.isEmpty() || (wasSessionStale && !handledStaleSinceResume)
+        // An in-flight refresh would replace the whole list when it completes and wipe the tapped Short,
+        // so treat it like a fresh-feed handoff (cancel it and append a fresh batch after the tapped Short).
+        val needsFreshFeed = currentList.isEmpty() ||
+            (wasSessionStale && !handledStaleSinceResume) ||
+            refreshJob?.isActive == true
 
         if (needsFreshFeed) {
             if (wasSessionStale) {
@@ -281,7 +318,7 @@ class ShortsViewModel @Inject constructor(
 
             _shorts.value = listOf(normalized)
             _activeIndex.value = 0
-            _scrollToPageEvent.tryEmit(0)
+            requestScrollTo(0)
             onPageSettled(0)
 
             stagedFeedFillJob = viewModelScope.launch {
@@ -310,14 +347,14 @@ class ShortsViewModel @Inject constructor(
         val existingIdx = currentList.indexOfFirst { it.id == normalized.id }
         if (existingIdx != -1) {
             _activeIndex.value = existingIdx
-            _scrollToPageEvent.tryEmit(existingIdx)
+            requestScrollTo(existingIdx)
             onPageSettled(existingIdx)
             return
         }
 
         _shorts.update { listOf(normalized) + it }
         _activeIndex.value = 0
-        _scrollToPageEvent.tryEmit(0)
+        requestScrollTo(0)
         onPageSettled(0)
     }
 
@@ -333,7 +370,7 @@ class ShortsViewModel @Inject constructor(
         val existingIdx = _shorts.value.indexOfFirst { it.id == videoId }
         if (existingIdx != -1) {
             _activeIndex.value = existingIdx
-            _scrollToPageEvent.tryEmit(existingIdx)
+            requestScrollTo(existingIdx)
             onPageSettled(existingIdx)
             return
         }
@@ -351,7 +388,7 @@ class ShortsViewModel @Inject constructor(
             )
             _shorts.update { listOf(placeholder) + it }
             _activeIndex.value = 0
-            _scrollToPageEvent.tryEmit(0)
+            requestScrollTo(0)
             onPageSettled(0)
         }
     }
@@ -417,7 +454,7 @@ class ShortsViewModel @Inject constructor(
                     _metadataMap.value = emptyMap()
                     _shorts.value = fresh
                     _activeIndex.value = 0
-                    _scrollToPageEvent.tryEmit(0)
+                    requestScrollTo(0)
                     prefetchThumbnails(fresh.take(4))
                     onPageSettled(0)
                 }
@@ -1047,6 +1084,17 @@ class ShortsViewModel @Inject constructor(
         playerPool.release()
     }
 }
+
+/**
+ * A programmatic pager jump request. [videoId] is the source of truth (the index can shift when items
+ * are prepended); [page] is only a fallback. [token] uniquely identifies the request so the UI can
+ * acknowledge it via [ShortsViewModel.onScrollRequestHandled] without clearing a newer one.
+ */
+data class ShortsScrollRequest(
+    val videoId: String,
+    val page: Int,
+    val token: Long
+)
 
 data class ShortsCommentsState(
     val isVisible: Boolean = false,

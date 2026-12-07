@@ -73,7 +73,8 @@ fun DownloadsScreen(
                     onClick = {
                         viewModel.clearWatchedDownloads()
                         showCleanupConfirm = false
-                    }
+                    },
+                    shape = RoundedCornerShape(2.dp)
                 ) {
                     Text(stringResource(R.string.clean_now))
                 }

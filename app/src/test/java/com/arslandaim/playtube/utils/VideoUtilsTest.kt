@@ -98,4 +98,31 @@ class VideoUtilsTest {
         val shortTitleAndDuration = normalVideo.copy(title = "Cute Cat Short", duration = 45)
         assertTrue(VideoUtils.isShort(shortTitleAndDuration))
     }
+
+    @Test
+    fun `parseResolutionHeight extracts height cleanly without merging 60fps suffix`() {
+        assertEquals(2160, VideoUtils.parseResolutionHeight("2160p60 HDR"))
+        assertEquals(2160, VideoUtils.parseResolutionHeight("4K"))
+        assertEquals(1440, VideoUtils.parseResolutionHeight("1440p60"))
+        assertEquals(1440, VideoUtils.parseResolutionHeight("2K"))
+        assertEquals(1080, VideoUtils.parseResolutionHeight("1080p60"))
+        assertEquals(1080, VideoUtils.parseResolutionHeight("1080p"))
+        assertEquals(720, VideoUtils.parseResolutionHeight("720p60"))
+        assertEquals(480, VideoUtils.parseResolutionHeight("480p"))
+        assertEquals(360, VideoUtils.parseResolutionHeight("360p"))
+        assertEquals(240, VideoUtils.parseResolutionHeight("240p"))
+        assertEquals(144, VideoUtils.parseResolutionHeight("144p"))
+        assertEquals(0, VideoUtils.parseResolutionHeight(null))
+        assertEquals(0, VideoUtils.parseResolutionHeight(""))
+    }
+
+    @Test
+    fun `isHighFrameRate detects 60fps labels accurately`() {
+        assertTrue(VideoUtils.isHighFrameRate("1080p60"))
+        assertTrue(VideoUtils.isHighFrameRate("720p60 HDR"))
+        assertTrue(VideoUtils.isHighFrameRate("1080p 60fps"))
+        assertFalse(VideoUtils.isHighFrameRate("1080p"))
+        assertFalse(VideoUtils.isHighFrameRate("360p"))
+        assertFalse(VideoUtils.isHighFrameRate(null))
+    }
 }

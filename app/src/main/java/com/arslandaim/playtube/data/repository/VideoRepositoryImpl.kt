@@ -75,6 +75,7 @@ class VideoRepositoryImpl @Inject constructor(
                     val subtitlesDeferred = async { extractSubtitles(streamInfo) }
 
                     val bestAudioStream = selectBestAudioStream(streamInfo)
+                    val lowBitrateAudioStream = selectLowBitrateAudioStream(streamInfo)
 
                     val videoStreams = videoStreamsDeferred.await()
                     val isUpcoming = (isLive && videoStreams.isEmpty()) || streamInfo.viewCount == -1L
@@ -109,6 +110,7 @@ class VideoRepositoryImpl @Inject constructor(
                         relatedVideos = relatedVideos,
                         nextRelatedVideosPage = nextRelatedPage,
                         bestAudioStreamUrl = bestAudioStream?.url,
+                        lowBitrateAudioStreamUrl = lowBitrateAudioStream?.url ?: bestAudioStream?.url,
                         subtitles = subtitlesDeferred.await()
                     )
                     
@@ -153,6 +155,7 @@ class VideoRepositoryImpl @Inject constructor(
                 ?.filter { !it.url.isNullOrBlank() }
                 ?.groupBy { it.getResolution() ?: "Unknown" }
                 ?.forEach { (res, group) ->
+                    val height = VideoUtils.parseResolutionHeight(res)
                     val nonOtfGroup = group.filter { it.url?.contains("source=yt_otf") != true }
                     val candidates = nonOtfGroup.ifEmpty { group }
                     val bestAdaptive = candidates.maxWithOrNull(
@@ -164,7 +167,11 @@ class VideoRepositoryImpl @Inject constructor(
                                 codec.startsWith("avc1") || (suffix == "mp4" && !codec.startsWith("av01")) -> 2
                                 else -> 1
                             }
-                        }.thenBy { it.bitrate }
+                        }.thenBy { stream ->
+                            // For <= 480p tiers, prefer efficient lower-bitrate variants for slow connections;
+                            // for HD tiers (>= 720p), prefer highest quality bitrate.
+                            if (height in 1..480 && stream.bitrate > 0) -stream.bitrate else stream.bitrate
+                        }
                     )
                     if (bestAdaptive != null) {
                         streamsMap[res] = StreamItem(
@@ -187,7 +194,12 @@ class VideoRepositoryImpl @Inject constructor(
             }
         }
         val streams = streamsMap.values.toMutableList()
-        if (!isLive) streams.sortByDescending { it.quality.filter { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+        if (!isLive) {
+            streams.sortWith(
+                compareByDescending<StreamItem> { VideoUtils.parseResolutionHeight(it.quality) }
+                    .thenByDescending { VideoUtils.isHighFrameRate(it.quality) }
+            )
+        }
         return streams
     }
 
@@ -288,6 +300,35 @@ class VideoRepositoryImpl @Inject constructor(
 
         return candidatePool.filter { it.audioLocale?.language == "en" }.maxByOrNull { it.averageBitrate }
             ?: candidatePool.maxByOrNull { it.averageBitrate }
+    }
+
+    /**
+     * Selects a lightweight (~48-64 kbps Opus/WebM) original-language audio stream
+     * for instant startup on slow connections and inline feed previews.
+     */
+    private fun selectLowBitrateAudioStream(streamInfo: StreamInfo): AudioStream? {
+        val streams = streamInfo.audioStreams?.filter { !it.url.isNullOrBlank() } ?: return null
+        val originals = streams.filter { it.audioTrackType == AudioTrackType.ORIGINAL }
+        val nonDubbed = streams.filter {
+            it.audioTrackType != AudioTrackType.DUBBED &&
+                it.audioTrackType != AudioTrackType.DESCRIPTIVE &&
+                (it.audioTrackName == null || !it.audioTrackName!!.contains("dubbed", ignoreCase = true))
+        }
+        val candidatePool = when {
+            originals.isNotEmpty() -> originals
+            nonDubbed.isNotEmpty() -> nonDubbed
+            else -> streams
+        }
+        val preferredLocalePool = candidatePool.filter { it.audioLocale?.language == "en" }.ifEmpty { candidatePool }
+        return preferredLocalePool.minWithOrNull(
+            compareBy<AudioStream> { stream ->
+                val suffix = stream.format?.suffix?.lowercase() ?: ""
+                val codec = stream.codec?.lowercase() ?: ""
+                if (suffix == "webm" || codec.contains("opus")) 0 else 1
+            }.thenBy { stream ->
+                if (stream.averageBitrate > 0) stream.averageBitrate else Int.MAX_VALUE
+            }
+        )
     }
 
     override suspend fun getCachedStreamBundle(videoId: String): StreamBundle? {

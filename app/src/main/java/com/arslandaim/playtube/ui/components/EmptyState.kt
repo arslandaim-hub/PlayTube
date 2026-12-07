@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -97,7 +98,7 @@ fun EmptyState(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onActionClick()
                 },
-                shape = MaterialTheme.shapes.medium
+                shape = RoundedCornerShape(2.dp)
             ) {
                 Text(
                     text = actionText,

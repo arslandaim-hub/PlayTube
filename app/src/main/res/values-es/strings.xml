@@ -262,6 +262,8 @@
     <string name="content_controls">Controles de contenido</string>
     <string name="block_ai_content">Bloquear contenido IA</string>
     <string name="block_ai_content_desc">Ocultar canales y videos generados por IA del inicio</string>
+    <string name="settings_inline_playback">Reproducción en el inicio</string>
+    <string name="settings_inline_playback_desc">Reproducir videos automáticamente en silencio al desplazarse</string>
     <string name="theme_mode_oled">Negro OLED</string>
     <string name="sample_action">Acción de ejemplo</string>
     <string name="selected_chip">Etiqueta seleccionada</string>

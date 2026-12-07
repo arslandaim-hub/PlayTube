@@ -28,6 +28,7 @@ data class StreamBundle(
     val relatedVideos: List<VideoItem> = emptyList(),
     val nextRelatedVideosPage: Page? = null,
     val bestAudioStreamUrl: String? = null,
+    val lowBitrateAudioStreamUrl: String? = null,
     val subtitles: List<SubtitleItem> = emptyList(),
     val clientUserAgent: String? = null,
     val extractedAt: Long = System.currentTimeMillis()

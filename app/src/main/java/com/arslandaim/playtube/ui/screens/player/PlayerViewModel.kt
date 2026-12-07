@@ -170,12 +170,13 @@ class PlayerViewModel @Inject constructor(
     val displayQuality: StateFlow<String> = combine(
         preferredQuality,
         currentQuality,
+        playbackManager.activeStreamQuality,
         playbackStats
-    ) { preferred, current, stats ->
+    ) { preferred, current, activeQual, stats ->
         if (preferred == "Auto") {
-            val res = stats.resolution.split("x").lastOrNull()?.let { "${it}p" }
-                ?: current?.filter { it.isDigit() }?.let { "${it}p" }
-                ?: ""
+            val heightFromStats = stats.resolution.substringAfter('x', "").toIntOrNull()
+            val heightFromQuality = VideoUtils.parseResolutionHeight(activeQual ?: current).takeIf { it > 0 }
+            val res = (heightFromStats ?: heightFromQuality)?.let { "${it}p" } ?: ""
             if (res.isNotEmpty()) "Auto ($res)" else "Auto"
         } else {
             preferred
@@ -381,6 +382,8 @@ class PlayerViewModel @Inject constructor(
         if (videoId.isBlank() || videoId == currentVideoId) return
         loadingJob?.cancel()
         currentVideoId = videoId
+        lastSavedPosition = 0L
+        hasUpdatedInterestsForCurrentVideo = false
         nextRelatedPage = null
         isPreloaded = false
         preloadingJob?.cancel()
@@ -461,7 +464,12 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun loadVideo(video: VideoItem, playlistId: String? = null, playlistTitle: String? = null) {
+    fun loadVideo(
+        video: VideoItem,
+        playlistId: String? = null,
+        playlistTitle: String? = null,
+        startPositionOverrideMs: Long? = null
+    ) {
         val videoId = video.id
         if (videoId.isBlank()) return
 
@@ -472,6 +480,12 @@ class PlayerViewModel @Inject constructor(
             miniPlayerManager.maximize()
             if (!playbackManager.isPlaying.value && playbackManager.player.playWhenReady) playbackManager.resume()
             return
+        }
+
+        if (!isSameVideo) {
+            // Persist outgoing video progress while currentVideoId and ExoPlayer still match the outgoing item
+            saveWatchProgress()
+            playbackManager.stop()
         }
 
         // If we are navigating within the same playlist, don't clear the playlist state to avoid UI flicker
@@ -486,7 +500,6 @@ class PlayerViewModel @Inject constructor(
 
         if (!isSameVideo) {
             miniPlayerManager.onNewVideoSelected(video)
-            playbackManager.stop()
         }
         
         updateUiWithPlaceholder(video)
@@ -516,11 +529,19 @@ class PlayerViewModel @Inject constructor(
         }
         
         loadingJob = viewModelScope.launch {
-            val downloadedVideo = withContext(Dispatchers.IO) { downloadRepository.getDownloadByVideoIdResilient(videoId) }
+            val downloadDeferred = async(Dispatchers.IO) {
+                downloadRepository.getDownloadByVideoIdResilient(videoId)
+            }
+            val resumeDeferred = async(Dispatchers.IO) {
+                startPositionOverrideMs ?: getResumePosition(videoId)
+            }
+
+            val downloadedVideo = downloadDeferred.await()
             if (downloadedVideo != null && downloadedVideo.status == DownloadStatus.COMPLETED) {
                 val localFile = File(downloadedVideo.filePath)
                 if (withContext(Dispatchers.IO) { localFile.exists() }) {
-                    playLocal(videoId, downloadedVideo, localFile, isSameVideo)
+                    val resumePos = resumeDeferred.await()
+                    playLocal(videoId, downloadedVideo, localFile, isSameVideo, resumePos)
                     return@launch
                 }
             }
@@ -557,7 +578,7 @@ class PlayerViewModel @Inject constructor(
                 playbackManager.setAutoQualityEnabled(preferred == "Auto")
                 val stream = selectBestMatchingQuality(bundle.videoStreams, preferred)
 
-                val resumePos = if (bundle.isLive) 0L else getResumePosition(videoId)
+                val resumePos = if (bundle.isLive) 0L else resumeDeferred.await()
                 stream?.let {
                     if (!isSameVideo || playbackManager.player.playbackState == Player.STATE_IDLE) {
                         playbackManager.play(videoId, bundle, it, resumePos)
@@ -608,7 +629,13 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private fun playLocal(videoId: String, downloadedVideo: DownloadEntity, localFile: File, isSameVideo: Boolean) {
+    private fun playLocal(
+        videoId: String,
+        downloadedVideo: DownloadEntity,
+        localFile: File,
+        isSameVideo: Boolean,
+        initialPositionMs: Long? = null
+    ) {
         val localSubtitles = if (!downloadedVideo.subtitlePath.isNullOrBlank() && File(downloadedVideo.subtitlePath).exists()) {
             val subFile = File(downloadedVideo.subtitlePath)
             val lang = downloadedVideo.subtitleLanguage ?: "en"
@@ -649,15 +676,24 @@ class PlayerViewModel @Inject constructor(
         }
 
         if (!isSameVideo) {
+            val initialPos = (initialPositionMs ?: 0L).coerceAtLeast(0L)
             playbackManager.playLocal(
                 videoId = videoId, 
                 file = localFile, 
                 title = downloadedVideo.title, 
                 uploader = downloadedVideo.uploaderName, 
                 thumbnail = downloadedVideo.thumbnailUrl,
-                bundle = localBundle
+                bundle = localBundle,
+                startPosition = initialPos
             )
-            viewModelScope.launch { playbackManager.player.seekTo(getResumePosition(videoId)) }
+            if (initialPositionMs == null) {
+                viewModelScope.launch {
+                    val seekPos = getResumePosition(videoId)
+                    if (seekPos > 0L && currentVideoId == videoId) {
+                        playbackManager.player.seekTo(seekPos)
+                    }
+                }
+            }
         }
         _currentQuality.value = "Local (${downloadedVideo.quality})"
 
@@ -726,7 +762,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private suspend fun getResumePosition(videoId: String): Long {
-        val item = libraryRepository.getHistory().first().find { it.videoId == videoId }
+        val item = libraryRepository.getHistoryItem(videoId)
         val dur = item?.durationMs ?: 0L
 
         val historyProgress = if (item != null && dur > 0 && item.progressMs < (dur * 0.90) && (dur - item.progressMs) > 5000L) {
@@ -924,10 +960,19 @@ class PlayerViewModel @Inject constructor(
 
     private fun saveWatchProgress() {
         val videoId = currentVideoId ?: return
-        val pos = playbackManager.currentPosition.value
+        val loadedMediaId = playbackManager.player.currentMediaItem?.mediaId
+        val pos = playbackManager.currentPosition.value.coerceAtLeast(0L)
         val dur = playbackManager.duration.value
         val bundle = currentBundle
-        if (bundle?.isLive == true || dur <= 0 || dur == C.TIME_UNSET) return
+        if (!canSaveProgressForMedia(
+                targetVideoId = videoId,
+                loadedMediaId = loadedMediaId,
+                durationMs = dur,
+                isLive = bundle?.isLive == true
+            )
+        ) {
+            return
+        }
         lastSavedPosition = pos
         val ratio = (pos.toFloat() / dur).coerceIn(0f, 1f)
         val shouldRecordInterests = !hasUpdatedInterestsForCurrentVideo && (pos >= 10_000L || ratio >= 0.15f)
@@ -1011,38 +1056,69 @@ class PlayerViewModel @Inject constructor(
         if (streams.isEmpty()) return null
 
         val estimate = playbackManager.getBandwidthEstimate()
-        val bufferedDuration = playbackManager.player.bufferedPosition - playbackManager.player.currentPosition
+        val bufferedDuration = (playbackManager.player.bufferedPosition - playbackManager.player.currentPosition)
+            .coerceAtLeast(0L)
 
-        val sortedStreams = streams.sortedBy {
-            it.quality.filter { c -> c.isDigit() }.toIntOrNull() ?: 0
-        }
+        val sortedStreams = streams.sortedWith(
+            compareBy<StreamItem> { VideoUtils.parseResolutionHeight(it.quality) }
+                .thenBy { if (VideoUtils.isHighFrameRate(it.quality)) 1 else 0 }
+        )
 
         val thresholds = Constants.QualityThresholds
+        val isStartupOrLowBuffer = bufferedDuration < 5_000L
 
-        // If buffer is very low (less than 5s), stick to a lower quality even if bandwidth is high
-        val maxAllowedQuality = if (bufferedDuration < 5000) thresholds.P480 else Long.MAX_VALUE
+        val targetMaxHeight = if (isStartupOrLowBuffer) {
+            when {
+                estimate in 1 until 320_000L -> 144
+                estimate in 320_000L until 680_000L -> 240
+                estimate in 680_000L until 1_800_000L -> 360
+                estimate in 1_800_000L until 4_500_000L -> 480
+                estimate >= 4_500_000L -> 720
+                else -> 360
+            }
+        } else {
+            when {
+                estimate >= thresholds.P2160 -> 2160
+                estimate >= thresholds.P1440 -> 1440
+                estimate >= thresholds.P1080 -> 1080
+                estimate >= thresholds.P720 -> 720
+                estimate >= thresholds.P480 -> 480
+                estimate >= thresholds.P360 -> 360
+                estimate in 280_000L until thresholds.P360 -> 240
+                estimate in 1 until 280_000L -> 144
+                else -> 480
+            }
+        }
 
-        return when {
-            estimate >= thresholds.P2160 && thresholds.P2160 <= maxAllowedQuality -> sortedStreams.findLast { it.quality.contains("2160") || it.quality.contains("4K") }
-            estimate >= thresholds.P1440 && thresholds.P1440 <= maxAllowedQuality -> sortedStreams.findLast { it.quality.contains("1440") || it.quality.contains("2K") }
-            estimate >= thresholds.P1080 && thresholds.P1080 <= maxAllowedQuality -> sortedStreams.findLast { it.quality.contains("1080") }
-            estimate >= thresholds.P720 && thresholds.P720 <= maxAllowedQuality -> sortedStreams.findLast { it.quality.contains("720") }
-            estimate >= thresholds.P480 && thresholds.P480 <= maxAllowedQuality -> sortedStreams.findLast { it.quality.contains("480") }
-            estimate >= thresholds.P360 && thresholds.P360 <= maxAllowedQuality -> sortedStreams.findLast { it.quality.contains("360") }
-            else -> sortedStreams.firstOrNull()
-        } ?: sortedStreams.findLast { it.quality.contains("480") } ?: sortedStreams.firstOrNull()
+        // Prefer 30fps on <= 480p or startup for faster initial decode
+        val matchingWithinCap = sortedStreams.filter {
+            val h = VideoUtils.parseResolutionHeight(it.quality)
+            h in 1..targetMaxHeight
+        }
+        if (matchingWithinCap.isNotEmpty()) {
+            val bestHeight = VideoUtils.parseResolutionHeight(matchingWithinCap.last().quality)
+            val candidatesAtBestHeight = matchingWithinCap.filter {
+                VideoUtils.parseResolutionHeight(it.quality) == bestHeight
+            }
+            return if (isStartupOrLowBuffer || bestHeight <= 480) {
+                candidatesAtBestHeight.firstOrNull()
+            } else {
+                candidatesAtBestHeight.lastOrNull()
+            }
+        }
+
+        return sortedStreams.firstOrNull()
     }
 
     private fun selectBestMatchingQuality(streams: List<StreamItem>, preferred: String): StreamItem? {
         if (streams.isEmpty()) return null
         if (preferred == "Auto") return selectAutoQuality(streams)
 
-        val targetHeight = preferred.filter { it.isDigit() }.toIntOrNull()
+        val targetHeight = VideoUtils.parseResolutionHeight(preferred).takeIf { it > 0 }
             ?: return selectAutoQuality(streams)
 
         val streamsWithHeight = streams.map { stream ->
-            val height = stream.quality.filter { it.isDigit() }.toIntOrNull() ?: 0
-            stream to height
+            stream to VideoUtils.parseResolutionHeight(stream.quality)
         }
 
         // 1. Try exact height match (e.g. preferred "1080p", stream has "1080p60")
@@ -1439,6 +1515,7 @@ class PlayerViewModel @Inject constructor(
                 loadVideo(playlist.videos[0], playlist.id, playlist.title)
             }
         } else if (playbackManager.player.hasNextMediaItem()) {
+            saveWatchProgress()
             playbackManager.player.seekToNextMediaItem()
         } else {
             getNextAutoplayVideo()?.let { loadVideo(it) }
@@ -1676,3 +1753,17 @@ sealed interface PlayerUiState {
     data class Upcoming(val title: String, val uploader: String, val scheduledTime: String?, val thumbnailUrl: String?) : PlayerUiState
     data class Error(val error: PlayTubeError) : PlayerUiState
 }
+
+internal fun canSaveProgressForMedia(
+    targetVideoId: String?,
+    loadedMediaId: String?,
+    durationMs: Long,
+    isLive: Boolean
+): Boolean {
+    if (targetVideoId.isNullOrBlank()) return false
+    if (loadedMediaId.isNullOrBlank() || loadedMediaId != targetVideoId) return false
+    if (isLive) return false
+    if (durationMs <= 0L) return false
+    return true
+}
+

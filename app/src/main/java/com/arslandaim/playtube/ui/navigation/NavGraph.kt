@@ -135,9 +135,14 @@ fun NavGraph(
                 libraryViewModel = libraryViewModel,
                 onBarsVisibilityChange = onBarsVisibilityChange,
                 onVideoClick = { video ->
-                    playerViewModel.loadVideo(video)
+                    val handoffPos = viewModel.consumeInlineHandoff(video.id)
+                    playerViewModel.loadVideo(video, startPositionOverrideMs = handoffPos)
                 },
                 onShortClick = {
+                    // HomeScreen has already staged the tapped Short. Open it in the activity-scoped
+                    // Shorts feed *before* navigating so the Shorts pager is composed directly on the
+                    // tapped Short instead of the restored, previously watched one.
+                    shortsViewModel.openPendingStagedShort()
                     navigateToShortsTab()
                 },
                 onSeeAllShortsClick = navigateToShortsTab,

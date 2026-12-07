@@ -34,7 +34,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -122,11 +121,6 @@ class ShortsViewModelHandoffTest {
         every { shortsRepository.consumeStagedShort() } returnsMany listOf(tapped, null)
         coEvery { shortsRepository.loadInitialShorts(null) } returns freshFeed
 
-        val scrollEvents = mutableListOf<Int>()
-        val collectJob = launch(Dispatchers.Unconfined) {
-            viewModel.scrollToPageEvent.collect { scrollEvents.add(it) }
-        }
-
         viewModel.initialize(null)
         delay(50)
 
@@ -137,10 +131,10 @@ class ShortsViewModelHandoffTest {
         assertEquals(result.size, result.map { it.id }.toSet().size)
         assertEquals(0, viewModel.activeIndex.value)
         assertFalse(viewModel.isInitialLoading.value)
-        assertTrue("Scroll event should target page 0", scrollEvents.contains(0))
+        val request = viewModel.pendingScrollRequest.value
+        assertEquals("Scroll request should target the tapped Short", tapped.id, request?.videoId)
+        assertEquals("Scroll request should target page 0", 0, request?.page)
         verify { shortsRepository.markVideoSeen(tapped.id) }
-
-        collectJob.cancel()
     }
 
     @Test
@@ -152,11 +146,6 @@ class ShortsViewModelHandoffTest {
         delay(50)
         assertEquals(0, viewModel.activeIndex.value)
 
-        val scrollEvents = mutableListOf<Int>()
-        val collectJob = launch(Dispatchers.Unconfined) {
-            viewModel.scrollToPageEvent.collect { scrollEvents.add(it) }
-        }
-
         // User goes to Home and taps shortItem(12) which is at index 2
         val target = initialFeed[2]
         every { shortsRepository.consumeStagedShort() } returnsMany listOf(target, null)
@@ -165,10 +154,10 @@ class ShortsViewModelHandoffTest {
         delay(50)
 
         assertEquals("Active index must jump to existing item's index", 2, viewModel.activeIndex.value)
-        assertTrue("Pager scroll event must jump to index 2", scrollEvents.contains(2))
+        val request = viewModel.pendingScrollRequest.value
+        assertEquals("Pager scroll request must target the tapped Short", target.id, request?.videoId)
+        assertEquals("Pager scroll request must jump to index 2", 2, request?.page)
         assertEquals("Existing feed size should remain unchanged", 4, viewModel.shorts.value.size)
-
-        collectJob.cancel()
     }
 
     @Test
@@ -236,5 +225,72 @@ class ShortsViewModelHandoffTest {
 
         assertEquals("Feed must stay intact across tab switches", initialFeed.map { it.id }, viewModel.shorts.value.map { it.id })
         assertEquals("Active page index must be preserved across tab switches", 1, viewModel.activeIndex.value)
+    }
+
+    @Test
+    fun `openPendingStagedShort before navigation prepends tapped short not in feed and requests scroll to it`() = runBlocking {
+        val initialFeed = listOf(shortItem(80), shortItem(81), shortItem(82))
+        coEvery { shortsRepository.loadInitialShorts(null) } returns initialFeed
+
+        viewModel.initialize(null)
+        delay(50)
+        // User was watching shortItem(81) before leaving the Shorts tab
+        viewModel.onPageSettled(1)
+        viewModel.onScreenPaused()
+
+        val tapped = shortItem(99)
+        every { shortsRepository.consumeStagedShort() } returnsMany listOf(tapped, null)
+
+        // NavGraph opens the staged Short synchronously before the Shorts destination composes
+        assertTrue(viewModel.openPendingStagedShort())
+
+        assertEquals("Tapped Short must be at index 0", tapped.id, viewModel.shorts.value.first().id)
+        assertEquals("Active index must point at the tapped Short, not the previously watched one", 0, viewModel.activeIndex.value)
+        assertEquals(tapped.id, viewModel.pendingScrollRequest.value?.videoId)
+        verify { playerPool.activate(tapped.id, any()) }
+
+        // Shorts screen composes afterwards: lifecycle + initialize must not re-open or override the handoff
+        viewModel.onScreenResumed()
+        viewModel.initialize(null)
+        delay(50)
+        assertEquals(tapped.id, viewModel.shorts.value[viewModel.activeIndex.value].id)
+        assertEquals(4, viewModel.shorts.value.size)
+    }
+
+    @Test
+    fun `onScrollRequestHandled clears only the matching request token`() = runBlocking {
+        val initialFeed = listOf(shortItem(60), shortItem(61), shortItem(62))
+        coEvery { shortsRepository.loadInitialShorts(null) } returns initialFeed
+        viewModel.initialize(null)
+        delay(50)
+
+        every { shortsRepository.consumeStagedShort() } returnsMany listOf(initialFeed[2], null)
+        viewModel.onScreenResumed()
+        val first = viewModel.pendingScrollRequest.value!!
+
+        every { shortsRepository.consumeStagedShort() } returnsMany listOf(initialFeed[1], null)
+        viewModel.onScreenResumed()
+        val second = viewModel.pendingScrollRequest.value!!
+
+        // Stale acknowledgement must not clear the newer request
+        viewModel.onScrollRequestHandled(first.token)
+        assertEquals(second, viewModel.pendingScrollRequest.value)
+
+        viewModel.onScrollRequestHandled(second.token)
+        assertEquals(null, viewModel.pendingScrollRequest.value)
+    }
+
+    @Test
+    fun `openPendingStagedShort returns false and leaves feed untouched when nothing is staged`() = runBlocking {
+        val initialFeed = listOf(shortItem(40), shortItem(41))
+        coEvery { shortsRepository.loadInitialShorts(null) } returns initialFeed
+        viewModel.initialize(null)
+        delay(50)
+        viewModel.onPageSettled(1)
+
+        assertFalse(viewModel.openPendingStagedShort())
+        assertEquals(initialFeed.map { it.id }, viewModel.shorts.value.map { it.id })
+        assertEquals(1, viewModel.activeIndex.value)
+        assertEquals(null, viewModel.pendingScrollRequest.value)
     }
 }

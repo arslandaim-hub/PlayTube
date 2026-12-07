@@ -263,6 +263,8 @@
     <string name="content_controls">İçerik Kontrolleri</string>
     <string name="block_ai_content">Yapay Zeka İçeriğini Engelle</string>
     <string name="block_ai_content_desc">Ana akıştan yapay zeka kanallarını ve videolarını gizle</string>
+    <string name="settings_inline_playback">Akışta Oynatma</string>
+    <string name="settings_inline_playback_desc">Ana ekranda gezinirken videoları sessizce otomatik oynat</string>
     <string name="theme_mode_oled">OLED Siyahı</string>
     <string name="sample_action">Örnek Eylem</string>
     <string name="selected_chip">Seçili Etiket</string>

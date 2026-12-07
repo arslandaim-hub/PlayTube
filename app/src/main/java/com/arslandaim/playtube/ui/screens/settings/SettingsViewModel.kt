@@ -86,6 +86,9 @@ class SettingsViewModel @Inject constructor(
     val isPlayerGesturesEnabled: StateFlow<Boolean> = preferencesManager.isPlayerGesturesEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    val isInlinePlaybackEnabled: StateFlow<Boolean> = preferencesManager.isInlinePlaybackEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
     val isRecommendationsPaused: StateFlow<Boolean> = preferencesManager.isRecommendationsPaused
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
@@ -235,6 +238,12 @@ class SettingsViewModel @Inject constructor(
     fun setPlayerGesturesEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesManager.setPlayerGesturesEnabled(enabled)
+        }
+    }
+
+    fun setInlinePlaybackEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setInlinePlaybackEnabled(enabled)
         }
     }
 

@@ -872,6 +872,7 @@ private fun PlayerContent(
                         }
                         showSleepTimerSheet = false
                     },
+                    shape = RoundedCornerShape(2.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp)
@@ -1104,7 +1105,7 @@ private fun PlayerContent(
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 Surface(
                                                     onClick = { onSetAudioOnlyMode(false) },
-                                                    shape = CircleShape,
+                                                    shape = RoundedCornerShape(2.dp),
                                                     color = Color.White.copy(alpha = 0.15f),
                                                     border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.3f))
                                                 ) {

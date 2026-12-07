@@ -354,7 +354,19 @@ class ShortsPlayerPool @Inject constructor(
     }
 
     private fun prepareSlot(slot: Slot, videoId: String, bundle: StreamBundle, autoPlay: Boolean) {
-        val selectedStream = selectBestShortStream(bundle) ?: return
+        val selectedStream = selectBestShortStream(bundle)
+        if (selectedStream == null) {
+            slot.player.stop()
+            slot.player.clearMediaItems()
+            slot.boundVideoId = videoId
+            slot.isPrepared = false
+            if (slot.index == activeSlotIndex) {
+                _isBuffering.value = false
+                _isPlaying.value = false
+            }
+            _bindingVersion.update { it + 1 }
+            return
+        }
         val mediaSource = buildMediaSource(videoId, bundle, selectedStream)
 
         slot.boundVideoId = videoId
@@ -526,12 +538,12 @@ class ShortsPlayerPool @Inject constructor(
         _videoAspectRatios.update { map -> map.filterKeys { it in retainIds } }
     }
 
-    fun setScreenVisible(visible: Boolean) {
+    fun setScreenVisible(visible: Boolean, resumeImmediately: Boolean = true) {
         if (isReleased) return
         isScreenVisible = visible
         if (!visible) {
             pauseAll()
-        } else {
+        } else if (resumeImmediately) {
             resumeActiveIfAllowed()
         }
     }

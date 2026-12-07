@@ -27,8 +27,21 @@ class SABRDataSource(
 ) : DataSource {
 
     companion object {
-        private const val CHUNK_SIZE = 2 * 1024 * 1024L // 2 MB bounded chunk
+        internal const val STARTUP_CHUNK_SIZE = 384 * 1024L      // 384 KB fast-start initial chunk
+        internal const val SLOW_NET_CHUNK_SIZE = 512 * 1024L     // 512 KB for < 1.5 Mbps
+        internal const val MEDIUM_NET_CHUNK_SIZE = 1024 * 1024L  // 1 MB for 1.5 - 5 Mbps
+        internal const val FAST_NET_CHUNK_SIZE = 2 * 1024 * 1024L // 2 MB for >= 5 Mbps
+        private const val STARTUP_WINDOW_BYTES = 512 * 1024L
         private const val MAX_RETRIES = 2
+
+        internal fun selectChunkSizeBytes(position: Long, bitrateEstimateBps: Long): Long {
+            if (position < STARTUP_WINDOW_BYTES) return STARTUP_CHUNK_SIZE
+            return when {
+                bitrateEstimateBps in 1 until 1_500_000L -> SLOW_NET_CHUNK_SIZE
+                bitrateEstimateBps in 1_500_000L until 5_000_000L -> MEDIUM_NET_CHUNK_SIZE
+                else -> FAST_NET_CHUNK_SIZE
+            }
+        }
     }
 
     private var originalDataSpec: DataSpec? = null
@@ -55,8 +68,8 @@ class SABRDataSource(
         val host = dataSpec.uri.host ?: ""
         val isNetworkStream = (scheme == "http" || scheme == "https") && host.contains("googlevideo.com")
 
-        // Enable chunking for googlevideo network streams when requested length is open-ended or larger than CHUNK_SIZE
-        isChunked = isNetworkStream && (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > CHUNK_SIZE)
+        // Enable chunking for googlevideo network streams when requested length is open-ended or larger than startup chunk
+        isChunked = isNetworkStream && (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > STARTUP_CHUNK_SIZE)
 
         opened = true
 
@@ -80,10 +93,11 @@ class SABRDataSource(
         var attempts = 0
         var lastException: Exception? = null
 
+        val targetChunkSize = selectChunkSizeBytes(currentPosition, bandwidthMeter.bitrateEstimate)
         val requestLength = if (bytesRemainingInOriginal != C.LENGTH_UNSET.toLong()) {
-            CHUNK_SIZE.coerceAtMost(bytesRemainingInOriginal)
+            targetChunkSize.coerceAtMost(bytesRemainingInOriginal)
         } else {
-            CHUNK_SIZE
+            targetChunkSize
         }
 
         val chunkSpec = original.buildUpon()

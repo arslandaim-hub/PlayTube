@@ -7,9 +7,12 @@ package com.arslandaim.playtube.ui.components
 import android.content.Intent
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,12 +35,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,8 +63,42 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import com.arslandaim.playtube.utils.VideoUtils
 import com.arslandaim.playtube.utils.Constants
+import com.arslandaim.playtube.ui.components.player.InlineVideoPlayerView
 import android.content.res.Configuration
+import androidx.annotation.OptIn
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import coil3.size.Precision
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.math.abs
+
+@Stable
+class InlinePlaybackBinding(
+    val isAllowed: StateFlow<Boolean>,
+    val activeVideoId: StateFlow<String?>,
+    val isFirstFrameRendered: StateFlow<Boolean>,
+    val isMuted: StateFlow<Boolean>,
+    val progress: StateFlow<Float>,
+    val bufferedProgress: StateFlow<Float>,
+    val positionMs: StateFlow<Long>,
+    val durationMs: StateFlow<Long>,
+    val playerProvider: () -> Player?,
+    val onCandidateChanged: (VideoItem?) -> Unit,
+    val onToggleMute: () -> Unit,
+    val onSeekToFraction: (Float) -> Unit,
+    val onViewportVideoIdsChanged: ((List<String>) -> Unit)? = null
+)
+
+private data class InlineViewportSnapshot(
+    val isScrolling: Boolean,
+    val candidateId: String?,
+    val isActiveStillVisible: Boolean,
+    val hasLayout: Boolean
+)
 
 enum class ThumbnailQuality {
     Low, Medium, High, Ultra
@@ -207,7 +250,7 @@ fun PremiumChannelCard(
         if (channel.isSubscribed) {
             FilledTonalButton(
                 onClick = onToggleSubscription,
-                shape = CircleShape,
+                shape = RoundedCornerShape(2.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                 modifier = Modifier.height(36.dp)
             ) {
@@ -220,7 +263,7 @@ fun PremiumChannelCard(
         } else {
             Button(
                 onClick = onToggleSubscription,
-                shape = CircleShape,
+                shape = RoundedCornerShape(2.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.onSurface,
                     contentColor = MaterialTheme.colorScheme.surface
@@ -393,12 +436,23 @@ fun VideoList(
     isLoadingMore: Boolean = false,
     header: (@Composable () -> Unit)? = null,
     interleavedSlots: Map<Int, @Composable () -> Unit> = emptyMap(),
+    inlinePlayback: InlinePlaybackBinding? = null,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(bottom = 100.dp)
 ) {
     val configuration = LocalConfiguration.current
     val screenWidth = configuration.screenWidthDp
     val columns = Constants.calculateGridColumns(screenWidth)
+
+    val activeInlineVideoId = if (inlinePlayback != null) {
+        inlinePlayback.activeVideoId.collectAsStateWithLifecycle().value
+    } else null
+    val isInlineAllowed = if (inlinePlayback != null) {
+        inlinePlayback.isAllowed.collectAsStateWithLifecycle().value
+    } else false
+
+    val videoById = remember(videos) { videos.associateBy { it.id } }
+    val latestVideoById by rememberUpdatedState(videoById)
 
     // Align interleaved full-width slots to row boundaries on multi-column grids to avoid orphan gaps
     val alignedSlots = remember(interleavedSlots, columns, videos.size) {
@@ -426,6 +480,14 @@ fun VideoList(
             gridState = gridState,
             enabled = onLoadMore != null && videos.isNotEmpty() && !isLoadingMore,
             onLoadMore = { onLoadMore?.invoke() }
+        )
+        InlineScrollGridObserver(
+            gridState = gridState,
+            videos = videos,
+            videoByIdProvider = { latestVideoById },
+            isInlineAllowed = isInlineAllowed,
+            activeInlineVideoId = activeInlineVideoId,
+            inlinePlayback = inlinePlayback
         )
 
         LazyVerticalGrid(
@@ -456,6 +518,7 @@ fun VideoList(
                             downloadedIds = downloadedIds,
                             favoriteIds = favoriteIds,
                             savedVideoIds = savedVideoIds,
+                            inlinePlayback = if (activeInlineVideoId == video.id) inlinePlayback else null,
                             onVideoClick = onVideoClick,
                             onChannelClick = onChannelClick,
                             onFavoriteClick = onFavoriteClick,
@@ -491,6 +554,7 @@ fun VideoList(
                         downloadedIds = downloadedIds,
                         favoriteIds = favoriteIds,
                         savedVideoIds = savedVideoIds,
+                        inlinePlayback = if (activeInlineVideoId == video.id) inlinePlayback else null,
                         onVideoClick = onVideoClick,
                         onChannelClick = onChannelClick,
                         onFavoriteClick = onFavoriteClick,
@@ -523,6 +587,14 @@ fun VideoList(
             enabled = onLoadMore != null && videos.isNotEmpty() && !isLoadingMore,
             onLoadMore = { onLoadMore?.invoke() }
         )
+        InlineScrollListObserver(
+            listState = listState,
+            videos = videos,
+            videoByIdProvider = { latestVideoById },
+            isInlineAllowed = isInlineAllowed,
+            activeInlineVideoId = activeInlineVideoId,
+            inlinePlayback = inlinePlayback
+        )
 
         LazyColumn(
             state = listState,
@@ -550,6 +622,7 @@ fun VideoList(
                             downloadedIds = downloadedIds,
                             favoriteIds = favoriteIds,
                             savedVideoIds = savedVideoIds,
+                            inlinePlayback = if (activeInlineVideoId == video.id) inlinePlayback else null,
                             onVideoClick = onVideoClick,
                             onChannelClick = onChannelClick,
                             onFavoriteClick = onFavoriteClick,
@@ -584,6 +657,7 @@ fun VideoList(
                         downloadedIds = downloadedIds,
                         favoriteIds = favoriteIds,
                         savedVideoIds = savedVideoIds,
+                        inlinePlayback = if (activeInlineVideoId == video.id) inlinePlayback else null,
                         onVideoClick = onVideoClick,
                         onChannelClick = onChannelClick,
                         onFavoriteClick = onFavoriteClick,
@@ -613,11 +687,203 @@ fun VideoList(
 }
 
 @Composable
+private fun InlineScrollListObserver(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    videos: List<VideoItem>,
+    videoByIdProvider: () -> Map<String, VideoItem>,
+    isInlineAllowed: Boolean,
+    activeInlineVideoId: String?,
+    inlinePlayback: InlinePlaybackBinding?
+) {
+    if (inlinePlayback == null) return
+
+    LaunchedEffect(listState, videos, inlinePlayback) {
+        if (videos.isEmpty() || inlinePlayback.onViewportVideoIdsChanged == null) return@LaunchedEffect
+        snapshotFlow {
+            val map = videoByIdProvider()
+            listState.layoutInfo.visibleItemsInfo
+                .mapNotNull { info -> (info.key as? String)?.takeIf { map.containsKey(it) } }
+                .take(3)
+        }
+            .distinctUntilChanged()
+            .collect { visibleIds ->
+                if (visibleIds.isNotEmpty()) {
+                    inlinePlayback.onViewportVideoIdsChanged.invoke(visibleIds)
+                }
+            }
+    }
+
+    LaunchedEffect(listState, videos, isInlineAllowed, activeInlineVideoId, inlinePlayback) {
+        if (!isInlineAllowed || videos.isEmpty()) {
+            inlinePlayback.onCandidateChanged(null)
+            return@LaunchedEffect
+        }
+
+        snapshotFlow {
+            val map = videoByIdProvider()
+            val layoutInfo = listState.layoutInfo
+            val viewportStart = layoutInfo.viewportStartOffset
+            val viewportEnd = layoutInfo.viewportEndOffset
+            val viewportHeight = (viewportEnd - viewportStart).coerceAtLeast(1)
+            val focusLine = viewportStart + viewportHeight * 0.42f
+
+            var bestId: String? = null
+            var bestDistance = Float.MAX_VALUE
+            var activeStillVisible = false
+
+            for (item in layoutInfo.visibleItemsInfo) {
+                val id = item.key as? String ?: continue
+                if (!map.containsKey(id)) continue
+                val itemStart = item.offset
+                val itemEnd = item.offset + item.size
+                val visibleStart = maxOf(itemStart, viewportStart)
+                val visibleEnd = minOf(itemEnd, viewportEnd)
+                val visiblePx = (visibleEnd - visibleStart).coerceAtLeast(0)
+                val visibleFraction = if (item.size > 0) visiblePx.toFloat() / item.size.toFloat() else 0f
+
+                if (id == activeInlineVideoId && visibleFraction >= 0.50f) {
+                    activeStillVisible = true
+                }
+
+                if (visibleFraction >= 0.70f) {
+                    val thumbCenter = itemStart + item.size * 0.38f
+                    val dist = abs(thumbCenter - focusLine)
+                    if (dist < bestDistance) {
+                        bestDistance = dist
+                        bestId = id
+                    }
+                }
+            }
+
+            InlineViewportSnapshot(
+                isScrolling = listState.isScrollInProgress,
+                candidateId = bestId,
+                isActiveStillVisible = activeStillVisible,
+                hasLayout = layoutInfo.visibleItemsInfo.isNotEmpty()
+            )
+        }
+            .distinctUntilChanged()
+            .collectLatest { snap ->
+                if (!snap.hasLayout) return@collectLatest
+                if (activeInlineVideoId != null && !snap.isActiveStillVisible) {
+                    inlinePlayback.onCandidateChanged(null)
+                }
+                if (!snap.isScrolling) {
+                    val candidateId = snap.candidateId
+                    if (candidateId == null) {
+                        inlinePlayback.onCandidateChanged(null)
+                    } else if (candidateId != inlinePlayback.activeVideoId.value) {
+                        delay(420L)
+                        inlinePlayback.onCandidateChanged(videoByIdProvider()[candidateId])
+                    }
+                }
+            }
+    }
+}
+
+@Composable
+private fun InlineScrollGridObserver(
+    gridState: androidx.compose.foundation.lazy.grid.LazyGridState,
+    videos: List<VideoItem>,
+    videoByIdProvider: () -> Map<String, VideoItem>,
+    isInlineAllowed: Boolean,
+    activeInlineVideoId: String?,
+    inlinePlayback: InlinePlaybackBinding?
+) {
+    if (inlinePlayback == null) return
+
+    LaunchedEffect(gridState, videos, inlinePlayback) {
+        if (videos.isEmpty() || inlinePlayback.onViewportVideoIdsChanged == null) return@LaunchedEffect
+        snapshotFlow {
+            val map = videoByIdProvider()
+            gridState.layoutInfo.visibleItemsInfo
+                .mapNotNull { info -> (info.key as? String)?.takeIf { map.containsKey(it) } }
+                .take(4)
+        }
+            .distinctUntilChanged()
+            .collect { visibleIds ->
+                if (visibleIds.isNotEmpty()) {
+                    inlinePlayback.onViewportVideoIdsChanged.invoke(visibleIds)
+                }
+            }
+    }
+
+    LaunchedEffect(gridState, videos, isInlineAllowed, activeInlineVideoId, inlinePlayback) {
+        if (!isInlineAllowed || videos.isEmpty()) {
+            inlinePlayback.onCandidateChanged(null)
+            return@LaunchedEffect
+        }
+
+        snapshotFlow {
+            val map = videoByIdProvider()
+            val layoutInfo = gridState.layoutInfo
+            val viewportStart = layoutInfo.viewportStartOffset
+            val viewportEnd = layoutInfo.viewportEndOffset
+            val viewportHeight = (viewportEnd - viewportStart).coerceAtLeast(1)
+            val focusLine = viewportStart + viewportHeight * 0.42f
+
+            var bestId: String? = null
+            var bestDistance = Float.MAX_VALUE
+            var activeStillVisible = false
+
+            for (item in layoutInfo.visibleItemsInfo) {
+                val id = item.key as? String ?: continue
+                if (!map.containsKey(id)) continue
+                val itemStart = item.offset.y
+                val itemHeight = item.size.height
+                val itemEnd = itemStart + itemHeight
+                val visibleStart = maxOf(itemStart, viewportStart)
+                val visibleEnd = minOf(itemEnd, viewportEnd)
+                val visiblePx = (visibleEnd - visibleStart).coerceAtLeast(0)
+                val visibleFraction = if (itemHeight > 0) visiblePx.toFloat() / itemHeight.toFloat() else 0f
+
+                if (id == activeInlineVideoId && visibleFraction >= 0.50f) {
+                    activeStillVisible = true
+                }
+
+                if (visibleFraction >= 0.70f) {
+                    val thumbCenter = itemStart + itemHeight * 0.38f
+                    val dist = abs(thumbCenter - focusLine)
+                    if (dist < bestDistance) {
+                        bestDistance = dist
+                        bestId = id
+                    }
+                }
+            }
+
+            InlineViewportSnapshot(
+                isScrolling = gridState.isScrollInProgress,
+                candidateId = bestId,
+                isActiveStillVisible = activeStillVisible,
+                hasLayout = layoutInfo.visibleItemsInfo.isNotEmpty()
+            )
+        }
+            .distinctUntilChanged()
+            .collectLatest { snap ->
+                if (!snap.hasLayout) return@collectLatest
+                if (activeInlineVideoId != null && !snap.isActiveStillVisible) {
+                    inlinePlayback.onCandidateChanged(null)
+                }
+                if (!snap.isScrolling) {
+                    val candidateId = snap.candidateId
+                    if (candidateId == null) {
+                        inlinePlayback.onCandidateChanged(null)
+                    } else if (candidateId != inlinePlayback.activeVideoId.value) {
+                        delay(420L)
+                        inlinePlayback.onCandidateChanged(videoByIdProvider()[candidateId])
+                    }
+                }
+            }
+    }
+}
+
+@Composable
 private fun VideoListItemWrapper(
     video: VideoItem,
     downloadedIds: Set<String>,
     favoriteIds: Set<String>,
     savedVideoIds: Set<String>,
+    inlinePlayback: InlinePlaybackBinding?,
     onVideoClick: (VideoItem) -> Unit,
     onChannelClick: ((String) -> Unit)?,
     onFavoriteClick: ((VideoItem) -> Unit)?,
@@ -657,6 +923,7 @@ private fun VideoListItemWrapper(
         isDownloaded = downloadedIds.contains(video.id),
         isFavorite = favoriteIds.contains(video.id),
         isSaved = savedVideoIds.contains(video.id),
+        inlinePlayback = inlinePlayback,
         onFavoriteClick = currentOnFavoriteClick,
         onNotInterestedClick = currentOnNotInterestedClick,
         onBlockChannelClick = currentOnBlockChannelClick,
@@ -668,12 +935,14 @@ private fun VideoListItemWrapper(
     )
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 fun VideoItemRow(
     video: VideoItem,
     isDownloaded: Boolean = false,
     isFavorite: Boolean = false,
     isSaved: Boolean = false,
+    inlinePlayback: InlinePlaybackBinding? = null,
     onFavoriteClick: (() -> Unit)? = null,
     onNotInterestedClick: (() -> Unit)? = null,
     onBlockChannelClick: (() -> Unit)? = null,
@@ -688,6 +957,32 @@ fun VideoItemRow(
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(if (isPressed) 0.98f else 1f, label = "VideoScale")
+
+    val isInlineActive = inlinePlayback != null
+    val isFirstFrameRendered = if (inlinePlayback != null) {
+        inlinePlayback.isFirstFrameRendered.collectAsStateWithLifecycle().value
+    } else false
+    val isInlineMuted = if (inlinePlayback != null) {
+        inlinePlayback.isMuted.collectAsStateWithLifecycle().value
+    } else true
+    val inlineProgress = if (inlinePlayback != null) {
+        inlinePlayback.progress.collectAsStateWithLifecycle().value
+    } else 0f
+    val inlineBufferedProgress = if (inlinePlayback != null) {
+        inlinePlayback.bufferedProgress.collectAsStateWithLifecycle().value
+    } else 0f
+    val inlinePositionMs = if (inlinePlayback != null) {
+        inlinePlayback.positionMs.collectAsStateWithLifecycle().value
+    } else 0L
+    val inlineDurationMs = if (inlinePlayback != null) {
+        inlinePlayback.durationMs.collectAsStateWithLifecycle().value
+    } else 0L
+
+    val inlineVideoAlpha by animateFloatAsState(
+        targetValue = if (isInlineActive && isFirstFrameRendered) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "InlineVideoAlpha"
+    )
 
     Column(
         modifier = Modifier
@@ -722,10 +1017,25 @@ fun VideoItemRow(
                     .aspectRatio(16f / 9f)
             )
 
+            if (isInlineActive) {
+                val activePlayer = remember(inlinePlayback, video.id) {
+                    inlinePlayback.playerProvider()
+                }
+                if (activePlayer != null) {
+                    InlineVideoPlayerView(
+                        player = activePlayer,
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer { alpha = inlineVideoAlpha }
+                            .background(if (inlineVideoAlpha > 0.01f) Color.Black else Color.Transparent)
+                    )
+                }
+            }
+
             // Soft Gradient Vignette for high contrast
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .matchParentSize()
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
@@ -733,13 +1043,43 @@ fun VideoItemRow(
                         )
                     )
             )
-            
-            // Frosted Glass Pill Duration Badge
-            if (video.duration > 0) {
+
+            // Flat Mute / Unmute Action Button during active inline playback
+            if (isInlineActive && isFirstFrameRendered) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.70f),
-                    shape = CircleShape,
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f)),
+                    onClick = { inlinePlayback.onToggleMute() },
+                    color = Color.Black.copy(alpha = 0.68f),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(4.dp),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = if (isDownloaded) 44.dp else 10.dp)
+                        .size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isInlineMuted) {
+                                Icons.AutoMirrored.Filled.VolumeOff
+                            } else {
+                                Icons.AutoMirrored.Filled.VolumeUp
+                            },
+                            contentDescription = if (isInlineMuted) "Unmute video" else "Mute video",
+                            modifier = Modifier.size(18.dp),
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+            
+            // Static Duration Badge (hidden while interactive inline seek bar + timestamp is active)
+            if (!(isInlineActive && isFirstFrameRendered) && video.duration > 0) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(4.dp),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp)
@@ -751,7 +1091,7 @@ fun VideoItemRow(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -772,11 +1112,25 @@ fun VideoItemRow(
                 }
             }
 
-            // Watch Progress Bar
-            video.watchProgress?.let { progress ->
-                if (progress > 0.001f) {
+            // Interactive Timestamp & Seek Bar during inline playback, or static watch progress bar otherwise
+            if (isInlineActive && isFirstFrameRendered) {
+                InlineInteractiveSeekBar(
+                    videoId = video.id,
+                    progress = inlineProgress,
+                    bufferedProgress = inlineBufferedProgress,
+                    positionMs = inlinePositionMs,
+                    durationMs = inlineDurationMs,
+                    fallbackDurationSec = video.duration,
+                    onSeekToFraction = inlinePlayback.onSeekToFraction,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                )
+            } else {
+                val staticProgress = video.watchProgress ?: 0f
+                if (staticProgress > 0.001f) {
                     WatchProgressBar(
-                        progress = progress,
+                        progress = staticProgress,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
@@ -993,6 +1347,183 @@ fun VideoItemRow(
                     viewCount = video.viewCount,
                     uploadDate = video.uploadDate,
                     onChannelClick = if (onChannelClick != null) { { onChannelClick() } } else null
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineInteractiveSeekBar(
+    videoId: String,
+    progress: Float,
+    bufferedProgress: Float,
+    positionMs: Long,
+    durationMs: Long,
+    fallbackDurationSec: Long,
+    onSeekToFraction: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val currentOnSeek by rememberUpdatedState(onSeekToFraction)
+
+    var isScrubbing by remember(videoId) { mutableStateOf(false) }
+    var scrubFraction by remember(videoId) { mutableFloatStateOf(0f) }
+    var lastLiveSeekMs by remember(videoId) { mutableLongStateOf(0L) }
+
+    val displayFraction = if (isScrubbing) {
+        scrubFraction.coerceIn(0f, 1f)
+    } else {
+        progress.coerceIn(0f, 1f)
+    }
+
+    val effectiveDurationMs = if (durationMs > 0L) {
+        durationMs
+    } else {
+        fallbackDurationSec.coerceAtLeast(0L) * 1_000L
+    }
+    val displayPositionSec = if (isScrubbing && effectiveDurationMs > 0L) {
+        ((effectiveDurationMs * displayFraction).toLong()) / 1_000L
+    } else {
+        (positionMs.coerceAtLeast(0L)) / 1_000L
+    }
+    val totalDurationSec = effectiveDurationMs / 1_000L
+
+    val trackHeight by animateDpAsState(
+        targetValue = if (isScrubbing) 5.dp else 3.dp,
+        animationSpec = tween(durationMillis = 120),
+        label = "InlineSeekTrackHeight"
+    )
+    val thumbRadius by animateDpAsState(
+        targetValue = if (isScrubbing) 6.dp else 4.dp,
+        animationSpec = tween(durationMillis = 120),
+        label = "InlineSeekThumbRadius"
+    )
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+
+    Column(
+        modifier = modifier.fillMaxWidth()
+    ) {
+        if (totalDurationSec > 0L) {
+            Surface(
+                color = Color.Black.copy(alpha = if (isScrubbing) 0.84f else 0.68f),
+                shape = RoundedCornerShape(4.dp),
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                modifier = Modifier.padding(start = 10.dp)
+            ) {
+                Text(
+                    text = "${VideoUtils.formatDuration(displayPositionSec)} / ${VideoUtils.formatDuration(totalDurationSec)}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = if (isScrubbing) FontWeight.Bold else FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .padding(horizontal = 10.dp)
+                .pointerInput(videoId) {
+                    detectTapGestures { offset ->
+                        val w = size.width.toFloat()
+                        if (w > 0f) {
+                            val target = (offset.x / w).coerceIn(0f, 1f)
+                            scrubFraction = target
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            currentOnSeek(target)
+                        }
+                    }
+                }
+                .pointerInput(videoId) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { startOffset ->
+                            val w = size.width.toFloat()
+                            if (w > 0f) {
+                                isScrubbing = true
+                                val initial = (startOffset.x / w).coerceIn(0f, 1f)
+                                scrubFraction = initial
+                                lastLiveSeekMs = System.currentTimeMillis()
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            val w = size.width.toFloat()
+                            if (w > 0f) {
+                                change.consume()
+                                val next = (change.position.x / w).coerceIn(0f, 1f)
+                                scrubFraction = next
+                                val now = System.currentTimeMillis()
+                                if (now - lastLiveSeekMs >= 90L) {
+                                    lastLiveSeekMs = now
+                                    currentOnSeek(next)
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            if (isScrubbing) {
+                                val finalTarget = scrubFraction.coerceIn(0f, 1f)
+                                isScrubbing = false
+                                currentOnSeek(finalTarget)
+                            }
+                        },
+                        onDragCancel = {
+                            isScrubbing = false
+                        }
+                    )
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val trackH = trackHeight.toPx()
+                val thumbR = thumbRadius.toPx()
+                val centerY = size.height - 9.dp.toPx()
+                val topY = centerY - trackH / 2f
+                val corner = CornerRadius(trackH / 2f, trackH / 2f)
+
+                // Base unplayed track
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.28f),
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width, trackH),
+                    cornerRadius = corner
+                )
+
+                // Buffered track
+                val bufWidth = (size.width * bufferedProgress.coerceIn(0f, 1f)).coerceAtLeast(0f)
+                if (bufWidth > 0f) {
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.52f),
+                        topLeft = Offset(0f, topY),
+                        size = Size(bufWidth, trackH),
+                        cornerRadius = corner
+                    )
+                }
+
+                // Played / active scrub track
+                val activeWidth = (size.width * displayFraction).coerceAtLeast(0f)
+                if (activeWidth > 0f) {
+                    drawRoundRect(
+                        color = primaryColor,
+                        topLeft = Offset(0f, topY),
+                        size = Size(activeWidth, trackH),
+                        cornerRadius = corner
+                    )
+                }
+
+                // Scrubber thumb
+                val thumbX = (size.width * displayFraction)
+                    .coerceIn(thumbR, (size.width - thumbR).coerceAtLeast(thumbR))
+                drawCircle(
+                    color = primaryColor,
+                    radius = thumbR,
+                    center = Offset(thumbX, centerY)
                 )
             }
         }

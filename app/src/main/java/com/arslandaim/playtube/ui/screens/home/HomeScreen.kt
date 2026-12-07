@@ -11,7 +11,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -40,9 +39,12 @@ import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.ui.components.DownloadSelectionSheet
 import com.arslandaim.playtube.ui.components.VideoListSkeleton
 import com.arslandaim.playtube.ui.components.VideoList
+import com.arslandaim.playtube.ui.components.InlinePlaybackBinding
 import com.arslandaim.playtube.ui.components.DownloadDialogState
-import com.arslandaim.playtube.ui.components.GlassSurface
 import com.arslandaim.playtube.ui.components.EmptyState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -88,6 +90,39 @@ fun HomeScreen(
     
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                viewModel.stopInlinePlayback()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopInlinePlayback()
+        }
+    }
+
+    val inlinePlaybackBinding = remember(viewModel) {
+        val manager = viewModel.inlineFeedPlayerManager
+        InlinePlaybackBinding(
+            isAllowed = viewModel.isInlinePlaybackAllowed,
+            activeVideoId = manager.activeVideoId,
+            isFirstFrameRendered = manager.isFirstFrameRendered,
+            isMuted = manager.isMuted,
+            progress = manager.progress,
+            bufferedProgress = manager.bufferedProgress,
+            positionMs = manager.positionMs,
+            durationMs = manager.durationMs,
+            playerProvider = { manager.getOrCreatePlayer() },
+            onCandidateChanged = viewModel::onInlineCandidateChanged,
+            onToggleMute = viewModel::toggleInlineMute,
+            onSeekToFraction = viewModel::seekInlineToFraction,
+            onViewportVideoIdsChanged = viewModel::onViewportVideosVisible
+        )
+    }
 
     HomeContent(
         state = state,
@@ -96,8 +131,12 @@ fun HomeScreen(
         downloadedIds = downloadedIds,
         favoriteIds = favoriteIds,
         savedVideoIds = savedVideoIds,
+        inlinePlayback = inlinePlaybackBinding,
         snackbarMessage = viewModel.snackbarMessage,
-        onRefresh = viewModel::refresh,
+        onRefresh = {
+            viewModel.stopInlinePlayback()
+            viewModel.refresh()
+        },
         onLoadMore = viewModel::loadNextTrendingPage,
         onFavoriteClick = viewModel::toggleFavorite,
         onNotInterestedClick = viewModel::markNotInterested,
@@ -108,16 +147,29 @@ fun HomeScreen(
         onDismissDownload = viewModel::dismissDownloadDialog,
         onAddToPlaylistClick = onAddToPlaylistClick,
         onPersonalizedNotifyShown = viewModel::onPersonalizedNotifyShown,
-        onCategorySelected = viewModel::selectCategory,
+        onCategorySelected = { category ->
+            viewModel.stopInlinePlayback()
+            viewModel.selectCategory(category)
+        },
         onBarsVisibilityChange = onBarsVisibilityChange,
         onVideoClick = onVideoClick,
         onShortClick = { short ->
+            viewModel.stopInlinePlayback()
             viewModel.stageShortForPlayback(short)
             onShortClick(short)
         },
-        onSeeAllShortsClick = onSeeAllShortsClick,
-        onChannelClick = onChannelClick,
-        onNavigateToDownloads = onNavigateToDownloads // Pass it down
+        onSeeAllShortsClick = {
+            viewModel.stopInlinePlayback()
+            onSeeAllShortsClick()
+        },
+        onChannelClick = { url ->
+            viewModel.stopInlinePlayback()
+            onChannelClick(url)
+        },
+        onNavigateToDownloads = {
+            viewModel.stopInlinePlayback()
+            onNavigateToDownloads()
+        }
     )
 }
 
@@ -190,9 +242,10 @@ private fun ContinueWatchingCard(
 
             if (video.duration > 0) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.70f),
-                    shape = CircleShape,
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f)),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(4.dp),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
@@ -248,29 +301,39 @@ private fun CategoryChipsBar(
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .padding(vertical = 6.dp),
         contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         items(categories, key = { it }) { category ->
             val isSelected = category == selectedCategory
             val containerColor by animateColorAsState(
-                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                animationSpec = tween(durationMillis = 250),
-                label = "chipBg"
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f)
+                },
+                animationSpec = tween(durationMillis = 200),
+                label = "flatCategoryBg"
             )
             val contentColor by animateColorAsState(
-                targetValue = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                animationSpec = tween(durationMillis = 250),
-                label = "chipFg"
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = tween(durationMillis = 200),
+                label = "flatCategoryFg"
             )
 
             Surface(
                 onClick = { onCategorySelected(category) },
-                shape = CircleShape,
+                shape = RoundedCornerShape(2.dp),
                 color = containerColor,
                 contentColor = contentColor,
-                border = if (!isSelected) BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)) else null,
+                tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
+                border = null,
                 modifier = Modifier.height(34.dp)
             ) {
                 Box(
@@ -297,6 +360,7 @@ private fun HomeContent(
     downloadedIds: Set<String>,
     favoriteIds: Set<String>,
     savedVideoIds: Set<String>,
+    inlinePlayback: InlinePlaybackBinding?,
     snackbarMessage: kotlinx.coroutines.flow.SharedFlow<String>,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
@@ -499,6 +563,7 @@ private fun HomeContent(
                                 )
                             },
                             interleavedSlots = shortsSlots,
+                            inlinePlayback = inlinePlayback,
                             contentPadding = PaddingValues(
                                 top = 0.dp,
                                 bottom = 100.dp

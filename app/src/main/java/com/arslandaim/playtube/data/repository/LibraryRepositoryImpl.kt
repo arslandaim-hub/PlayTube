@@ -24,11 +24,14 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override fun getHistory(): Flow<List<HistoryEntity>> = historyDao.getAllHistory()
 
+    override suspend fun getHistoryItem(videoId: String): HistoryEntity? =
+        historyDao.getHistoryById(videoId)
+
     override suspend fun getRecentHistory(limit: Int): List<HistoryEntity> = 
         historyDao.getRecentHistory(limit)
 
     override suspend fun addToHistory(history: HistoryEntity) {
-        val existing = historyDao.getAllHistoryStatic().find { it.videoId == history.videoId }
+        val existing = historyDao.getHistoryById(history.videoId)
         if (existing != null) {
             val progress = if (history.progressMs > 0) history.progressMs else existing.progressMs
             val duration = if (history.durationMs > 0) history.durationMs else existing.durationMs

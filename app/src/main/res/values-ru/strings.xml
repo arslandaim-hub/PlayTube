@@ -261,6 +261,8 @@
     <string name="content_controls">Управление контентом</string>
     <string name="block_ai_content">Блокировать контент ИИ</string>
     <string name="block_ai_content_desc">Скрывать ИИ-видео и каналы из главной ленты</string>
+    <string name="settings_inline_playback">Воспроизведение в ленте</string>
+    <string name="settings_inline_playback_desc">Автоматически воспроизводить видео без звука при прокрутке главной</string>
     <string name="theme_mode_oled">OLED черный</string>
     <string name="sample_action">Пример действия</string>
     <string name="selected_chip">Выбранный чип</string>

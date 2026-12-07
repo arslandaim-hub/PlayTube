@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -607,6 +608,7 @@ fun ABLoopSelectionSheet(
             ) {
                 OutlinedButton(
                     onClick = onSetPointA,
+                    shape = RoundedCornerShape(2.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     val labelA = pointAMs?.let { com.arslandaim.playtube.utils.VideoUtils.formatDuration(it / 1000) } ?: "Not Set"
@@ -615,6 +617,7 @@ fun ABLoopSelectionSheet(
                 OutlinedButton(
                     onClick = onSetPointB,
                     enabled = pointAMs != null,
+                    shape = RoundedCornerShape(2.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     val labelB = pointBMs?.let { com.arslandaim.playtube.utils.VideoUtils.formatDuration(it / 1000) } ?: "Not Set"
@@ -627,6 +630,7 @@ fun ABLoopSelectionSheet(
                         onClearLoop()
                         onDismiss()
                     },
+                    shape = RoundedCornerShape(2.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Clear A-B Loop")

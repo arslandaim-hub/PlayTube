@@ -250,7 +250,7 @@ private fun ChannelHeader(
                         contentColor = MaterialTheme.colorScheme.surface
                     )
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)

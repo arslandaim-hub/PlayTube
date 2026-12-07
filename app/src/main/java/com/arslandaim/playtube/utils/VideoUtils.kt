@@ -7,6 +7,30 @@ package com.arslandaim.playtube.utils
 
 object VideoUtils {
     private val YOUTUBE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
+    private val LEADING_RESOLUTION_REGEX = Regex("^(\\d+)")
+
+    /**
+     * Parses vertical resolution height from quality labels such as "1080p", "1080p60",
+     * "720p60 HDR", "4K", "2K", "240p", or "144p" without concatenating framerate digits.
+     */
+    fun parseResolutionHeight(quality: String?): Int {
+        if (quality.isNullOrBlank()) return 0
+        val trimmed = quality.trim()
+        if (trimmed.contains("4K", ignoreCase = true)) return 2160
+        if (trimmed.contains("2K", ignoreCase = true)) return 1440
+        val leading = LEADING_RESOLUTION_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (leading != null) return leading
+        return trimmed.substringBefore('p', missingDelimiterValue = trimmed)
+            .filter { it.isDigit() }
+            .toIntOrNull() ?: 0
+    }
+
+    fun isHighFrameRate(quality: String?): Boolean {
+        if (quality.isNullOrBlank()) return false
+        return quality.contains("p60", ignoreCase = true) ||
+            quality.contains("p50", ignoreCase = true) ||
+            quality.contains("60fps", ignoreCase = true)
+    }
 
     fun isYouTubeUrl(input: String?): Boolean {
         if (input.isNullOrBlank()) return false

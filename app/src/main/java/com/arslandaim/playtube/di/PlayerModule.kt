@@ -107,13 +107,13 @@ object PlayerModule {
         @ApplicationContext context: Context,
         dataSourceFactory: DataSource.Factory
     ): ExoPlayer {
-        // Zero-Latency Media3 LoadControl Tuning
+        // Zero-Latency Media3 LoadControl Tuning (fast first frame + smooth rebuffer recovery)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 15000,  // Min buffer: 15s
                 50000,  // Max buffer: 50s
-                600,    // Buffer for playback: 600ms (Instant <300-600ms playback start!)
-                1500    // Buffer for playback after rebuffer: 1.5s
+                450,    // Buffer for playback: 450ms fast first frame
+                1200    // Buffer for playback after rebuffer: 1.2s smooth resume
             )
             .setBackBuffer(120000, true) // 120s back buffer for instant backward seek
             .setPrioritizeTimeOverSizeThresholds(true)

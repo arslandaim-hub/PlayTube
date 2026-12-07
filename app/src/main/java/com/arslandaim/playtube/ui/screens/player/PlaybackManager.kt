@@ -20,7 +20,9 @@ import androidx.media3.exoplayer.upstream.BandwidthMeter
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.model.SubtitleItem
+import com.arslandaim.playtube.utils.Constants
 import com.arslandaim.playtube.utils.PTLog
+import com.arslandaim.playtube.utils.VideoUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -97,10 +99,14 @@ class PlaybackManager @Inject constructor(
     private var currentBundle: StreamBundle? = null
     private var currentStream: StreamItem? = null
     private var isAutoQualityEnabled = true
+    private var hasCustomAudioSelection = false
     private var lastQualitySwitchTime = 0L
     private var currentCcEnabled = false
     private var currentPreferredLang: String? = null
     private var currentSelectedSubtitle: SubtitleItem? = null
+
+    private val _activeStreamQuality = MutableStateFlow<String?>(null)
+    val activeStreamQuality: StateFlow<String?> = _activeStreamQuality.asStateFlow()
 
     private val _currentCues = MutableStateFlow<List<Cue>>(emptyList())
     val currentCues: StateFlow<List<Cue>> = _currentCues.asStateFlow()
@@ -110,10 +116,8 @@ class PlaybackManager @Inject constructor(
 
     private var managerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var progressJob: Job? = null
+    private var bufferingWatchdogJob: Job? = null
     private var heartbeatJob: Job? = null
-
-    private val BITRATE_1080P_THRESHOLD = 5_000_000L // 5 Mbps
-    private val BITRATE_720P_THRESHOLD = 2_500_000L // 2.5 Mbps
 
     fun getBandwidthEstimate(): Long {
         return bandwidthMeter.bitrateEstimate
@@ -126,9 +130,15 @@ class PlaybackManager @Inject constructor(
             _duration.value = if (rawDuration == C.TIME_UNSET) 0L else rawDuration.coerceAtLeast(0L)
             
             if (playbackState == Player.STATE_READY) {
+                stopBufferingWatchdog()
                 startProgressUpdate()
             } else {
                 stopProgressUpdate()
+                if (playbackState == Player.STATE_BUFFERING) {
+                    startBufferingWatchdog()
+                } else {
+                    stopBufferingWatchdog()
+                }
             }
 
             if (playbackState == Player.STATE_ENDED) {
@@ -226,10 +236,17 @@ class PlaybackManager @Inject constructor(
             newPosition: Player.PositionInfo,
             reason: Int
         ) {
-            _currentPosition.value = newPosition.positionMs
+            if (player.mediaItemCount > 0) {
+                _currentPosition.value = newPosition.positionMs.coerceAtLeast(0L)
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (mediaItem != null) {
+                _currentPosition.value = player.currentPosition.coerceAtLeast(0L)
+                val rawDuration = player.duration
+                _duration.value = if (rawDuration == C.TIME_UNSET) 0L else rawDuration.coerceAtLeast(0L)
+            }
             managerScope.launch { 
                 _mediaItemTransition.emit(mediaItem?.mediaId) 
             }
@@ -361,8 +378,19 @@ class PlaybackManager @Inject constructor(
 
         val videoSource = mediaSourceFactory.createMediaSource(videoMediaItemBuilder.build())
 
+        val streamHeight = VideoUtils.parseResolutionHeight(stream.quality)
+        val bwEstimate = bandwidthMeter.bitrateEstimate
+        val preferLowBitrateAudio = !hasCustomAudioSelection &&
+            isAutoQualityEnabled &&
+            ((streamHeight in 1..360) || (bwEstimate in 1 until 1_200_000L))
+        val effectiveAudioUrl = if (preferLowBitrateAudio) {
+            bundle.lowBitrateAudioStreamUrl ?: bundle.bestAudioStreamUrl
+        } else {
+            bundle.bestAudioStreamUrl ?: bundle.lowBitrateAudioStreamUrl
+        }
+
         val audioSource = if (stream.isAdaptive) {
-            bundle.bestAudioStreamUrl?.let { audioUrl ->
+            effectiveAudioUrl?.let { audioUrl ->
                 val audioMediaItem = MediaItem.fromUri(audioUrl)
                 mediaSourceFactory.createMediaSource(audioMediaItem)
             }
@@ -381,25 +409,31 @@ class PlaybackManager @Inject constructor(
     }
 
     fun play(videoId: String, bundle: StreamBundle, stream: StreamItem, startPosition: Long = 0) {
+        val effectiveStartMs = if (!bundle.isLive && startPosition > 0L) startPosition else 0L
         currentExtractedAt = bundle.extractedAt
         currentBundle = bundle
         currentStream = stream
+        hasCustomAudioSelection = false
+        _activeStreamQuality.value = stream.quality
         lastQualitySwitchTime = System.currentTimeMillis()
         
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
         
+        stopProgressUpdate()
         stopHeartbeat()
+        stopBufferingWatchdog()
         player.stop()
         player.clearMediaItems()
+        _currentPosition.value = effectiveStartMs
+        _duration.value = 0L
+        _bufferedPosition.value = effectiveStartMs
+        _currentCues.value = emptyList()
         
         val compositeSource = buildCompositeMediaSource(videoId, bundle, stream, mediaSourceFactory)
-        player.setMediaSource(compositeSource)
+        player.setMediaSource(compositeSource, effectiveStartMs)
         
         player.prepare()
-        if (startPosition > 0 && !bundle.isLive) {
-            player.seekTo(startPosition)
-        }
         player.playWhenReady = true
         trackManager.updateCcState(player, currentCcEnabled, currentSelectedSubtitle, currentPreferredLang)
     }
@@ -411,6 +445,7 @@ class PlaybackManager @Inject constructor(
         val mergedBundle = mergeCachedSubtitles(bundle)
         currentBundle = mergedBundle
         currentStream = stream
+        _activeStreamQuality.value = stream.quality
         lastQualitySwitchTime = System.currentTimeMillis()
         val currentPosition = player.currentPosition
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
@@ -426,7 +461,16 @@ class PlaybackManager @Inject constructor(
         trackManager.updateCcState(player, currentCcEnabled, currentSelectedSubtitle, currentPreferredLang)
     }
 
-    fun playLocal(videoId: String, file: java.io.File, title: String, uploader: String, thumbnail: String?, bundle: StreamBundle? = null) {
+    fun playLocal(
+        videoId: String,
+        file: java.io.File,
+        title: String,
+        uploader: String,
+        thumbnail: String?,
+        bundle: StreamBundle? = null,
+        startPosition: Long = 0L
+    ) {
+        val effectiveStartMs = startPosition.coerceAtLeast(0L)
         currentBundle = bundle
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
@@ -446,9 +490,16 @@ class PlaybackManager @Inject constructor(
         val mediaSourceFactory = createMediaSourceFactory(isManifest = false)
         val finalMediaSource = mediaSourceFactory.createMediaSource(videoMediaItem)
 
+        stopProgressUpdate()
+        stopBufferingWatchdog()
+        stopHeartbeat()
         player.stop()
         player.clearMediaItems()
-        player.setMediaSource(finalMediaSource)
+        _currentPosition.value = effectiveStartMs
+        _duration.value = 0L
+        _bufferedPosition.value = effectiveStartMs
+        _currentCues.value = emptyList()
+        player.setMediaSource(finalMediaSource, effectiveStartMs)
         player.prepare()
         player.playWhenReady = true
 
@@ -459,11 +510,22 @@ class PlaybackManager @Inject constructor(
     }
 
     fun stop() {
+        stopProgressUpdate()
+        stopBufferingWatchdog()
+        stopHeartbeat()
         player.stop()
         player.clearMediaItems()
+        currentBundle = null
+        currentStream = null
         currentExtractedAt = 0L
-        stopProgressUpdate()
-        stopHeartbeat()
+        hasCustomAudioSelection = false
+        _activeStreamQuality.value = null
+        _isPlaying.value = false
+        _isBuffering.value = false
+        _currentPosition.value = 0L
+        _duration.value = 0L
+        _bufferedPosition.value = 0L
+        _currentCues.value = emptyList()
     }
 
     fun pause() {
@@ -502,6 +564,7 @@ class PlaybackManager @Inject constructor(
         currentExtractedAt = mergedBundle.extractedAt
         currentBundle = mergedBundle
         currentStream = stream
+        _activeStreamQuality.value = stream.quality
         lastQualitySwitchTime = System.currentTimeMillis()
 
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
@@ -537,6 +600,7 @@ class PlaybackManager @Inject constructor(
         
         val videoStream = currentStream ?: bundle.videoStreams.firstOrNull() ?: return
         currentStream = videoStream
+        hasCustomAudioSelection = true
 
         val customBundle = mergeCachedSubtitles(bundle).copy(bestAudioStreamUrl = audioStream.url)
         currentBundle = customBundle
@@ -733,41 +797,91 @@ class PlaybackManager @Inject constructor(
         trackManager.updateCcState(player, currentCcEnabled, currentSelectedSubtitle, currentPreferredLang)
     }
 
-    private fun dropQuality() {
-        val bundle = currentBundle ?: return
-        val currentVideoId = player.currentMediaItem?.mediaId ?: return
-        
-        // Find next lower quality
-        val qualities = listOf("1080", "720", "480", "360")
-        val currentQual = currentStream?.quality ?: ""
-        val currentIndex = qualities.indexOfFirst { currentQual.contains(it) }
-        
-        if (currentIndex != -1 && currentIndex < qualities.size - 1) {
-            val nextQual = qualities[currentIndex + 1]
-            val nextStream = bundle.videoStreams.find { it.quality.contains(nextQual) }
-            if (nextStream != null) {
-                lastQualitySwitchTime = System.currentTimeMillis()
-                switchQualitySeamlessly(currentVideoId, bundle, nextStream)
+    private fun requiredBitrateForHeight(height: Int): Long = when {
+        height >= 2160 -> Constants.QualityThresholds.P2160
+        height >= 1440 -> Constants.QualityThresholds.P1440
+        height >= 1080 -> Constants.QualityThresholds.P1080
+        height >= 720 -> Constants.QualityThresholds.P720
+        height >= 480 -> Constants.QualityThresholds.P480
+        height >= 360 -> Constants.QualityThresholds.P360
+        height >= 240 -> 280_000L
+        else -> Constants.QualityThresholds.P144
+    }
+
+    private fun dropQuality(): Boolean {
+        val bundle = currentBundle ?: return false
+        val currentVideoId = player.currentMediaItem?.mediaId ?: return false
+        val currentHeight = VideoUtils.parseResolutionHeight(currentStream?.quality)
+        if (currentHeight <= 144) return false
+
+        val nextLowerStream = bundle.videoStreams
+            .filter { VideoUtils.parseResolutionHeight(it.quality) in 1 until currentHeight }
+            .maxWithOrNull(
+                compareBy<StreamItem> { VideoUtils.parseResolutionHeight(it.quality) }
+                    .thenBy { if (VideoUtils.isHighFrameRate(it.quality)) 0 else 1 }
+            )
+
+        if (nextLowerStream != null) {
+            lastQualitySwitchTime = System.currentTimeMillis()
+            switchQualitySeamlessly(currentVideoId, bundle, nextLowerStream)
+            return true
+        }
+        return false
+    }
+
+    private fun upgradeQuality(maxTargetHeight: Int): Boolean {
+        val bundle = currentBundle ?: return false
+        val currentVideoId = player.currentMediaItem?.mediaId ?: return false
+        val currentHeight = VideoUtils.parseResolutionHeight(currentStream?.quality)
+        if (currentHeight <= 0 || currentHeight >= maxTargetHeight) return false
+
+        val nextHigherStream = bundle.videoStreams
+            .filter { VideoUtils.parseResolutionHeight(it.quality) in (currentHeight + 1)..maxTargetHeight }
+            .minWithOrNull(
+                compareBy<StreamItem> { VideoUtils.parseResolutionHeight(it.quality) }
+                    .thenBy { if (VideoUtils.isHighFrameRate(it.quality)) 1 else 0 }
+            )
+
+        if (nextHigherStream != null) {
+            lastQualitySwitchTime = System.currentTimeMillis()
+            switchQualitySeamlessly(currentVideoId, bundle, nextHigherStream)
+            return true
+        }
+        return false
+    }
+
+    private fun startBufferingWatchdog() {
+        bufferingWatchdogJob?.cancel()
+        if (!isAutoQualityEnabled || _isAudioOnlyMode.value) return
+        bufferingWatchdogJob = managerScope.launch {
+            while (isActive && player.playbackState == Player.STATE_BUFFERING) {
+                delay(2_200L)
+                val now = System.currentTimeMillis()
+                if (player.playbackState == Player.STATE_BUFFERING &&
+                    player.playWhenReady &&
+                    isAutoQualityEnabled &&
+                    !_isAudioOnlyMode.value &&
+                    !player.isCurrentMediaItemLive &&
+                    now - lastQualitySwitchTime >= 4_000L
+                ) {
+                    val currentHeight = VideoUtils.parseResolutionHeight(currentStream?.quality)
+                    if (currentHeight > 144) {
+                        PTLog.w(
+                            "PlaybackManager",
+                            "Buffering stall at ${currentStream?.quality} (bw=${bandwidthMeter.bitrateEstimate}). Auto-downgrading."
+                        )
+                        if (!dropQuality()) break
+                    } else {
+                        break
+                    }
+                }
             }
         }
     }
 
-    private fun upgradeQuality() {
-        val bundle = currentBundle ?: return
-        val currentVideoId = player.currentMediaItem?.mediaId ?: return
-
-        val qualities = listOf("1080", "720", "480", "360")
-        val currentQual = currentStream?.quality ?: ""
-        val currentIndex = qualities.indexOfFirst { currentQual.contains(it) }
-
-        if (currentIndex > 0) {
-            val higherQual = qualities[currentIndex - 1]
-            val higherStream = bundle.videoStreams.find { it.quality.contains(higherQual) }
-            if (higherStream != null) {
-                lastQualitySwitchTime = System.currentTimeMillis()
-                switchQualitySeamlessly(currentVideoId, bundle, higherStream)
-            }
-        }
+    private fun stopBufferingWatchdog() {
+        bufferingWatchdogJob?.cancel()
+        bufferingWatchdogJob = null
     }
 
     private fun startProgressUpdate() {
@@ -782,22 +896,40 @@ class PlaybackManager @Inject constructor(
                 _duration.value = dur
                 _bufferedPosition.value = bufPos
 
-                // Dynamic Bitrate Downgrade on severe buffer depletion (after initial startup window)
+                // Dynamic ABR: fast buffer-depletion downgrade & hysteresis upgrade
                 val now = System.currentTimeMillis()
-                if (isAutoQualityEnabled && !_isAudioOnlyMode.value && !player.isCurrentMediaItemLive &&
-                    currentPos > 8_000L && now - lastQualitySwitchTime >= 10_000L
-                ) {
+                if (isAutoQualityEnabled && !_isAudioOnlyMode.value && !player.isCurrentMediaItemLive) {
                     val estimate = bandwidthMeter.bitrateEstimate
                     val bufferedAheadMs = (bufPos - currentPos).coerceAtLeast(0L)
-                    val currentQual = currentStream?.quality ?: ""
+                    val currentHeight = VideoUtils.parseResolutionHeight(currentStream?.quality)
 
-                    if (bufferedAheadMs < 2_000L) {
-                        if (currentQual.contains("1080") && estimate in 1 until BITRATE_1080P_THRESHOLD) {
-                            PTLog.w("PlaybackManager", "Low buffer (${bufferedAheadMs}ms) & bandwidth $estimate < 1080p threshold. Downgrading.")
+                    if (currentPos > 3_500L && now - lastQualitySwitchTime >= 6_000L &&
+                        currentHeight > 144 && bufferedAheadMs < 2_200L
+                    ) {
+                        val requiredBw = requiredBitrateForHeight(currentHeight)
+                        if (bufferedAheadMs < 900L || (estimate in 1 until requiredBw)) {
+                            PTLog.w(
+                                "PlaybackManager",
+                                "Low buffer (${bufferedAheadMs}ms) & bw=$estimate at ${currentStream?.quality}. Downgrading."
+                            )
                             dropQuality()
-                        } else if (currentQual.contains("720") && estimate in 1 until BITRATE_720P_THRESHOLD) {
-                            PTLog.w("PlaybackManager", "Low buffer (${bufferedAheadMs}ms) & bandwidth $estimate < 720p threshold. Downgrading.")
-                            dropQuality()
+                        }
+                    } else if (bufferedAheadMs >= 12_000L && now - lastQualitySwitchTime >= 12_000L &&
+                        estimate > 0 && currentHeight in 1 until 1080
+                    ) {
+                        val nextCandidateHeight = currentBundle?.videoStreams
+                            ?.map { VideoUtils.parseResolutionHeight(it.quality) }
+                            ?.filter { it in (currentHeight + 1)..1080 }
+                            ?.minOrNull()
+                        if (nextCandidateHeight != null) {
+                            val upgradeThreshold = (requiredBitrateForHeight(nextCandidateHeight) * 1.35).toLong()
+                            if (estimate >= upgradeThreshold) {
+                                PTLog.d(
+                                    "PlaybackManager",
+                                    "Healthy buffer (${bufferedAheadMs}ms) & bw=$estimate >= $upgradeThreshold. Upgrading to ${nextCandidateHeight}p."
+                                )
+                                upgradeQuality(nextCandidateHeight)
+                            }
                         }
                     }
                 }
@@ -877,6 +1009,7 @@ class PlaybackManager @Inject constructor(
 
     fun cleanUp() {
         stopProgressUpdate()
+        stopBufferingWatchdog()
         stopHeartbeat()
         // We don't remove the listener here because this is a Singleton.
         // If we remove it, subsequent uses of this instance (e.g. re-entering the app) 

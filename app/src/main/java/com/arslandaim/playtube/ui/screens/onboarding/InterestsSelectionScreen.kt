@@ -102,7 +102,7 @@ fun InterestsSelectionScreen(
                             .fillMaxWidth()
                             .height(52.dp),
                         enabled = selectedInterests.isNotEmpty() && !isLoading,
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(2.dp)
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
@@ -155,9 +155,13 @@ fun InterestsSelectionScreen(
                                 else selectedInterests.add(sub)
                             },
                             label = { Text(sub) },
+                            shape = RoundedCornerShape(2.dp),
+                            border = null,
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f),
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         )
                     }

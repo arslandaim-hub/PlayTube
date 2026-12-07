@@ -53,7 +53,9 @@ class HomeViewModel @Inject constructor(
     private val getRecommendationsUseCase: com.arslandaim.playtube.domain.usecase.GetRecommendationsUseCase,
     private val markNotInterestedUseCase: com.arslandaim.playtube.domain.usecase.MarkNotInterestedUseCase,
     private val getTrendingVideosUseCase: com.arslandaim.playtube.domain.usecase.GetTrendingVideosUseCase,
-    private val playbackPrefetcher: com.arslandaim.playtube.data.network.PlaybackPrefetcher
+    private val playbackPrefetcher: com.arslandaim.playtube.data.network.PlaybackPrefetcher,
+    val inlineFeedPlayerManager: InlineFeedPlayerManager,
+    miniPlayerManager: com.arslandaim.playtube.ui.screens.player.MiniPlayerManager
 ) : ViewModel() {
 
     companion object {
@@ -86,6 +88,13 @@ class HomeViewModel @Inject constructor(
     // Download Dialog States
     private val _downloadState = MutableStateFlow<DownloadDialogState>(DownloadDialogState.Idle)
     val downloadState: StateFlow<DownloadDialogState> = _downloadState.asStateFlow()
+
+    val isInlinePlaybackAllowed: StateFlow<Boolean> = combine(
+        preferencesManager.isInlinePlaybackEnabled,
+        miniPlayerManager.visibilityState
+    ) { inlineEnabled, miniVisibility ->
+        inlineEnabled && miniVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Hidden
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     private var trendingFetchJob: Job? = null
     private var shortsShelfJob: Job? = null
@@ -627,6 +636,39 @@ class HomeViewModel @Inject constructor(
             }
             libraryRepository.updateCachedFeed(HOME_SHORTS_CACHE_KEY, remainingShorts)
         }
+    }
+
+    fun onInlineCandidateChanged(video: VideoItem?) {
+        if (video == null) {
+            inlineFeedPlayerManager.stopInlinePlayback()
+        } else {
+            inlineFeedPlayerManager.startInlinePlayback(video)
+        }
+    }
+
+    fun toggleInlineMute() {
+        inlineFeedPlayerManager.toggleMute()
+    }
+
+    fun seekInlineToFraction(fraction: Float) {
+        inlineFeedPlayerManager.seekToFraction(fraction)
+    }
+
+    fun stopInlinePlayback() {
+        inlineFeedPlayerManager.stopInlinePlayback()
+    }
+
+    fun consumeInlineHandoff(videoId: String): Long? {
+        return inlineFeedPlayerManager.consumeHandoffPosition(videoId)
+    }
+
+    fun onViewportVideosVisible(videoIds: List<String>) {
+        playbackPrefetcher.prefetchViewport(videoIds)
+    }
+
+    override fun onCleared() {
+        inlineFeedPlayerManager.stopInlinePlayback()
+        super.onCleared()
     }
 }
 

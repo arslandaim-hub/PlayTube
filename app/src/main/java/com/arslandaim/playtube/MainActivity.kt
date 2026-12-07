@@ -353,9 +353,10 @@ class MainActivity : AppCompatActivity() {
                                     }
                             ) {
                                 GlassSurface(
-                                    tonalElevation = 3.dp,
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 0.dp,
                                     border = null,
-                                    containerColor = MaterialTheme.colorScheme.surface
+                                    containerColor = MaterialTheme.colorScheme.background
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
                                         RestorationBanner(isOffline)
@@ -373,7 +374,6 @@ class MainActivity : AppCompatActivity() {
                                                 )
                                             }
                                         }
-                                        HorizontalDivider(thickness = 0.5.dp)
                                     }
                                 }
                             }
@@ -419,10 +419,10 @@ class MainActivity : AppCompatActivity() {
                                 GlassSurface(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = androidx.compose.ui.graphics.RectangleShape,
-                                    tonalElevation = 3.dp,
+                                    tonalElevation = 0.dp,
                                     shadowElevation = 0.dp,
                                     border = null,
-                                    containerColor = MaterialTheme.colorScheme.surface
+                                    containerColor = MaterialTheme.colorScheme.background
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -739,7 +739,7 @@ fun PlayTubeBottomBar(
                     selectedTextColor = MaterialTheme.colorScheme.primary,
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                    indicatorColor = Color.Transparent
                 ),
                 onClick = {
                     if (!isSelected) {

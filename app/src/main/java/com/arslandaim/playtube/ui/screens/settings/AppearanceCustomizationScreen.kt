@@ -71,6 +71,7 @@ fun AppearanceCustomizationScreen(
     val appThemeColor by viewModel.appThemeColor.collectAsStateWithLifecycle()
     val appThemeMode by viewModel.appThemeMode.collectAsStateWithLifecycle()
     val isPlayerGesturesEnabled by viewModel.isPlayerGesturesEnabled.collectAsStateWithLifecycle()
+    val isInlinePlaybackEnabled by viewModel.isInlinePlaybackEnabled.collectAsStateWithLifecycle()
     val subtitleFontSize by viewModel.subtitleFontSize.collectAsStateWithLifecycle()
     val subtitleBackgroundOpacity by viewModel.subtitleBackgroundOpacity.collectAsStateWithLifecycle()
 
@@ -153,7 +154,7 @@ fun AppearanceCustomizationScreen(
                 }
             }
 
-            // Player Gestures Category
+            // Player Gestures & Feed Playback Category
             item {
                 SettingsGroup(title = stringResource(R.string.settings_player_gestures)) {
                     SettingsSwitchItem(
@@ -162,6 +163,18 @@ fun AppearanceCustomizationScreen(
                         icon = Icons.Default.TouchApp,
                         checked = isPlayerGesturesEnabled,
                         onCheckedChange = viewModel::setPlayerGesturesEnabled
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.settings_inline_playback),
+                        subtitle = stringResource(R.string.settings_inline_playback_desc),
+                        icon = Icons.Default.PlayArrow,
+                        checked = isInlinePlaybackEnabled,
+                        onCheckedChange = viewModel::setInlinePlaybackEnabled
                     )
                 }
             }
@@ -376,7 +389,7 @@ fun LiveThemePreviewCard(appThemeColor: String) {
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(2.dp),
                     modifier = Modifier.height(34.dp)
                 ) {
                     Text(stringResource(R.string.sample_action), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

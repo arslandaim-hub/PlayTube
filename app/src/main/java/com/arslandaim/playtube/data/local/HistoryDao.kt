@@ -25,6 +25,9 @@ interface HistoryDao {
     @Query("SELECT * FROM history ORDER BY timestamp DESC")
     suspend fun getAllHistoryStatic(): List<HistoryEntity>
 
+    @Query("SELECT * FROM history WHERE videoId = :videoId LIMIT 1")
+    suspend fun getHistoryById(videoId: String): HistoryEntity?
+
     @Query("UPDATE history SET progressMs = :progress, durationMs = :duration, timestamp = :timestamp WHERE videoId = :videoId")
     suspend fun updateProgress(videoId: String, progress: Long, duration: Long, timestamp: Long)
 

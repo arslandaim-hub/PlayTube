@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 interface LibraryRepository {
     // History
     fun getHistory(): Flow<List<HistoryEntity>>
+    suspend fun getHistoryItem(videoId: String): HistoryEntity? = null
     suspend fun getRecentHistory(limit: Int): List<HistoryEntity>
     suspend fun addToHistory(history: HistoryEntity)
     suspend fun updateWatchProgress(videoId: String, progressMs: Long, durationMs: Long)

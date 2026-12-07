@@ -24,12 +24,18 @@ import com.arslandaim.playtube.ui.theme.GlassAlpha
  * Features subtle translucent container coloring, M3 surface depth, and API 31+ real-time blur capability.
  */
 @Composable
+fun defaultGlassBorder(): BorderStroke = BorderStroke(
+    width = 0.5.dp,
+    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+)
+
+@Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp),
     tonalElevation: Dp = 0.dp,
     shadowElevation: Dp = 0.dp,
-    border: BorderStroke? = null,
+    border: BorderStroke? = defaultGlassBorder(),
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = GlassAlpha),
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     blurRadius: Dp = 0.dp,
@@ -41,11 +47,6 @@ fun GlassSurface(
         Modifier
     }
 
-    val defaultBorder = BorderStroke(
-        width = 0.5.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
-    )
-
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -55,7 +56,7 @@ fun GlassSurface(
         contentColor = contentColor,
         tonalElevation = tonalElevation,
         shadowElevation = shadowElevation,
-        border = border ?: defaultBorder,
+        border = border,
         content = content
     )
 }

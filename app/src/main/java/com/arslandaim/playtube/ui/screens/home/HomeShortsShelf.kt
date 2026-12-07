@@ -118,7 +118,7 @@ fun HomeShortsShelf(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(2.dp))
                     .clickable(onClick = onSeeAllClick)
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {

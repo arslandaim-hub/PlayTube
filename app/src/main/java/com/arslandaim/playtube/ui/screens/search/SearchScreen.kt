@@ -341,7 +341,7 @@ private fun SearchContent(
                                 // Better Layout Toggle
                                 Surface(
                                     onClick = onToggleGrid,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(2.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.size(32.dp)
                                 ) {
@@ -373,7 +373,7 @@ private fun SearchContent(
                                             fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
                                         )
                                     },
-                                    shape = CircleShape,
+                                    shape = RoundedCornerShape(2.dp),
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = MaterialTheme.colorScheme.primary,
                                         selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
@@ -408,7 +408,7 @@ private fun SearchContent(
                                                 fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
                                             )
                                         },
-                                        shape = CircleShape,
+                                        shape = RoundedCornerShape(2.dp),
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = MaterialTheme.colorScheme.primary,
                                             selectedLabelColor = MaterialTheme.colorScheme.onPrimary,

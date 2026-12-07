@@ -25,8 +25,8 @@ val Shapes = Shapes(
 // Semantic Shape Helpers
 val CardShape = RoundedCornerShape(16.dp)
 val CompactCardShape = RoundedCornerShape(12.dp)
-val ChipShape = RoundedCornerShape(20.dp)
-val ButtonShape = RoundedCornerShape(24.dp)
+val ChipShape = RoundedCornerShape(2.dp)
+val ButtonShape = RoundedCornerShape(2.dp)
 val SheetShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 val ThumbnailShape = RoundedCornerShape(12.dp)
 val SearchShape = RoundedCornerShape(28.dp)

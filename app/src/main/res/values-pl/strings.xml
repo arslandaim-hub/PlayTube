@@ -261,6 +261,8 @@
     <string name="content_controls">Kontrola treści</string>
     <string name="block_ai_content">Blokuj treści AI</string>
     <string name="block_ai_content_desc">Ukryj kanały i filmy AI na stronie głównej</string>
+    <string name="settings_inline_playback">Odtwarzanie w kanale</string>
+    <string name="settings_inline_playback_desc">Automatycznie odtwarzaj wyciszone filmy podczas przewijania strony głównej</string>
     <string name="theme_mode_oled">Czerń OLED</string>
     <string name="sample_action">Przykładowa akcja</string>
     <string name="selected_chip">Wybrany element</string>

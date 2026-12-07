@@ -261,6 +261,8 @@
     <string name="content_controls">Content Controls</string>
     <string name="block_ai_content">Block AI Content</string>
     <string name="block_ai_content_desc">Hide AI-generated channels and videos from home feed</string>
+    <string name="settings_inline_playback">Playback in feeds</string>
+    <string name="settings_inline_playback_desc">Automatically play muted video previews while browsing the Home feed</string>
     <string name="theme_mode_oled">OLED Black</string>
     <string name="sample_action">Sample Action</string>
     <string name="selected_chip">Selected Chip</string>

@@ -33,8 +33,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -97,7 +97,10 @@ import com.arslandaim.playtube.ui.screens.player.CommentsSheet
 import com.arslandaim.playtube.utils.VideoUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
@@ -203,10 +206,15 @@ fun ShortsScreen(
                 )
             }
             shorts.isNotEmpty() -> {
-                val pagerState = rememberPagerState(
-                    initialPage = activeIndex.coerceIn(0, (shorts.size - 1).coerceAtLeast(0)),
-                    pageCount = { shorts.size }
-                )
+                // The activity-scoped ShortsViewModel is the single source of truth for the active page.
+                // A saveable rememberPagerState would restore the stale page from the saved Shorts tab state
+                // (navigation uses saveState/restoreState), which overrode the Short tapped on Home.
+                val pagerState = remember {
+                    PagerState(
+                        currentPage = activeIndex.coerceIn(0, (shorts.size - 1).coerceAtLeast(0)),
+                        pageCount = { shorts.size }
+                    )
+                }
 
                 var isProgrammaticScrolling by remember { mutableStateOf(false) }
 
@@ -214,7 +222,12 @@ fun ShortsScreen(
                 LaunchedEffect(pagerState) {
                     snapshotFlow { pagerState.settledPage }
                         .collectLatest { settledPage ->
-                            if (!isProgrammaticScrolling && settledPage in shorts.indices) {
+                            // Ignore settles while a programmatic jump is pending, otherwise the stale
+                            // (pre-jump) page would be activated and hijack playback.
+                            if (!isProgrammaticScrolling &&
+                                viewModel.pendingScrollRequest.value == null &&
+                                settledPage in shorts.indices
+                            ) {
                                 viewModel.onPageSettled(settledPage)
                             }
                         }
@@ -229,21 +242,40 @@ fun ShortsScreen(
                     }
                 }
 
-                // Jump cleanly to target index on refresh, Home card tap, or deep-linked Short
+                // Jump cleanly to target Short on refresh, Home card tap, or deep-linked Short.
+                // pendingScrollRequest is a StateFlow, so a request issued before this effect started
+                // collecting (e.g. from ON_RESUME) is still delivered instead of being dropped.
                 LaunchedEffect(pagerState) {
-                    viewModel.scrollToPageEvent.collectLatest { targetPage ->
-                        isProgrammaticScrolling = true
-                        try {
-                            if (targetPage in 0 until pagerState.pageCount && pagerState.currentPage != targetPage) {
-                                pagerState.scrollToPage(targetPage)
+                    viewModel.pendingScrollRequest
+                        .filterNotNull()
+                        .collectLatest { request ->
+                            isProgrammaticScrolling = true
+                            var scrolled = false
+                            try {
+                                // Wait (briefly) until the composed list contains the target so the index
+                                // we scroll to matches what the pager is actually laying out.
+                                val target = withTimeoutOrNull(1_000L) {
+                                    snapshotFlow { shorts.indexOfFirst { it.id == request.videoId } }
+                                        .first { it >= 0 }
+                                } ?: request.page
+                                if (target in 0 until pagerState.pageCount) {
+                                    // Always scroll (even if currentPage == target): scrollToPage drops the
+                                    // pager's last-known-key anchor, so a prepended item can't shift us back
+                                    // to the previously watched Short.
+                                    pagerState.scrollToPage(target)
+                                    scrolled = true
+                                }
+                            } finally {
+                                isProgrammaticScrolling = false
+                                viewModel.onScrollRequestHandled(request.token)
                             }
-                        } finally {
-                            isProgrammaticScrolling = false
+                            if (scrolled) {
+                                val vmIndex = viewModel.shorts.value.indexOfFirst { it.id == request.videoId }
+                                if (vmIndex >= 0) {
+                                    viewModel.onPageSettled(vmIndex)
+                                }
+                            }
                         }
-                        if (targetPage in shorts.indices) {
-                            viewModel.onPageSettled(targetPage)
-                        }
-                    }
                 }
 
                 val flingBehavior = PagerDefaults.flingBehavior(
@@ -798,11 +830,15 @@ private fun ShortVideoPage(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(
                             onClick = onRetryClick,
+                            shape = RoundedCornerShape(2.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                         ) {
                             Text(stringResource(R.string.retry))
                         }
-                        Button(onClick = onSwipeNextClick) {
+                        Button(
+                            onClick = onSwipeNextClick,
+                            shape = RoundedCornerShape(2.dp)
+                        ) {
                             Text(stringResource(R.string.next_short))
                         }
                     }
@@ -962,7 +998,7 @@ private fun ShortVideoPage(
                     Spacer(modifier = Modifier.width(10.dp))
                     Surface(
                         onClick = onSubscribeClick,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(2.dp),
                         color = if (isSubscribed) Color.White.copy(alpha = 0.22f) else Color.White,
                         contentColor = if (isSubscribed) Color.White else Color.Black
                     ) {
@@ -1438,7 +1474,10 @@ private fun ShortsErrorState(
                 style = MaterialTheme.typography.bodyLarge
             )
             Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = onRetry) {
+            Button(
+                onClick = onRetry,
+                shape = RoundedCornerShape(2.dp)
+            ) {
                 Text(stringResource(R.string.retry))
             }
         }
