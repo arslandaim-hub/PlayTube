@@ -5,12 +5,18 @@
 */
 package com.arslandaim.playtube.data.network
 
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class PoTokenProvider @Inject constructor() {
-    private val tokenCache = mutableMapOf<String, String>()
+    companion object {
+        private const val MAX_CACHE_ENTRIES = 16
+    }
+
+    private val tokenCache = ConcurrentHashMap<String, String>()
+    @Volatile
     private var visitorData: String? = null
 
     /**
@@ -36,7 +42,7 @@ class PoTokenProvider @Inject constructor() {
     }
 
     fun setPoToken(sessionId: String, token: String) {
-        if (tokenCache.size >= 5) {
+        if (tokenCache.size >= MAX_CACHE_ENTRIES && !tokenCache.containsKey(sessionId)) {
             tokenCache.keys.firstOrNull()?.let { tokenCache.remove(it) }
         }
         tokenCache[sessionId] = token

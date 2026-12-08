@@ -47,13 +47,14 @@ import com.arslandaim.playtube.ui.screens.shorts.ShortsViewModel
 
 import androidx.navigation.toRoute
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun NavGraph(
     navController: NavHostController,
     startDestination: Destination = Destination.Home,
     onBarsVisibilityChange: (Boolean) -> Unit
 ) {
-    val activity = LocalActivity.current as ComponentActivity
+    val activity = LocalActivity.current as? ComponentActivity ?: return
     val playerViewModel: PlayerViewModel = hiltViewModel(activity)
     val libraryViewModel: LibraryViewModel = hiltViewModel(activity)
     val mainViewModel: MainViewModel = hiltViewModel(activity)

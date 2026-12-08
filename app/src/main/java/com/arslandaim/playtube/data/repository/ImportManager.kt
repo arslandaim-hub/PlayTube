@@ -18,53 +18,74 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class ImportManager @Inject constructor(
-    private val dataManagerRepository: DataManagerRepository
+class ImportManager internal constructor(
+    private val dataManagerRepository: DataManagerRepository,
+    dispatcher: CoroutineDispatcher
 ) {
+    @Inject
+    constructor(dataManagerRepository: DataManagerRepository) : this(
+        dataManagerRepository = dataManagerRepository,
+        dispatcher = Dispatchers.Main
+    )
+
     private val _importProgress = MutableStateFlow<ImportProgress?>(null)
     val importProgress = _importProgress.asStateFlow()
 
-    private val _snackbarMessage = MutableSharedFlow<String>()
+    private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val snackbarMessage = _snackbarMessage.asSharedFlow()
 
     private val _isProcessing = MutableStateFlow(false)
     val isProcessing = _isProcessing.asStateFlow()
 
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val scope = CoroutineScope(dispatcher + SupervisorJob())
     private var activeJob: Job? = null
 
     fun importHistory(uri: Uri) {
-        if (_isProcessing.value) return
-        
+        if (!_isProcessing.compareAndSet(expect = false, update = true)) return
+
         activeJob = scope.launch {
-            _isProcessing.value = true
-            dataManagerRepository.importTakeoutHistory(uri).collectLatest { progress ->
-                _importProgress.value = progress
-                if (progress is ImportProgress.Success) {
-                    _snackbarMessage.emit("Successfully imported ${progress.importedCount} videos")
-                    _isProcessing.value = false
-                } else if (progress is ImportProgress.Error) {
-                    _snackbarMessage.emit("Error: ${progress.message}")
-                    _isProcessing.value = false
+            try {
+                dataManagerRepository.importTakeoutHistory(uri).collectLatest { progress ->
+                    _importProgress.value = progress
+                    if (progress is ImportProgress.Success) {
+                        _snackbarMessage.tryEmit("Successfully imported ${progress.importedCount} videos")
+                    } else if (progress is ImportProgress.Error) {
+                        _snackbarMessage.tryEmit("Error: ${progress.message}")
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message ?: "Unknown error"
+                _importProgress.value = ImportProgress.Error(msg)
+                _snackbarMessage.tryEmit("Error: $msg")
+            } finally {
+                _isProcessing.value = false
             }
         }
     }
 
     fun importSubscriptions(uri: Uri) {
-        if (_isProcessing.value) return
-        
+        if (!_isProcessing.compareAndSet(expect = false, update = true)) return
+
         activeJob = scope.launch {
-            _isProcessing.value = true
-            dataManagerRepository.importTakeoutSubscriptions(uri).collectLatest { progress ->
-                _importProgress.value = progress
-                if (progress is ImportProgress.Success) {
-                    _snackbarMessage.emit("Successfully imported ${progress.importedCount} channels with metadata")
-                    _isProcessing.value = false
-                } else if (progress is ImportProgress.Error) {
-                    _snackbarMessage.emit("Error: ${progress.message}")
-                    _isProcessing.value = false
+            try {
+                dataManagerRepository.importTakeoutSubscriptions(uri).collectLatest { progress ->
+                    _importProgress.value = progress
+                    if (progress is ImportProgress.Success) {
+                        _snackbarMessage.tryEmit("Successfully imported ${progress.importedCount} channels with metadata")
+                    } else if (progress is ImportProgress.Error) {
+                        _snackbarMessage.tryEmit("Error: ${progress.message}")
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message ?: "Unknown error"
+                _importProgress.value = ImportProgress.Error(msg)
+                _snackbarMessage.tryEmit("Error: $msg")
+            } finally {
+                _isProcessing.value = false
             }
         }
     }

@@ -5,6 +5,7 @@
 */
 package com.arslandaim.playtube.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -13,5 +14,7 @@ data class SubscriptionEntity(
     @PrimaryKey val channelId: String,
     val name: String,
     val thumbnailUrl: String? = null,
-    val subscriberCount: Long? = null
+    val subscriberCount: Long? = null,
+    @ColumnInfo(defaultValue = "1")
+    val notificationsEnabled: Boolean = true
 )

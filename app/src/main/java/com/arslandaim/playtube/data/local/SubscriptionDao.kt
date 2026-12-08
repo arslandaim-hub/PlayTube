@@ -28,6 +28,21 @@ interface SubscriptionDao {
     @Query("SELECT * FROM subscriptions")
     suspend fun getAllSubscriptionsStatic(): List<SubscriptionEntity>
 
+    @Query("SELECT * FROM subscriptions WHERE notificationsEnabled = 1")
+    suspend fun getNotificationEnabledSubscriptionsStatic(): List<SubscriptionEntity>
+
+    @Query("SELECT * FROM subscriptions WHERE channelId = :channelId OR channelId LIKE '%' || :channelId || '%' LIMIT 1")
+    fun observeSubscription(channelId: String): Flow<SubscriptionEntity?>
+
+    @Query("UPDATE subscriptions SET notificationsEnabled = :enabled WHERE channelId = :channelId OR channelId LIKE '%' || :channelId || '%'")
+    suspend fun setNotificationsEnabled(channelId: String, enabled: Boolean)
+
+    @Query("UPDATE subscriptions SET notificationsEnabled = :enabled")
+    suspend fun setAllNotificationsEnabled(enabled: Boolean)
+
+    @Query("UPDATE subscriptions SET name = :name, thumbnailUrl = :thumbnailUrl, subscriberCount = :subscriberCount WHERE channelId = :channelId")
+    suspend fun updateMetadata(channelId: String, name: String, thumbnailUrl: String?, subscriberCount: Long?)
+
     @Query("DELETE FROM subscriptions")
     fun clearSubscriptions()
 

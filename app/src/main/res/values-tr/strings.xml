@@ -305,4 +305,41 @@
     <string name="filter_type_videos">Videolar</string>
     <string name="filter_type_channels">Kanallar</string>
     <string name="filter_type_playlists">Oynatma Listeleri ve Albümler</string>
+
+    <!-- App Update Notifications & Home Popup -->
+    <string name="notification_channel_updates">Uygulama Güncellemeleri</string>
+    <string name="notification_channel_updates_desc">GitHub\'da yeni bir PlayTube sürümü yayınlandığında bildirir</string>
+    <string name="update_notification_title">PlayTube v%s mevcut</string>
+    <string name="update_notification_text">PlayTube\'un yeni sürümü GitHub\'dan indirilmeye hazır.</string>
+    <string name="update_dialog_title">Yeni Güncelleme Mevcut</string>
+    <string name="update_dialog_version">%s sürümü GitHub\'dan indirilmeye hazır.</string>
+    <string name="update_dialog_download">İndir</string>
+    <string name="update_dialog_ok">Tamam</string>
+    <string name="update_whats_new">Yenilikler</string>
+
+    <!-- Subscription Video Notifications -->
+    <string name="notification_channel_subscriptions">Abone Olunan Kanal Videoları</string>
+    <string name="notification_channel_subscriptions_desc">Abone olduğunuz kanallar yeni video yüklediğinde bildirir</string>
+    <string name="notification_new_videos_summary_title">Aboneliklerinizden %d yeni video</string>
+    <string name="notification_uploaded_video">%s yeni bir video yükledi</string>
+    <string name="notification_uploaded_short">%s yeni bir Short yükledi</string>
+    <string name="notification_mute_channel">Kanalı sessize al</string>
+    <string name="notifications_title">Bildirimler</string>
+    <string name="subscription_notifications">Kanal Bildirimleri</string>
+    <string name="subscription_notifications_desc">Abone olunan kanallar yeni video yüklediğinde bildirim al</string>
+    <string name="subscription_notifications_active_count">%2$d kanaldan %1$d tanesi için bildirimler açık</string>
+    <string name="subscription_notifications_paused">Yeni video bildirimleri kapalı</string>
+    <string name="channel_notifications_enabled">%s için bildirimler açıldı</string>
+    <string name="channel_notifications_muted">%s için bildirimler kapatıldı</string>
+    <string name="channel_notifications_on">Bildirimler açık</string>
+    <string name="channel_notifications_off">Bildirimler kapalı</string>
+    <string name="visit_channel">Kanala git</string>
+    <string name="notification_check_interval">Kontrol Sıklığı</string>
+    <string name="notification_check_interval_desc">PlayTube\'un yeni videoları kontrol etme sıklığı</string>
+    <string name="interval_15_min">Her 15 dakikada bir</string>
+    <string name="interval_30_min">Her 30 dakikada bir</string>
+    <string name="interval_1_hour">Her 1 saatte bir</string>
+    <string name="interval_3_hours">Her 3 saatte bir</string>
+    <string name="interval_6_hours">Her 6 saatte bir</string>
+    <string name="notification_permission_required">Uyarıları almak için bildirim izni verin</string>
 </resources>

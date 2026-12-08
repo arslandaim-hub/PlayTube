@@ -733,12 +733,19 @@ fun HistoryItemRow(
 }
 
 @Composable
-fun SubscriptionItemRow(sub: SubscriptionEntity, onClick: () -> Unit, onUnsubscribe: () -> Unit = {}, onUnsubscribeClick: (() -> Unit)? = null) {
+fun SubscriptionItemRow(
+    sub: SubscriptionEntity,
+    onClick: () -> Unit,
+    onUnsubscribe: () -> Unit = {},
+    onUnsubscribeClick: (() -> Unit)? = null,
+    globalNotificationsEnabled: Boolean = true,
+    onToggleNotifications: (() -> Unit)? = null
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AsyncImage(
@@ -754,10 +761,30 @@ fun SubscriptionItemRow(sub: SubscriptionEntity, onClick: () -> Unit, onUnsubscr
             text = sub.name,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
+        if (onToggleNotifications != null) {
+            val isActive = globalNotificationsEnabled && sub.notificationsEnabled
+            IconButton(onClick = onToggleNotifications) {
+                Icon(
+                    imageVector = if (isActive) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                    contentDescription = if (isActive) {
+                        stringResource(R.string.channel_notifications_on)
+                    } else {
+                        stringResource(R.string.channel_notifications_off)
+                    },
+                    tint = if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    }
+                )
+            }
+        }
         TextButton(onClick = onUnsubscribeClick ?: onUnsubscribe) {
-            Text("Unsubscribe", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.unsubscribe), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

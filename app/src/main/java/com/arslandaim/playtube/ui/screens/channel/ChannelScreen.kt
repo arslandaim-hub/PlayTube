@@ -76,6 +76,7 @@ fun ChannelScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSubscribed by viewModel.isSubscribed.collectAsStateWithLifecycle()
+    val isChannelNotificationsEnabled by viewModel.isChannelNotificationsEnabled.collectAsStateWithLifecycle()
     val downloadedIds by libraryViewModel.downloadedVideoIds.collectAsStateWithLifecycle()
     val savedVideoIds by libraryViewModel.savedVideoIds.collectAsStateWithLifecycle()
     val favorites by libraryViewModel.favorites.collectAsStateWithLifecycle()
@@ -89,6 +90,7 @@ fun ChannelScreen(
         channelUrl = channelUrl,
         uiState = uiState,
         isSubscribed = isSubscribed,
+        isChannelNotificationsEnabled = isChannelNotificationsEnabled,
         downloadedIds = downloadedIds,
         savedVideoIds = savedVideoIds,
         favoriteIds = favoriteIds,
@@ -97,6 +99,7 @@ fun ChannelScreen(
         onLoadChannel = viewModel::loadChannel,
         onLoadMore = viewModel::loadNextPage,
         onToggleSubscription = viewModel::toggleSubscription,
+        onToggleChannelNotifications = viewModel::toggleChannelNotifications,
         onFavoriteClick = viewModel::toggleFavorite,
         onDownloadClick = viewModel::prepareDownload,
         onDownloadConfirm = viewModel::download,
@@ -159,7 +162,9 @@ private fun ChannelTopBar(
 private fun ChannelHeader(
     details: com.arslandaim.playtube.domain.model.ChannelDetails,
     isSubscribed: Boolean?,
-    onToggleSubscription: () -> Unit
+    isChannelNotificationsEnabled: Boolean,
+    onToggleSubscription: () -> Unit,
+    onToggleChannelNotifications: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -235,31 +240,69 @@ private fun ChannelHeader(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Subscribe Button
+        // Subscribe Button + Notifications Bell
         if (isSubscribed != null) {
-            Button(
-                onClick = onToggleSubscription,
-                colors = if (isSubscribed == true) {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.onSurface,
-                        contentColor = MaterialTheme.colorScheme.surface
-                    )
-                },
-                shape = RoundedCornerShape(2.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (isSubscribed == true) stringResource(R.string.subscribed) else stringResource(R.string.subscribe),
-                    fontWeight = FontWeight.Black,
-                    style = MaterialTheme.typography.titleMedium
-                )
+                Button(
+                    onClick = onToggleSubscription,
+                    colors = if (isSubscribed == true) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.onSurface,
+                            contentColor = MaterialTheme.colorScheme.surface
+                        )
+                    },
+                    shape = RoundedCornerShape(2.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                ) {
+                    Text(
+                        text = if (isSubscribed == true) stringResource(R.string.subscribed) else stringResource(R.string.subscribe),
+                        fontWeight = FontWeight.Black,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+
+                if (isSubscribed == true) {
+                    FilledTonalIconButton(
+                        onClick = onToggleChannelNotifications,
+                        shape = RoundedCornerShape(2.dp),
+                        modifier = Modifier.size(48.dp),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = if (isChannelNotificationsEnabled) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            contentColor = if (isChannelNotificationsEnabled) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    ) {
+                        Icon(
+                            imageVector = if (isChannelNotificationsEnabled) {
+                                Icons.Default.NotificationsActive
+                            } else {
+                                Icons.Default.NotificationsOff
+                            },
+                            contentDescription = stringResource(
+                                if (isChannelNotificationsEnabled) R.string.channel_notifications_on
+                                else R.string.channel_notifications_off
+                            )
+                        )
+                    }
+                }
             }
         }
 
@@ -284,6 +327,7 @@ private fun ChannelContent(
     channelUrl: String,
     uiState: ChannelUiState,
     isSubscribed: Boolean?,
+    isChannelNotificationsEnabled: Boolean,
     downloadedIds: Set<String>,
     savedVideoIds: Set<String>,
     favoriteIds: Set<String>,
@@ -292,6 +336,7 @@ private fun ChannelContent(
     onLoadChannel: (String) -> Unit,
     onLoadMore: () -> Unit,
     onToggleSubscription: () -> Unit,
+    onToggleChannelNotifications: () -> Unit,
     onFavoriteClick: (VideoItem) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
     onDownloadConfirm: (VideoItem, StreamBundle, String?, String?, String?, Boolean, Boolean) -> Unit,
@@ -406,7 +451,9 @@ private fun ChannelContent(
                             ChannelHeader(
                                 details = details,
                                 isSubscribed = isSubscribed,
-                                onToggleSubscription = onToggleSubscription
+                                isChannelNotificationsEnabled = isChannelNotificationsEnabled,
+                                onToggleSubscription = onToggleSubscription,
+                                onToggleChannelNotifications = onToggleChannelNotifications
                             )
                         }
                         

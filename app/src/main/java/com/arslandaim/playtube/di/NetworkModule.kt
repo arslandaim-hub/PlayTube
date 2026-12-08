@@ -7,6 +7,7 @@ package com.arslandaim.playtube.di
 
 import android.content.Context
 import com.arslandaim.playtube.data.local.PreferencesManager
+import com.arslandaim.playtube.data.network.BoundedMemoryCookieJar
 import com.arslandaim.playtube.data.network.DynamicProxySelector
 import com.arslandaim.playtube.data.network.IPv4OnlyDns
 import com.arslandaim.playtube.utils.Constants
@@ -23,9 +24,6 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
-import okhttp3.Cookie
-import okhttp3.CookieJar
-import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -53,17 +51,7 @@ object NetworkModule {
 
         val pool = okhttp3.ConnectionPool(30, 5, TimeUnit.MINUTES)
 
-        val cookieJar = object : CookieJar {
-            private val cookieStore = mutableMapOf<String, List<Cookie>>()
-
-            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                cookieStore[url.host] = cookies
-            }
-
-            override fun loadForRequest(url: HttpUrl): List<Cookie> {
-                return cookieStore[url.host] ?: emptyList()
-            }
-        }
+        val cookieJar = BoundedMemoryCookieJar()
 
         return OkHttpClient.Builder()
             .cache(cache)

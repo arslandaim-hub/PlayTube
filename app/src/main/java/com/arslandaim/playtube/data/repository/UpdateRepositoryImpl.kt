@@ -26,22 +26,25 @@ class UpdateRepositoryImpl @Inject constructor(
     private val _updateInfo = MutableStateFlow(UpdateInfo())
     override val updateInfo: StateFlow<UpdateInfo> = _updateInfo.asStateFlow()
 
-    override suspend fun checkForUpdates() {
-        try {
+    override suspend fun checkForUpdates(): UpdateInfo {
+        return try {
             val response: GitHubRelease = client.get("https://api.github.com/repos/arslandaim-hub/PlayTube/releases/latest").body()
             val latestVersion = response.tagName.removePrefix("v")
             val currentVersion = BuildConfig.VERSION_NAME
 
             val hasUpdate = isVersionNewer(currentVersion, latestVersion)
 
-            _updateInfo.value = UpdateInfo(
+            val info = UpdateInfo(
                 hasUpdate = hasUpdate,
                 latestVersion = latestVersion,
                 releaseNotes = response.body,
                 updateUrl = response.htmlUrl
             )
+            _updateInfo.value = info
+            info
         } catch (e: Exception) {
             e.printStackTrace()
+            _updateInfo.value
         }
     }
 

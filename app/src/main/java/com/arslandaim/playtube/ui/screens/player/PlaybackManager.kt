@@ -1019,6 +1019,7 @@ class PlaybackManager @Inject constructor(
 
     fun release() {
         cleanUp()
+        audioEnhancerManager.release()
         // DO NOT call player.release() here. 
         // Both PlaybackManager and ExoPlayer are Singletons. 
         // Releasing the singleton player makes it unusable for the rest of the process lifetime.

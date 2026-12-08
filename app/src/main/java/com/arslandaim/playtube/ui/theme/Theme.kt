@@ -133,7 +133,7 @@ fun PlayTubeTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
+            val window = view.context.findActivity()?.window ?: return@SideEffect
             window.statusBarColor = Color.Transparent.toArgb()
             window.navigationBarColor = Color.Transparent.toArgb()
             WindowCompat.getInsetsController(window, view).apply {
@@ -168,4 +168,10 @@ fun settingsSwitchColors(): SwitchColors {
         checkedIconColor = if (isDarkTheme) Color.Black else Color.White,
         uncheckedIconColor = if (isDarkTheme) Color.Black else Color.White
     )
+}
+
+private tailrec fun android.content.Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

@@ -150,8 +150,14 @@ class ShortsPlayerPool @Inject constructor(
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                getActiveSlot()?.player?.let {
+                    it.playWhenReady = false
+                }
+            }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasAudioFocus = false
                 getActiveSlot()?.player?.let {
                     it.playWhenReady = false
                 }
@@ -160,6 +166,7 @@ class ShortsPlayerPool @Inject constructor(
                 getActiveSlot()?.player?.volume = 0.25f
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
                 getActiveSlot()?.player?.let {
                     it.volume = 1f
                     if (isScreenVisible && !userPaused) {

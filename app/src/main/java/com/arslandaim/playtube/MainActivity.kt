@@ -3,7 +3,6 @@
  * arslandaim-hub (GitHub.com/arslandaim-hub)
  * Licenced Under GPL-3.0+
 */
-@file:OptIn(androidx.media3.common.util.UnstableApi::class)
 package com.arslandaim.playtube
 
 import android.Manifest
@@ -81,6 +80,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @OptIn(ExperimentalMaterial3Api::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
     companion object {
@@ -91,6 +91,7 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var connectivityObserver: ConnectivityObserver
     @Inject lateinit var miniPlayerManager: MiniPlayerManager
     @Inject lateinit var shortsRepository: com.arslandaim.playtube.domain.repository.ShortsRepository
+    @Inject lateinit var inlineFeedPlayerManager: com.arslandaim.playtube.ui.screens.home.InlineFeedPlayerManager
     
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -507,6 +508,24 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
 
+                // Home Screen App Update Popup
+                val shouldShowUpdatePopup by updateViewModel.shouldShowUpdatePopup.collectAsStateWithLifecycle()
+                val updateInfo by updateViewModel.updateInfo.collectAsStateWithLifecycle()
+                if (currentScreen is Destination.Home && shouldShowUpdatePopup && !showOfflineDialog) {
+                    com.arslandaim.playtube.ui.components.main.UpdateAvailableDialog(
+                        updateInfo = updateInfo,
+                        onDownloadClick = {
+                            updateViewModel.dismissUpdatePopup()
+                            if (updateInfo.updateUrl.isNotBlank()) {
+                                runCatching {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.updateUrl)))
+                                }
+                            }
+                        },
+                        onDismiss = { updateViewModel.dismissUpdatePopup() }
+                    )
+                }
+
                 // Global Playlist Selection Sheet
                 val playlistSelectionState by mainViewModel.playlistSelectionState.collectAsStateWithLifecycle()
                 val localPlaylists by mainViewModel.localPlaylists.collectAsStateWithLifecycle()
@@ -602,6 +621,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations) {
+            inlineFeedPlayerManager.releasePlayer()
+        }
         if (isFinishing) {
             playerViewModel.player.stop()
             playerViewModel.player.clearMediaItems()
@@ -650,6 +672,54 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra("OPEN_PLAYER", false)) {
             miniPlayerManager.maximize()
             intent.removeExtra("OPEN_PLAYER")
+        }
+
+        if (intent.getBooleanExtra(com.arslandaim.playtube.utils.Constants.EXTRA_OPEN_UPDATE_DIALOG, false)) {
+            intent.removeExtra(com.arslandaim.playtube.utils.Constants.EXTRA_OPEN_UPDATE_DIALOG)
+            updateViewModel.openUpdateDialogFromNotification()
+            navController.navigate(Destination.Home) {
+                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            return
+        }
+
+        val notifVideoId = intent.getStringExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_ID)
+        if (!notifVideoId.isNullOrBlank()) {
+            val title = intent.getStringExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_TITLE) ?: "Loading..."
+            val thumbnail = intent.getStringExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_THUMBNAIL) ?: ""
+            val uploader = intent.getStringExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_UPLOADER) ?: ""
+            val uploaderUrl = intent.getStringExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_UPLOADER_URL)
+            val isShort = intent.getBooleanExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_IS_SHORT, false)
+
+            intent.removeExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_ID)
+            intent.removeExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_TITLE)
+            intent.removeExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_THUMBNAIL)
+            intent.removeExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_UPLOADER)
+            intent.removeExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_VIDEO_UPLOADER_URL)
+            intent.removeExtra(com.arslandaim.playtube.utils.Constants.EXTRA_NOTIFICATION_IS_SHORT)
+
+            if (isShort) {
+                navController.navigate(Destination.Shorts(initialVideoId = notifVideoId)) {
+                    launchSingleTop = true
+                }
+            } else {
+                playerViewModel.loadVideo(
+                    VideoItem(
+                        id = notifVideoId,
+                        title = title,
+                        thumbnailUrl = thumbnail,
+                        uploaderName = uploader,
+                        uploaderUrl = uploaderUrl,
+                        viewCount = 0L,
+                        uploadDate = null,
+                        duration = 0L,
+                        isShort = false
+                    )
+                )
+            }
+            return
         }
 
         val data: Uri = intent.data ?: return

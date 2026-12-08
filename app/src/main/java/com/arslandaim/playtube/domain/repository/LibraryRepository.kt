@@ -40,9 +40,13 @@ interface LibraryRepository {
     // Subscriptions
     fun getSubscriptions(): Flow<List<SubscriptionEntity>>
     fun isSubscribed(channelId: String): Flow<Boolean>
+    fun observeSubscription(channelId: String): Flow<SubscriptionEntity?> = kotlinx.coroutines.flow.flowOf(null)
     suspend fun subscribe(subscription: SubscriptionEntity)
     suspend fun unsubscribe(subscription: SubscriptionEntity)
     suspend fun unsubscribeByIdFuzzy(channelId: String)
+    suspend fun setChannelNotificationsEnabled(channelId: String, enabled: Boolean) {}
+    suspend fun setAllChannelNotificationsEnabled(enabled: Boolean) {}
+    suspend fun updateSubscriptionMetadata(channelId: String, name: String, thumbnailUrl: String?, subscriberCount: Long?) {}
 
     // Search History
     fun getSearchHistory(): Flow<List<SearchHistoryEntity>>

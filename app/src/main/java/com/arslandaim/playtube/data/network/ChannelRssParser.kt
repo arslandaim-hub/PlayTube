@@ -31,16 +31,17 @@ class ChannelRssParser @Inject constructor(
             .build()
 
         return try {
-            val response = okHttpClient.newCall(request).execute()
-            if (!response.isSuccessful) return emptyList()
-            val xmlString = response.body?.string() ?: return emptyList()
-            parseFeedXml(xmlString, cid)
+            okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                val xmlString = response.body?.string() ?: return emptyList()
+                parseFeedXml(xmlString, cid)
+            }
         } catch (e: Exception) {
             emptyList()
         }
     }
 
-    private fun parseFeedXml(xml: String, channelId: String): List<VideoItem> {
+    internal fun parseFeedXml(xml: String, channelId: String): List<VideoItem> {
         val videos = mutableListOf<VideoItem>()
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
@@ -55,6 +56,7 @@ class ChannelRssParser @Inject constructor(
         var publishedIso = ""
         var thumbnailUrl = ""
         var viewCount = 0L
+        var isShort = false
 
         while (eventType != XmlPullParser.END_DOCUMENT) {
             val tagName = parser.name
@@ -68,12 +70,20 @@ class ChannelRssParser @Inject constructor(
                         publishedIso = ""
                         thumbnailUrl = ""
                         viewCount = 0L
+                        isShort = false
                     } else if (inEntry) {
                         when (tagName) {
                             "yt:videoId" -> videoId = parser.nextText().trim()
                             "title" -> title = parser.nextText().trim()
                             "name" -> if (authorName.isEmpty()) authorName = parser.nextText().trim()
                             "published" -> publishedIso = parser.nextText().trim()
+                            "link" -> {
+                                val rel = parser.getAttributeValue(null, "rel")
+                                val href = parser.getAttributeValue(null, "href")
+                                if ((rel == null || rel == "alternate") && href?.contains("/shorts/") == true) {
+                                    isShort = true
+                                }
+                            }
                             "media:thumbnail" -> {
                                 val url = parser.getAttributeValue(null, "url")
                                 if (!url.isNullOrBlank() && thumbnailUrl.isEmpty()) {
@@ -109,7 +119,7 @@ class ChannelRssParser @Inject constructor(
                                     uploadDate = formattedDate,
                                     rawUploadDate = rawDate,
                                     duration = 0L,
-                                    isShort = false // Hard to reliably detect from RSS, usually mixed. Will skip filtering here or rely on backend.
+                                    isShort = isShort
                                 )
                             )
                         }

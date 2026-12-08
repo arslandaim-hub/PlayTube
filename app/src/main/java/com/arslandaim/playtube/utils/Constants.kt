@@ -8,6 +8,16 @@ package com.arslandaim.playtube.utils
 object Constants {
     const val DOWNLOAD_CHANNEL_ID = "download_channel"
     const val PLAYBACK_CHANNEL_ID = "playback_channel"
+    const val UPDATE_CHANNEL_ID = "app_update_channel"
+    const val SUBSCRIPTION_NOTIFICATION_CHANNEL_ID = "subscription_videos_channel"
+
+    const val EXTRA_OPEN_UPDATE_DIALOG = "com.arslandaim.playtube.EXTRA_OPEN_UPDATE_DIALOG"
+    const val EXTRA_NOTIFICATION_VIDEO_ID = "com.arslandaim.playtube.EXTRA_NOTIFICATION_VIDEO_ID"
+    const val EXTRA_NOTIFICATION_VIDEO_TITLE = "com.arslandaim.playtube.EXTRA_NOTIFICATION_VIDEO_TITLE"
+    const val EXTRA_NOTIFICATION_VIDEO_THUMBNAIL = "com.arslandaim.playtube.EXTRA_NOTIFICATION_VIDEO_THUMBNAIL"
+    const val EXTRA_NOTIFICATION_VIDEO_UPLOADER = "com.arslandaim.playtube.EXTRA_NOTIFICATION_VIDEO_UPLOADER"
+    const val EXTRA_NOTIFICATION_VIDEO_UPLOADER_URL = "com.arslandaim.playtube.EXTRA_NOTIFICATION_VIDEO_UPLOADER_URL"
+    const val EXTRA_NOTIFICATION_IS_SHORT = "com.arslandaim.playtube.EXTRA_NOTIFICATION_IS_SHORT"
     
     const val VIDEO_CACHE_SIZE = 200L * 1024L * 1024L // 200MB
     const val STREAM_CACHE_SIZE = 50

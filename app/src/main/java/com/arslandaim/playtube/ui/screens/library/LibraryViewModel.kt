@@ -48,7 +48,9 @@ class LibraryViewModel @Inject constructor(
     private val toggleSubscriptionUseCase: ToggleSubscriptionUseCase,
     private val syncSubscriptionMetadataUseCase: SyncSubscriptionMetadataUseCase,
     private val playlistFavoriteDao: PlaylistFavoriteDao,
-    private val libraryRepository: com.arslandaim.playtube.domain.repository.LibraryRepository
+    private val libraryRepository: com.arslandaim.playtube.domain.repository.LibraryRepository,
+    private val preferencesManager: com.arslandaim.playtube.data.local.PreferencesManager,
+    private val notificationWorkScheduler: com.arslandaim.playtube.workers.NotificationWorkScheduler
 ) : ViewModel() {
 
     val downloads: StateFlow<List<DownloadEntity>> = getDownloadsUseCase()
@@ -70,6 +72,10 @@ class LibraryViewModel @Inject constructor(
 
     val subscriptions: StateFlow<List<SubscriptionEntity>> = getSubscriptionsUseCase()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val isSubscriptionNotificationsEnabled: StateFlow<Boolean> =
+        preferencesManager.isSubscriptionNotificationsEnabled
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val playlists: StateFlow<List<PlaylistFavoriteEntity>> = playlistFavoriteDao.getAllPlaylistFavorites()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -244,6 +250,41 @@ class LibraryViewModel @Inject constructor(
     fun toggleSubscription(subscription: SubscriptionEntity) {
         viewModelScope.launch {
             runCatching { toggleSubscriptionUseCase(subscription) }
+        }
+    }
+
+    fun setSubscriptionNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setSubscriptionNotificationsEnabled(enabled)
+            val interval = preferencesManager.subscriptionCheckIntervalMinutes.first()
+            notificationWorkScheduler.scheduleSubscriptionCheck(
+                enabled = enabled,
+                intervalMinutes = interval,
+                updateExisting = false
+            )
+        }
+    }
+
+    fun toggleChannelNotifications(subscription: SubscriptionEntity) {
+        viewModelScope.launch {
+            val newEnabled = !subscription.notificationsEnabled
+            libraryRepository.setChannelNotificationsEnabled(subscription.channelId, newEnabled)
+            if (newEnabled) {
+                val globalEnabled = preferencesManager.isSubscriptionNotificationsEnabled.first()
+                if (!globalEnabled) {
+                    preferencesManager.setSubscriptionNotificationsEnabled(true)
+                }
+                val interval = preferencesManager.subscriptionCheckIntervalMinutes.first()
+                notificationWorkScheduler.scheduleSubscriptionCheck(
+                    enabled = true,
+                    intervalMinutes = interval,
+                    updateExisting = false
+                )
+            }
+            _snackbarMessage.emit(
+                if (newEnabled) "Notifications enabled for ${subscription.name}"
+                else "Notifications muted for ${subscription.name}"
+            )
         }
     }
 

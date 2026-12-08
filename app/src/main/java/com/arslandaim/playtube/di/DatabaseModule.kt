@@ -12,6 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.arslandaim.playtube.data.local.DownloadDao
 import com.arslandaim.playtube.data.local.FavoriteDao
 import com.arslandaim.playtube.data.local.HistoryDao
+import com.arslandaim.playtube.data.local.NotificationStateDao
 import com.arslandaim.playtube.data.local.PlayTubeDatabase
 import com.arslandaim.playtube.data.local.PlaylistFavoriteDao
 import com.arslandaim.playtube.data.local.SearchHistoryDao
@@ -40,7 +41,7 @@ object DatabaseModule {
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_history_timestamp` ON `history` (`timestamp`)")
             db.execSQL("CREATE TABLE IF NOT EXISTS `favorites` (`videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `uploaderName` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_favorites_timestamp` ON `favorites` (`timestamp`)")
-            db.execSQL("CREATE TABLE IF NOT EXISTS `subscriptions` (`channelId` TEXT NOT NULL, `name` TEXT NOT NULL, `thumbnailUrl` TEXT, `subscriberCount` INTEGER, PRIMARY KEY(`channelId`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `subscriptions` (`channelId` TEXT NOT NULL, `name` TEXT NOT NULL, `thumbnailUrl` TEXT, `subscriberCount` INTEGER, `notificationsEnabled` INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(`channelId`))")
             db.execSQL("CREATE TABLE IF NOT EXISTS `search_history` (`query` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, PRIMARY KEY(`query`))")
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_search_history_timestamp` ON `search_history` (`timestamp`)")
             db.execSQL("CREATE TABLE IF NOT EXISTS `playlist_favorites` (`playlistId` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `uploaderName` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, PRIMARY KEY(`playlistId`))")
@@ -57,6 +58,9 @@ object DatabaseModule {
             db.execSQL("CREATE TABLE IF NOT EXISTS `shorts_history` (`videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `uploaderName` TEXT NOT NULL, `uploaderUrl` TEXT, `timestamp` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `watchTimeMs` INTEGER NOT NULL, `completed` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_shorts_history_timestamp` ON `shorts_history` (`timestamp`)")
             db.execSQL("CREATE TABLE IF NOT EXISTS `shorts_interests` (`keyword` TEXT NOT NULL, `weight` REAL NOT NULL, `lastUpdated` INTEGER NOT NULL, PRIMARY KEY(`keyword`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `channel_notification_state` (`channelId` TEXT NOT NULL, `lastSeenPublishedAt` INTEGER NOT NULL, `lastSeenVideoId` TEXT, `lastCheckedAt` INTEGER NOT NULL, PRIMARY KEY(`channelId`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `notified_videos` (`videoId` TEXT NOT NULL, `channelId` TEXT NOT NULL, `notifiedAt` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_notified_videos_notifiedAt` ON `notified_videos` (`notifiedAt`)")
         }
 
         val migration15To16 = object : Migration(15, 16) {
@@ -79,14 +83,28 @@ object DatabaseModule {
             }
         }
 
+        val migration17To18 = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                try {
+                    db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `notificationsEnabled` INTEGER NOT NULL DEFAULT 1")
+                } catch (_: Exception) { }
+                db.execSQL("CREATE TABLE IF NOT EXISTS `channel_notification_state` (`channelId` TEXT NOT NULL, `lastSeenPublishedAt` INTEGER NOT NULL, `lastSeenVideoId` TEXT, `lastCheckedAt` INTEGER NOT NULL, PRIMARY KEY(`channelId`))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `notified_videos` (`videoId` TEXT NOT NULL, `channelId` TEXT NOT NULL, `notifiedAt` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notified_videos_notifiedAt` ON `notified_videos` (`notifiedAt`)")
+            }
+        }
+
         val legacyMigrations = (1..14).map { startVersion ->
-            object : Migration(startVersion, 17) {
+            object : Migration(startVersion, 18) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     createAllTablesIfNotExists(db)
+                    try {
+                        db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `notificationsEnabled` INTEGER NOT NULL DEFAULT 1")
+                    } catch (_: Exception) { }
                 }
             } as Migration
         }
-        val allMigrations = (legacyMigrations + migration15To16 + migration16To17).toTypedArray()
+        val allMigrations = (legacyMigrations + migration15To16 + migration16To17 + migration17To18).toTypedArray()
 
         return Room.databaseBuilder(
             context,
@@ -161,5 +179,10 @@ object DatabaseModule {
     @Provides
     fun provideShortsInterestDao(database: PlayTubeDatabase): ShortsInterestDao {
         return database.shortsInterestDao()
+    }
+
+    @Provides
+    fun provideNotificationStateDao(database: PlayTubeDatabase): NotificationStateDao {
+        return database.notificationStateDao()
     }
 }

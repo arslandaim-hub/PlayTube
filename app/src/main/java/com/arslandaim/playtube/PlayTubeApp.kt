@@ -45,6 +45,9 @@ class PlayTubeApp : Application(), Configuration.Provider, SingletonImageLoader.
     @Inject lateinit var preferencesManager: PreferencesManager
     @Inject lateinit var database: PlayTubeDatabase
     @Inject lateinit var startupWarmups: com.arslandaim.playtube.data.network.StartupWarmups
+    @Inject lateinit var notificationManager: com.arslandaim.playtube.utils.PlayTubeNotificationManager
+    @Inject lateinit var notificationWorkScheduler: com.arslandaim.playtube.workers.NotificationWorkScheduler
+    @Inject lateinit var inlineFeedPlayerManager: com.arslandaim.playtube.ui.screens.home.InlineFeedPlayerManager
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     
@@ -77,9 +80,10 @@ class PlayTubeApp : Application(), Configuration.Provider, SingletonImageLoader.
                 )
             }
 
-            createNotificationChannel()
+            notificationManager.createNotificationChannels()
             observeConnectivity()
             checkVersionAndCleanup()
+            syncBackgroundNotifications()
             startupWarmups.initiate(applicationScope)
         } catch (e: Exception) {
             PTLog.e("PlayTubeApp", "Critical error during Application initialization", e)
@@ -107,11 +111,20 @@ class PlayTubeApp : Application(), Configuration.Provider, SingletonImageLoader.
         try {
             // 1. Clear Feed Cache (Crucial for avoiding VideoItem serialization crashes)
             database.feedCacheDao().clearAll()
-            
-            // 2. Clear technical library caches (OkHttp, Coil, ExoPlayer), preserving download staging files
+
+            // 2. Evict active library caches via their safe public APIs instead of deleting open journal files
+            runCatching { okHttpClient.cache?.evictAll() }
+            runCatching { imageLoader.diskCache?.clear() }
+
+            // 3. Remove any leftover temporary cache files while preserving download staging and live cache dirs
+            val activeCacheDirs = setOf("http_cache", "image_cache", "video_cache")
             val cacheDir = applicationContext.cacheDir
             cacheDir.listFiles()?.forEach { file ->
-                if (!file.name.endsWith(".tmp") && !file.name.endsWith(".part") && !file.name.startsWith(".staging")) {
+                if (file.name !in activeCacheDirs &&
+                    !file.name.endsWith(".tmp") &&
+                    !file.name.endsWith(".part") &&
+                    !file.name.startsWith(".staging")
+                ) {
                     deleteRecursively(file)
                 }
             }
@@ -145,17 +158,30 @@ class PlayTubeApp : Application(), Configuration.Provider, SingletonImageLoader.
             .launchIn(applicationScope)
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "Downloads"
-            val descriptionText = "Shows download progress"
-            val importance = NotificationManager.IMPORTANCE_LOW
-            val channel = NotificationChannel("download_channel", name, importance).apply {
-                description = descriptionText
+    private fun syncBackgroundNotifications() {
+        applicationScope.launch(Dispatchers.IO) {
+            try {
+                val autoUpdateEnabled = preferencesManager.isAutoUpdateEnabled.first()
+                val subNotifEnabled = preferencesManager.isSubscriptionNotificationsEnabled.first()
+                val checkInterval = preferencesManager.subscriptionCheckIntervalMinutes.first()
+                notificationWorkScheduler.scheduleUpdateCheck(autoUpdateEnabled)
+                notificationWorkScheduler.scheduleSubscriptionCheck(
+                    enabled = subNotifEnabled,
+                    intervalMinutes = checkInterval,
+                    updateExisting = false
+                )
+            } catch (e: Exception) {
+                PTLog.e("PlayTubeApp", "Failed to schedule background notification workers", e)
             }
-            val notificationManager: NotificationManager =
-                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            applicationScope.launch(Dispatchers.Main.immediate) {
+                inlineFeedPlayerManager.releasePlayer()
+            }
         }
     }
 }

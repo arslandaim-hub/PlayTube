@@ -228,6 +228,7 @@ class VideoDownloadService : Service() {
                 }
             } finally {
                 activeMissions.remove(missionId)
+                lastUpdateMap.remove(missionId)
                 val finalStatus = runCatching { missionDao.getMissionById(missionId)?.status }.getOrNull()
                 val keepTerminalNotification = finalStatus == MissionStatus.COMPLETED || finalStatus == MissionStatus.FAILED
                 val hasQueuedForNetwork = runCatching {
@@ -262,7 +263,7 @@ class VideoDownloadService : Service() {
         }
     }
 
-    private val lastUpdateMap = mutableMapOf<Long, Long>()
+    private val lastUpdateMap = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     private suspend fun executeDownload(missionId: Long, mission: com.arslandaim.playtube.data.local.DownloadMissionEntity) {
         updateNotification(missionId, "Fetching size...", 0)
@@ -381,15 +382,16 @@ class VideoDownloadService : Service() {
             .url(finalUrl)
             .header("User-Agent", com.arslandaim.playtube.utils.Constants.DEFAULT_USER_AGENT)
             .build()
-        val response = okHttpClient.newCall(request).execute()
-        if (response.isSuccessful) {
-            val rawBody = response.body.string()
-            val cleanBody = if (rawBody.isNotBlank()) {
-                com.arslandaim.playtube.utils.SubtitleSanitizer.sanitizeWebVtt(rawBody)
-            } else "WEBVTT\n\n"
-            outputFile.writeText(cleanBody, Charsets.UTF_8)
-        } else {
-            PTLog.e("VideoDownloadService", "Subtitle download failed with HTTP ${response.code}")
+        okHttpClient.newCall(request).execute().use { response ->
+            if (response.isSuccessful) {
+                val rawBody = response.body.string()
+                val cleanBody = if (rawBody.isNotBlank()) {
+                    com.arslandaim.playtube.utils.SubtitleSanitizer.sanitizeWebVtt(rawBody)
+                } else "WEBVTT\n\n"
+                outputFile.writeText(cleanBody, Charsets.UTF_8)
+            } else {
+                PTLog.e("VideoDownloadService", "Subtitle download failed with HTTP ${response.code}")
+            }
         }
     }
 

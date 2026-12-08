@@ -19,7 +19,8 @@ class LibraryRepositoryImpl @Inject constructor(
     private val userInterestDao: UserInterestDao,
     private val blacklistDao: BlacklistDao,
     private val localPlaylistDao: LocalPlaylistDao,
-    private val feedCacheDao: FeedCacheDao
+    private val feedCacheDao: FeedCacheDao,
+    private val notificationStateDao: NotificationStateDao
 ) : LibraryRepository {
 
     override fun getHistory(): Flow<List<HistoryEntity>> = historyDao.getAllHistory()
@@ -96,16 +97,38 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override fun isSubscribed(channelId: String): Flow<Boolean> = subscriptionDao.isSubscribed(channelId)
 
+    override fun observeSubscription(channelId: String): Flow<SubscriptionEntity?> =
+        subscriptionDao.observeSubscription(channelId)
+
     override suspend fun subscribe(subscription: SubscriptionEntity) {
         subscriptionDao.insertSubscription(subscription)
     }
 
     override suspend fun unsubscribe(subscription: SubscriptionEntity) {
         subscriptionDao.deleteSubscription(subscription)
+        notificationStateDao.deleteChannelState(subscription.channelId)
     }
 
     override suspend fun unsubscribeByIdFuzzy(channelId: String) {
         subscriptionDao.deleteSubscriptionByIdFuzzy(channelId)
+        notificationStateDao.deleteChannelState(channelId)
+    }
+
+    override suspend fun setChannelNotificationsEnabled(channelId: String, enabled: Boolean) {
+        subscriptionDao.setNotificationsEnabled(channelId, enabled)
+    }
+
+    override suspend fun setAllChannelNotificationsEnabled(enabled: Boolean) {
+        subscriptionDao.setAllNotificationsEnabled(enabled)
+    }
+
+    override suspend fun updateSubscriptionMetadata(
+        channelId: String,
+        name: String,
+        thumbnailUrl: String?,
+        subscriberCount: Long?
+    ) {
+        subscriptionDao.updateMetadata(channelId, name, thumbnailUrl, subscriberCount)
     }
 
     override fun getSearchHistory(): Flow<List<SearchHistoryEntity>> = searchHistoryDao.getAllSearchHistory()

@@ -40,6 +40,16 @@ import com.arslandaim.playtube.ui.components.DownloadSelectionSheet
 import com.arslandaim.playtube.ui.components.SubscriptionFeedSkeleton
 import com.arslandaim.playtube.ui.components.VideoList
 import com.arslandaim.playtube.ui.components.EmptyState
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.rememberScrollVisibilityConnection
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -69,6 +79,7 @@ fun SubscriptionFeedScreen(
     
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+    val isNotificationsEnabled by viewModel.isSubscriptionNotificationsEnabled.collectAsStateWithLifecycle()
 
     val onRefresh = remember(viewModel) { { viewModel.refresh() } }
     val onFavoriteClick = remember(viewModel) { { video: VideoItem -> viewModel.toggleFavorite(video) } }
@@ -81,6 +92,8 @@ fun SubscriptionFeedScreen(
     val onDismissDownload = remember(viewModel) { { viewModel.dismissDownloadDialog() } }
     val onChannelSelected = remember(viewModel) { { channelId: String? -> viewModel.onChannelSelected(channelId) } }
     val onLoadMore = remember(viewModel) { { viewModel.loadMore() } }
+    val onSetNotificationsEnabled = remember(viewModel) { { enabled: Boolean -> viewModel.setSubscriptionNotificationsEnabled(enabled) } }
+    val onToggleChannelNotifications = remember(viewModel) { { sub: com.arslandaim.playtube.data.local.SubscriptionEntity -> viewModel.toggleChannelNotifications(sub) } }
 
     var isReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -91,6 +104,7 @@ fun SubscriptionFeedScreen(
     SubscriptionFeedContent(
         state = state,
         isRefreshing = isRefreshing,
+        isNotificationsEnabled = isNotificationsEnabled,
         downloadState = downloadState,
         downloadedIds = downloadedIds,
         favoriteIds = favoriteIds,
@@ -103,6 +117,8 @@ fun SubscriptionFeedScreen(
         onDismissDownload = onDismissDownload,
         onChannelSelected = onChannelSelected,
         onLoadMore = onLoadMore,
+        onSetNotificationsEnabled = onSetNotificationsEnabled,
+        onToggleChannelNotifications = onToggleChannelNotifications,
         onAddToPlaylistClick = onAddToPlaylistClick,
         onBarsVisibilityChange = onBarsVisibilityChange,
         onVideoClick = onVideoClick,
@@ -118,6 +134,7 @@ fun SubscriptionFeedScreen(
 private fun SubscriptionFeedContent(
     state: SubscriptionsFeedUIState,
     isRefreshing: Boolean,
+    isNotificationsEnabled: Boolean,
     downloadState: DownloadDialogState,
     downloadedIds: Set<String>,
     favoriteIds: Set<String>,
@@ -130,6 +147,8 @@ private fun SubscriptionFeedContent(
     onDismissDownload: () -> Unit,
     onChannelSelected: (String?) -> Unit,
     onLoadMore: () -> Unit,
+    onSetNotificationsEnabled: (Boolean) -> Unit,
+    onToggleChannelNotifications: (com.arslandaim.playtube.data.local.SubscriptionEntity) -> Unit,
     onAddToPlaylistClick: (VideoItem) -> Unit,
     onBarsVisibilityChange: (Boolean) -> Unit,
     onVideoClick: (VideoItem) -> Unit,
@@ -140,6 +159,30 @@ private fun SubscriptionFeedContent(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    var pendingEnableAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingEnableAction?.invoke()
+        }
+        pendingEnableAction = null
+    }
+
+    val runWithNotificationPermission: (() -> Unit) -> Unit = remember(context) {
+        { action ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                pendingEnableAction = action
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                action()
+            }
+        }
+    }
 
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -203,6 +246,40 @@ private fun SubscriptionFeedContent(
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
                         if (activeFeed.videos.isEmpty() && !activeFeed.isLoading && !state.isThoroughSearching && activeFeed.error == null) {
+                            if (state.subscriptions.isNotEmpty()) {
+                                SubscriptionFilterBar(
+                                    subscriptions = state.subscriptions,
+                                    selectedChannelId = state.selectedChannelId,
+                                    onChannelSelected = onChannelSelected,
+                                    onViewAllClick = onNavigateToSubscriptionsList,
+                                    listState = bubbleListState
+                                )
+                                val selectedSub = remember(state.selectedChannelId, state.subscriptions) {
+                                    state.selectedChannelId?.let { id ->
+                                        state.subscriptions.find { it.channelId == id }
+                                    }
+                                }
+                                SubscriptionNotificationsStrip(
+                                    subscriptions = state.subscriptions,
+                                    selectedSubscription = selectedSub,
+                                    isGlobalNotificationsEnabled = isNotificationsEnabled,
+                                    onGlobalToggle = { enabled ->
+                                        if (enabled) {
+                                            runWithNotificationPermission { onSetNotificationsEnabled(true) }
+                                        } else {
+                                            onSetNotificationsEnabled(false)
+                                        }
+                                    },
+                                    onChannelToggle = { sub ->
+                                        if (!sub.notificationsEnabled || !isNotificationsEnabled) {
+                                            runWithNotificationPermission { onToggleChannelNotifications(sub) }
+                                        } else {
+                                            onToggleChannelNotifications(sub)
+                                        }
+                                    },
+                                    onVisitChannel = onChannelClick
+                                )
+                            }
                             EmptyState(
                                 icon = Icons.Default.ErrorOutline,
                                 title = stringResource(R.string.no_subscriptions_videos),
@@ -233,6 +310,32 @@ private fun SubscriptionFeedContent(
                                                 onChannelSelected = onChannelSelected,
                                                 onViewAllClick = onNavigateToSubscriptionsList,
                                                 listState = bubbleListState
+                                            )
+
+                                            val selectedSub = remember(state.selectedChannelId, state.subscriptions) {
+                                                state.selectedChannelId?.let { id ->
+                                                    state.subscriptions.find { it.channelId == id }
+                                                }
+                                            }
+                                            SubscriptionNotificationsStrip(
+                                                subscriptions = state.subscriptions,
+                                                selectedSubscription = selectedSub,
+                                                isGlobalNotificationsEnabled = isNotificationsEnabled,
+                                                onGlobalToggle = { enabled ->
+                                                    if (enabled) {
+                                                        runWithNotificationPermission { onSetNotificationsEnabled(true) }
+                                                    } else {
+                                                        onSetNotificationsEnabled(false)
+                                                    }
+                                                },
+                                                onChannelToggle = { sub ->
+                                                    if (!sub.notificationsEnabled || !isNotificationsEnabled) {
+                                                        runWithNotificationPermission { onToggleChannelNotifications(sub) }
+                                                    } else {
+                                                        onToggleChannelNotifications(sub)
+                                                    }
+                                                },
+                                                onVisitChannel = onChannelClick
                                             )
                                             
                                             if (state.isThoroughSearching) {
@@ -488,5 +591,114 @@ private fun ChannelBubble(
             color = if (isSelected) MaterialTheme.colorScheme.primary 
                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
         )
+    }
+}
+
+@Composable
+private fun SubscriptionNotificationsStrip(
+    subscriptions: List<com.arslandaim.playtube.data.local.SubscriptionEntity>,
+    selectedSubscription: com.arslandaim.playtube.data.local.SubscriptionEntity?,
+    isGlobalNotificationsEnabled: Boolean,
+    onGlobalToggle: (Boolean) -> Unit,
+    onChannelToggle: (com.arslandaim.playtube.data.local.SubscriptionEntity) -> Unit,
+    onVisitChannel: (String) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        if (selectedSubscription == null) {
+            val enabledCount = remember(subscriptions) {
+                subscriptions.count { it.notificationsEnabled }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onGlobalToggle(!isGlobalNotificationsEnabled) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (isGlobalNotificationsEnabled) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                    contentDescription = null,
+                    tint = if (isGlobalNotificationsEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.subscription_notifications),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isGlobalNotificationsEnabled) {
+                            stringResource(R.string.subscription_notifications_active_count, enabledCount, subscriptions.size)
+                        } else {
+                            stringResource(R.string.subscription_notifications_paused)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = isGlobalNotificationsEnabled,
+                    onCheckedChange = onGlobalToggle,
+                    colors = com.arslandaim.playtube.ui.theme.settingsSwitchColors()
+                )
+            }
+        } else {
+            val channelAlertsActive = isGlobalNotificationsEnabled && selectedSubscription.notificationsEnabled
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = selectedSubscription.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = channelAlertsActive,
+                    onClick = { onChannelToggle(selectedSubscription) },
+                    label = {
+                        Text(
+                            text = stringResource(
+                                if (channelAlertsActive) R.string.channel_notifications_on
+                                else R.string.channel_notifications_off
+                            ),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (channelAlertsActive) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                TextButton(
+                    onClick = { onVisitChannel(selectedSubscription.channelId) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.visit_channel),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
     }
 }

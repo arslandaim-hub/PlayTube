@@ -42,6 +42,7 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -166,7 +167,7 @@ open class ShortsRepositoryImpl @Inject constructor(
     private val feedMutex = Mutex()
 
     // Permanent session deduplication ledger: once an ID is emitted or skipped, it never re-enters.
-    private val seenVideoIds = LinkedHashSet<String>()
+    private val seenVideoIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val recentShortsHistoryIds = HashSet<String>()
     private val sessionCreatorCounts = mutableMapOf<String, Int>()
     private val sessionDislikedCreators = HashSet<String>()
@@ -209,9 +210,7 @@ open class ShortsRepositoryImpl @Inject constructor(
 
     override fun markVideoSeen(videoId: String) {
         if (videoId.isBlank()) return
-        synchronized(queuedRelatedIds) {
-            seenVideoIds.add(videoId)
-        }
+        seenVideoIds.add(videoId)
     }
 
     override fun markSessionStale() {

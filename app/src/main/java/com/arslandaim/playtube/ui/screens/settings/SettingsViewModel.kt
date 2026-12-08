@@ -38,7 +38,8 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferencesManager: PreferencesManager,
     private val downloadRepository: DownloadRepository,
-    private val libraryRepository: LibraryRepository
+    private val libraryRepository: LibraryRepository,
+    private val notificationWorkScheduler: com.arslandaim.playtube.workers.NotificationWorkScheduler
 ) : ViewModel() {
 
     val isHistoryEnabled: StateFlow<Boolean> = preferencesManager.isHistoryEnabled
@@ -58,6 +59,18 @@ class SettingsViewModel @Inject constructor(
 
     val isAutoUpdateEnabled: StateFlow<Boolean> = preferencesManager.isAutoUpdateEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val isSubscriptionNotificationsEnabled: StateFlow<Boolean> =
+        preferencesManager.isSubscriptionNotificationsEnabled
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val subscriptionCheckIntervalMinutes: StateFlow<Int> =
+        preferencesManager.subscriptionCheckIntervalMinutes
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                PreferencesManager.DEFAULT_SUBSCRIPTION_CHECK_INTERVAL_MINUTES
+            )
 
     val isDynamicColorEnabled: StateFlow<Boolean> = preferencesManager.isDynamicColorEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -292,6 +305,32 @@ class SettingsViewModel @Inject constructor(
     fun clearHistory() {
         viewModelScope.launch {
             libraryRepository.clearHistory()
+        }
+    }
+
+    fun setSubscriptionNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setSubscriptionNotificationsEnabled(enabled)
+            val interval = preferencesManager.subscriptionCheckIntervalMinutes.first()
+            notificationWorkScheduler.scheduleSubscriptionCheck(
+                enabled = enabled,
+                intervalMinutes = interval,
+                updateExisting = false
+            )
+        }
+    }
+
+    fun setSubscriptionCheckIntervalMinutes(minutes: Int) {
+        viewModelScope.launch {
+            preferencesManager.setSubscriptionCheckIntervalMinutes(minutes)
+            val enabled = preferencesManager.isSubscriptionNotificationsEnabled.first()
+            if (enabled) {
+                notificationWorkScheduler.scheduleSubscriptionCheck(
+                    enabled = true,
+                    intervalMinutes = minutes,
+                    updateExisting = true
+                )
+            }
         }
     }
 

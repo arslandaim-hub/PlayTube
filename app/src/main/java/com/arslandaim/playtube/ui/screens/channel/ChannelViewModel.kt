@@ -30,14 +30,14 @@ import javax.inject.Inject
 @HiltViewModel
 class ChannelViewModel @Inject constructor(
     private val getChannelDetailsUseCase: GetChannelDetailsUseCase,
-    private val isSubscribedUseCase: IsSubscribedUseCase,
     private val toggleSubscriptionUseCase: ToggleSubscriptionUseCase,
     private val libraryRepository: LibraryRepository,
     private val videoRepository: com.arslandaim.playtube.domain.repository.VideoRepository,
     private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
     private val getVideoStreamsUseCase: GetVideoStreamsUseCase,
     private val downloadVideoUseCase: DownloadVideoUseCase,
-    private val preferencesManager: PreferencesManager
+    private val preferencesManager: PreferencesManager,
+    private val notificationWorkScheduler: com.arslandaim.playtube.workers.NotificationWorkScheduler
 ) : ViewModel() {
 
     private val _internalUiState = MutableStateFlow<ChannelUiState>(ChannelUiState.Loading)
@@ -55,6 +55,9 @@ class ChannelViewModel @Inject constructor(
 
     private val _isSubscribed = MutableStateFlow<Boolean?>(null)
     val isSubscribed: StateFlow<Boolean?> = _isSubscribed.asStateFlow()
+
+    private val _isChannelNotificationsEnabled = MutableStateFlow(true)
+    val isChannelNotificationsEnabled: StateFlow<Boolean> = _isChannelNotificationsEnabled.asStateFlow()
 
     private val _snackbarMessage = MutableSharedFlow<String>()
     val snackbarMessage: SharedFlow<String> = _snackbarMessage.asSharedFlow()
@@ -142,8 +145,9 @@ class ChannelViewModel @Inject constructor(
     private fun observeSubscription(channelId: String) {
         subscriptionJob?.cancel()
         subscriptionJob = viewModelScope.launch {
-            isSubscribedUseCase(channelId).collectLatest {
-                _isSubscribed.value = it
+            libraryRepository.observeSubscription(channelId).collectLatest { sub ->
+                _isSubscribed.value = sub != null
+                _isChannelNotificationsEnabled.value = sub?.notificationsEnabled ?: true
             }
         }
     }
@@ -158,6 +162,30 @@ class ChannelViewModel @Inject constructor(
                     thumbnailUrl = details.avatarUrl,
                     subscriberCount = details.subscriberCount
                 )
+            )
+        }
+    }
+
+    fun toggleChannelNotifications() {
+        val details = currentDetails ?: return
+        viewModelScope.launch {
+            val newEnabled = !_isChannelNotificationsEnabled.value
+            libraryRepository.setChannelNotificationsEnabled(details.id, newEnabled)
+            if (newEnabled) {
+                val globalEnabled = preferencesManager.isSubscriptionNotificationsEnabled.first()
+                if (!globalEnabled) {
+                    preferencesManager.setSubscriptionNotificationsEnabled(true)
+                }
+                val interval = preferencesManager.subscriptionCheckIntervalMinutes.first()
+                notificationWorkScheduler.scheduleSubscriptionCheck(
+                    enabled = true,
+                    intervalMinutes = interval,
+                    updateExisting = false
+                )
+            }
+            _snackbarMessage.emit(
+                if (newEnabled) "Notifications enabled for ${details.name}"
+                else "Notifications muted for ${details.name}"
             )
         }
     }

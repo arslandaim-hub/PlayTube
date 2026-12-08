@@ -303,4 +303,41 @@
     <string name="filter_type_videos">Видео</string>
     <string name="filter_type_channels">Каналы</string>
     <string name="filter_type_playlists">Плейлисты и альбомы</string>
+
+    <!-- App Update Notifications & Home Popup -->
+    <string name="notification_channel_updates">Обновления приложения</string>
+    <string name="notification_channel_updates_desc">Уведомляет о выходе новой версии PlayTube на GitHub</string>
+    <string name="update_notification_title">Доступна PlayTube v%s</string>
+    <string name="update_notification_text">Новая версия PlayTube готова к загрузке с GitHub.</string>
+    <string name="update_dialog_title">Доступно обновление</string>
+    <string name="update_dialog_version">Версия %s готова к загрузке с GitHub.</string>
+    <string name="update_dialog_download">Скачать</string>
+    <string name="update_dialog_ok">ОК</string>
+    <string name="update_whats_new">Что нового</string>
+
+    <!-- Subscription Video Notifications -->
+    <string name="notification_channel_subscriptions">Видео с подписок</string>
+    <string name="notification_channel_subscriptions_desc">Уведомляет о новых видео на каналах, на которые вы подписаны</string>
+    <string name="notification_new_videos_summary_title">Новых видео из подписок: %d</string>
+    <string name="notification_uploaded_video">%s загрузил новое видео</string>
+    <string name="notification_uploaded_short">%s загрузил новый Short</string>
+    <string name="notification_mute_channel">Отключить канал</string>
+    <string name="notifications_title">Уведомления</string>
+    <string name="subscription_notifications">Уведомления каналов</string>
+    <string name="subscription_notifications_desc">Получать уведомления о новых видео с подписок</string>
+    <string name="subscription_notifications_active_count">Включено для %1$d из %2$d каналов</string>
+    <string name="subscription_notifications_paused">Уведомления о новых видео отключены</string>
+    <string name="channel_notifications_enabled">Уведомления включены для %s</string>
+    <string name="channel_notifications_muted">Уведомления отключены для %s</string>
+    <string name="channel_notifications_on">Уведомления вкл.</string>
+    <string name="channel_notifications_off">Уведомления выкл.</string>
+    <string name="visit_channel">Открыть канал</string>
+    <string name="notification_check_interval">Частота проверки</string>
+    <string name="notification_check_interval_desc">Как часто PlayTube проверяет новые видео</string>
+    <string name="interval_15_min">Каждые 15 минут</string>
+    <string name="interval_30_min">Каждые 30 минут</string>
+    <string name="interval_1_hour">Каждый час</string>
+    <string name="interval_3_hours">Каждые 3 часа</string>
+    <string name="interval_6_hours">Каждые 6 часов</string>
+    <string name="notification_permission_required">Разрешите уведомления для получения оповещений</string>
 </resources>

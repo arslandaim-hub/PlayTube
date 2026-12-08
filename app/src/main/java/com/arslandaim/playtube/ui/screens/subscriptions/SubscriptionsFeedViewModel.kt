@@ -40,7 +40,8 @@ class SubscriptionsFeedViewModel @Inject constructor(
     private val toggleFavoriteUseCase: ToggleFavoriteUseCase,
     private val getVideoStreamsUseCase: GetVideoStreamsUseCase,
     private val downloadVideoUseCase: DownloadVideoUseCase,
-    private val preferencesManager: PreferencesManager
+    private val preferencesManager: PreferencesManager,
+    private val notificationWorkScheduler: com.arslandaim.playtube.workers.NotificationWorkScheduler
 ) : ViewModel() {
 
     companion object {
@@ -96,6 +97,10 @@ class SubscriptionsFeedViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = SubscriptionsFeedUIState()
     )
+
+    val isSubscriptionNotificationsEnabled: StateFlow<Boolean> =
+        preferencesManager.isSubscriptionNotificationsEnabled
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
@@ -475,6 +480,41 @@ class SubscriptionsFeedViewModel @Inject constructor(
 
     fun dismissDownloadDialog() {
         _downloadState.value = DownloadDialogState.Idle
+    }
+
+    fun setSubscriptionNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setSubscriptionNotificationsEnabled(enabled)
+            val interval = preferencesManager.subscriptionCheckIntervalMinutes.first()
+            notificationWorkScheduler.scheduleSubscriptionCheck(
+                enabled = enabled,
+                intervalMinutes = interval,
+                updateExisting = false
+            )
+        }
+    }
+
+    fun toggleChannelNotifications(subscription: SubscriptionEntity) {
+        viewModelScope.launch {
+            val newEnabled = !subscription.notificationsEnabled
+            libraryRepository.setChannelNotificationsEnabled(subscription.channelId, newEnabled)
+            if (newEnabled) {
+                val globalEnabled = preferencesManager.isSubscriptionNotificationsEnabled.first()
+                if (!globalEnabled) {
+                    preferencesManager.setSubscriptionNotificationsEnabled(true)
+                }
+                val interval = preferencesManager.subscriptionCheckIntervalMinutes.first()
+                notificationWorkScheduler.scheduleSubscriptionCheck(
+                    enabled = true,
+                    intervalMinutes = interval,
+                    updateExisting = false
+                )
+            }
+            _snackbarMessage.emit(
+                if (newEnabled) "Notifications enabled for ${subscription.name}"
+                else "Notifications muted for ${subscription.name}"
+            )
+        }
     }
 }
 

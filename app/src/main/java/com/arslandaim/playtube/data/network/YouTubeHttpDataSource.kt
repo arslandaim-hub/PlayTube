@@ -81,14 +81,19 @@ class YouTubeHttpDataSource(
 
             if (!callResponse.isSuccessful) {
                 clientGateTracker.recordFailure("ANDROID", callResponse.code)
-                val headers = requestProperties.getSnapshot().mapValues { listOf(it.value) }
+                val code = callResponse.code
+                val message = callResponse.message
+                val responseHeaders = callResponse.headers.toMultimap()
+                val errorBytes = runCatching { callResponse.body.bytes() }.getOrDefault(ByteArray(0))
+                runCatching { callResponse.close() }
+                this.response = null
                 throw HttpDataSource.InvalidResponseCodeException(
-                    callResponse.code,
-                    callResponse.message,
+                    code,
+                    message,
                     null,
-                    headers,
+                    responseHeaders,
                     dataSpec,
-                    callResponse.body.bytes()
+                    errorBytes
                 )
             }
 
@@ -165,8 +170,8 @@ class YouTubeHttpDataSource(
 
     override fun close() {
         try {
-            inputStream?.close()
-            response?.close()
+            runCatching { inputStream?.close() }
+            runCatching { response?.close() }
         } finally {
             inputStream = null
             response = null

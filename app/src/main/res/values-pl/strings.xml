@@ -303,4 +303,41 @@
     <string name="filter_type_videos">Filmy</string>
     <string name="filter_type_channels">Kanały</string>
     <string name="filter_type_playlists">Playlisty i albumy</string>
+
+    <!-- App Update Notifications & Home Popup -->
+    <string name="notification_channel_updates">Aktualizacje aplikacji</string>
+    <string name="notification_channel_updates_desc">Powiadamia, gdy na GitHubie pojawi się nowa wersja PlayTube</string>
+    <string name="update_notification_title">Dostępna wersja PlayTube v%s</string>
+    <string name="update_notification_text">Nowa wersja PlayTube jest gotowa do pobrania z GitHuba.</string>
+    <string name="update_dialog_title">Dostępna nowa aktualizacja</string>
+    <string name="update_dialog_version">Wersja %s jest gotowa do pobrania z GitHuba.</string>
+    <string name="update_dialog_download">Pobierz</string>
+    <string name="update_dialog_ok">OK</string>
+    <string name="update_whats_new">Co nowego</string>
+
+    <!-- Subscription Video Notifications -->
+    <string name="notification_channel_subscriptions">Filmy subskrybowanych kanałów</string>
+    <string name="notification_channel_subscriptions_desc">Powiadamia, gdy subskrybowane kanały opublikują nowe filmy</string>
+    <string name="notification_new_videos_summary_title">%d nowych filmów z Twoich subskrypcji</string>
+    <string name="notification_uploaded_video">%s opublikował nowy film</string>
+    <string name="notification_uploaded_short">%s opublikował nowego Shorta</string>
+    <string name="notification_mute_channel">Wycisz kanał</string>
+    <string name="notifications_title">Powiadomienia</string>
+    <string name="subscription_notifications">Powiadomienia z kanałów</string>
+    <string name="subscription_notifications_desc">Otrzymuj powiadomienia o nowych filmach z subskrybowanych kanałów</string>
+    <string name="subscription_notifications_active_count">Alerty włączone dla %1$d z %2$d kanałów</string>
+    <string name="subscription_notifications_paused">Powiadomienia o nowych filmach są wyłączone</string>
+    <string name="channel_notifications_enabled">Włączono powiadomienia dla %s</string>
+    <string name="channel_notifications_muted">Wyciszono powiadomienia dla %s</string>
+    <string name="channel_notifications_on">Alerty wł.</string>
+    <string name="channel_notifications_off">Alerty wył.</string>
+    <string name="visit_channel">Odwiedź kanał</string>
+    <string name="notification_check_interval">Częstotliwość sprawdzania</string>
+    <string name="notification_check_interval_desc">Jak często PlayTube sprawdza nowe filmy</string>
+    <string name="interval_15_min">Co 15 minut</string>
+    <string name="interval_30_min">Co 30 minut</string>
+    <string name="interval_1_hour">Co 1 godzinę</string>
+    <string name="interval_3_hours">Co 3 godziny</string>
+    <string name="interval_6_hours">Co 6 godzin</string>
+    <string name="notification_permission_required">Zezwól na powiadomienia, aby otrzymywać alerty</string>
 </resources>

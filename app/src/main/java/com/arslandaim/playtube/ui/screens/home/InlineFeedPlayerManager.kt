@@ -371,6 +371,22 @@ class InlineFeedPlayerManager @Inject constructor(
         }
     }
 
+    /**
+     * Releases the underlying ExoPlayer and hardware decoders when the app is backgrounded
+     * or under memory pressure. A new player is lazily created if inline playback resumes later.
+     */
+    fun releasePlayer() {
+        stopInlinePlayback()
+        val player = internalPlayer ?: return
+        internalPlayer = null
+        runCatching {
+            player.removeListener(playerListener)
+            player.release()
+        }.onFailure {
+            PTLog.w(TAG, "Error releasing inline ExoPlayer: ${it.message}")
+        }
+    }
+
     private fun startProgressLoop() {
         progressJob?.cancel()
         progressJob = scope.launch {

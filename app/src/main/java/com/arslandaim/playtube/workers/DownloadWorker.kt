@@ -58,6 +58,10 @@ class DownloadWorker @AssistedInject constructor(
     companion object {
         private val downloadMutex = Mutex()
         private val muxingMutex = Mutex()
+
+        internal fun shouldResetRangeOn416(allowRangeReset: Boolean, existingSize: Long): Boolean {
+            return allowRangeReset && existingSize > 0L
+        }
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -469,7 +473,8 @@ class DownloadWorker @AssistedInject constructor(
         title: String,
         previousDownloaded: Long,
         isPart: Boolean,
-        combinedTotalSize: Long
+        combinedTotalSize: Long,
+        allowRangeReset: Boolean = true
     ): Long = withContext(Dispatchers.IO) {
         val existingSize = if (file.exists()) file.length() else 0L
         
@@ -485,14 +490,21 @@ class DownloadWorker @AssistedInject constructor(
 
         var response: okhttp3.Response? = null
         try {
+            var shouldRestartFull = false
             val result = withTimeoutOrNull(300_000L) {
                 response = workerOkHttpClient.newCall(request).execute()
                 
                 // Handle 416 (Range Not Satisfiable) - usually means file changed or offset is wrong
                 if (response!!.code == 416) {
-                    PTLog.w("DownloadWorker", "Range not satisfiable for $videoId, restarting full download")
-                    file.delete()
-                    return@withTimeoutOrNull downloadSingleStream(url, file, videoId, title, previousDownloaded, isPart, combinedTotalSize)
+                    if (shouldResetRangeOn416(allowRangeReset, existingSize)) {
+                        PTLog.w("DownloadWorker", "Range not satisfiable for $videoId, restarting full download")
+                        response?.close()
+                        response = null
+                        file.delete()
+                        shouldRestartFull = true
+                        return@withTimeoutOrNull -2L
+                    }
+                    throw IOException("Range not satisfiable (416) for $videoId")
                 }
 
                 if (!response!!.isSuccessful) throw Exception("Download failed: ${response!!.code}")
@@ -538,6 +550,18 @@ class DownloadWorker @AssistedInject constructor(
                 }
                 downloaded
             } ?: throw IOException("Network read timeout for $videoId")
+            if (shouldRestartFull) {
+                return@withContext downloadSingleStream(
+                    url = url,
+                    file = file,
+                    videoId = videoId,
+                    title = title,
+                    previousDownloaded = previousDownloaded,
+                    isPart = isPart,
+                    combinedTotalSize = combinedTotalSize,
+                    allowRangeReset = false
+                )
+            }
             result
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -603,8 +627,8 @@ class DownloadWorker @AssistedInject constructor(
                 if (response!!.code == 403) throw ExpiredUrlException()
                 
                 if (response!!.code == 416) {
-                    PTLog.w("DownloadWorker", "Range not satisfiable for chunk of $videoId")
-                    return@withTimeoutOrNull downloadChunk(url, file, start, end, videoId, title, isPart, previousDownloaded, combinedTotalSize, downloadedBytes)
+                    PTLog.w("DownloadWorker", "Range not satisfiable for chunk $start-$end of $videoId")
+                    throw IOException("Range not satisfiable (416) for chunk $start-$end")
                 }
 
                 if (!response!!.isSuccessful) throw Exception("Chunk download failed: ${response!!.code}")

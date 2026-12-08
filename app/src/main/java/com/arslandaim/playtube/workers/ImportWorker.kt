@@ -226,22 +226,23 @@ class ImportWorker @AssistedInject constructor(
         }
 
         return try {
-            val zip = ZipInputStream(cr.openInputStream(uri))
+            val rawStream = cr.openInputStream(uri) ?: return null
             val byName = mutableListOf<String>()
             val fallback = mutableListOf<String>()
-            var entry = zip.nextEntry
-            while (entry != null) {
-                val name = entry.name
-                if (name.endsWith(".csv", ignoreCase = true)) {
-                    fallback.add(name)
-                    if (name.lowercase().contains("subscriptions")) {
-                        byName.add(name)
+            ZipInputStream(rawStream).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    val name = entry.name
+                    if (name.endsWith(".csv", ignoreCase = true)) {
+                        fallback.add(name)
+                        if (name.lowercase().contains("subscriptions")) {
+                            byName.add(name)
+                        }
                     }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
                 }
-                zip.closeEntry()
-                entry = zip.nextEntry
             }
-            zip.close()
 
             val chosen = byName.firstOrNull() ?: fallback.firstOrNull() ?: return null
             openZipEntry(uri, chosen)
@@ -267,25 +268,26 @@ class ImportWorker @AssistedInject constructor(
         }
 
         return try {
-            val zip = ZipInputStream(cr.openInputStream(uri))
+            val rawStream = cr.openInputStream(uri) ?: return null
             val watchByName = mutableListOf<String>()
             val watchByContent = mutableListOf<String>()
             val jsonFallback = mutableListOf<String>()
-            var entry = zip.nextEntry
-            while (entry != null) {
-                val name = entry.name
-                if (name.endsWith(".json", ignoreCase = true)) {
-                    jsonFallback.add(name)
-                    if (isWatchHistoryFileName(name)) {
-                        watchByName.add(name)
-                    } else if (isWatchHistoryJson(zip)) {
-                        watchByContent.add(name)
+            ZipInputStream(rawStream).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    val name = entry.name
+                    if (name.endsWith(".json", ignoreCase = true)) {
+                        jsonFallback.add(name)
+                        if (isWatchHistoryFileName(name)) {
+                            watchByName.add(name)
+                        } else if (isWatchHistoryJson(zip)) {
+                            watchByContent.add(name)
+                        }
                     }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
                 }
-                zip.closeEntry()
-                entry = zip.nextEntry
             }
-            zip.close()
 
             val chosen = watchByName.firstOrNull()
                 ?: watchByContent.firstOrNull()
@@ -299,18 +301,24 @@ class ImportWorker @AssistedInject constructor(
 
     private fun openZipEntry(uri: Uri, entryName: String): ZipInputStream? {
         val zip = try {
-            ZipInputStream(context.contentResolver.openInputStream(uri))
+            val rawStream = context.contentResolver.openInputStream(uri) ?: return null
+            ZipInputStream(rawStream)
         } catch (e: Exception) {
             return null
         }
-        var entry = zip.nextEntry
-        while (entry != null) {
-            if (entry.name == entryName) return zip
-            zip.closeEntry()
-            entry = zip.nextEntry
+        return try {
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (entry.name == entryName) return zip
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+            zip.close()
+            null
+        } catch (e: Exception) {
+            runCatching { zip.close() }
+            null
         }
-        zip.close()
-        return null
     }
 
     private fun isWatchHistoryFileName(name: String): Boolean {

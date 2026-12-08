@@ -5,7 +5,6 @@
 */
 package com.arslandaim.playtube.domain.usecase
 
-import com.arslandaim.playtube.data.local.SubscriptionEntity
 import com.arslandaim.playtube.domain.repository.LibraryRepository
 import com.arslandaim.playtube.domain.repository.VideoRepository
 import kotlinx.coroutines.flow.first
@@ -30,13 +29,11 @@ class SyncSubscriptionMetadataUseCase @Inject constructor(
                 kotlinx.coroutines.delay(500)
                 
                 val details = videoRepository.getChannelDetails(sub.channelId)
-                libraryRepository.subscribe(
-                    SubscriptionEntity(
-                        channelId = sub.channelId,
-                        name = details.name,
-                        thumbnailUrl = details.avatarUrl ?: sub.thumbnailUrl,
-                        subscriberCount = details.subscriberCount
-                    )
+                libraryRepository.updateSubscriptionMetadata(
+                    channelId = sub.channelId,
+                    name = details.name,
+                    thumbnailUrl = details.avatarUrl ?: sub.thumbnailUrl,
+                    subscriberCount = details.subscriberCount
                 )
             } catch (e: Exception) {
                 // Skip failed syncs to avoid blocking others

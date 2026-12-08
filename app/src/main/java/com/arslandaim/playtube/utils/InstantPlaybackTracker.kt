@@ -12,6 +12,9 @@ import javax.inject.Singleton
 @Singleton
 object InstantPlaybackTracker {
 
+    private const val MAX_SESSIONS = 50
+    private const val SESSION_TTL_MS = 5 * 60 * 1000L // 5 minutes
+
     private class TrackSession(
         val videoId: String,
         val tapTimeMs: Long
@@ -20,11 +23,14 @@ object InstantPlaybackTracker {
         var firstFrameTimeMs: Long = 0L
     }
 
+    internal var clockMs: () -> Long = { SystemClock.elapsedRealtime() }
+
     private val sessions = ConcurrentHashMap<String, TrackSession>()
 
     fun onVideoTapped(videoId: String) {
         if (videoId.isBlank()) return
-        val now = SystemClock.elapsedRealtime()
+        val now = clockMs()
+        pruneStaleSessions(now)
         sessions[videoId] = TrackSession(videoId, now)
         PTLog.d("InstantPlaybackTracker", "[$videoId] Tap recorded at $now ms")
     }
@@ -32,7 +38,7 @@ object InstantPlaybackTracker {
     fun onStreamResolved(videoId: String) {
         val session = sessions[videoId] ?: return
         if (session.streamResolvedTimeMs == 0L) {
-            session.streamResolvedTimeMs = SystemClock.elapsedRealtime()
+            session.streamResolvedTimeMs = clockMs()
             val tapToStreamResolvedMs = session.streamResolvedTimeMs - session.tapTimeMs
             PTLog.i(
                 "InstantPlaybackTracker",
@@ -43,7 +49,7 @@ object InstantPlaybackTracker {
 
     fun onFirstFrameRendered(videoId: String) {
         val session = sessions.remove(videoId) ?: return
-        session.firstFrameTimeMs = SystemClock.elapsedRealtime()
+        session.firstFrameTimeMs = clockMs()
         val tapToStreamResolvedMs = if (session.streamResolvedTimeMs > 0) session.streamResolvedTimeMs - session.tapTimeMs else -1L
         val streamResolvedToFirstFrameMs = if (session.streamResolvedTimeMs > 0) session.firstFrameTimeMs - session.streamResolvedTimeMs else -1L
         val totalTapToFirstFrameMs = session.firstFrameTimeMs - session.tapTimeMs
@@ -59,5 +65,28 @@ object InstantPlaybackTracker {
             ===================================================================
             """.trimIndent()
         )
+    }
+
+    private fun pruneStaleSessions(nowMs: Long) {
+        if (sessions.isEmpty()) return
+        val iterator = sessions.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value.tapTimeMs > SESSION_TTL_MS) {
+                iterator.remove()
+            }
+        }
+        if (sessions.size >= MAX_SESSIONS) {
+            val oldest = sessions.entries.minByOrNull { it.value.tapTimeMs }
+            if (oldest != null) {
+                sessions.remove(oldest.key, oldest.value)
+            }
+        }
+    }
+
+    internal fun activeSessionCount(): Int = sessions.size
+
+    internal fun clearForTest() {
+        sessions.clear()
     }
 }

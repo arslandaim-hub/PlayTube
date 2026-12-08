@@ -85,11 +85,12 @@ class YouTubeDownloader(private val client: OkHttpClient) : Downloader() {
 
         val response = lastResponse ?: throw lastException ?: IOException("Request failed after $maxRetries retries")
 
-        val responseBody = response.body?.string()
-        val responseCode = response.code
-        val responseMessage = response.message
-        val responseHeaders = response.headers.toMultimap()
-
-        return Response(responseCode, responseMessage, responseHeaders, responseBody, url)
+        return response.use { res ->
+            val responseBody = res.body?.string()
+            val responseCode = res.code
+            val responseMessage = res.message
+            val responseHeaders = res.headers.toMultimap()
+            Response(responseCode, responseMessage, responseHeaders, responseBody, url)
+        }
     }
 }

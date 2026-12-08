@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
@@ -115,6 +117,8 @@ fun SettingsScreen(
     val availableLocales = viewModel.availableLocales
     val isAutoUpdateEnabled by updateViewModel.isAutoUpdateEnabled.collectAsStateWithLifecycle()
     val updateInfo by updateViewModel.updateInfo.collectAsStateWithLifecycle()
+    val isSubscriptionNotificationsEnabled by viewModel.isSubscriptionNotificationsEnabled.collectAsStateWithLifecycle()
+    val subscriptionCheckIntervalMinutes by viewModel.subscriptionCheckIntervalMinutes.collectAsStateWithLifecycle()
 
     SettingsContent(
         isSearchHistoryPaused = isSearchHistoryPaused,
@@ -125,12 +129,16 @@ fun SettingsScreen(
         availableLocales = availableLocales,
         isAutoUpdateEnabled = isAutoUpdateEnabled,
         updateInfo = updateInfo,
+        isSubscriptionNotificationsEnabled = isSubscriptionNotificationsEnabled,
+        subscriptionCheckIntervalMinutes = subscriptionCheckIntervalMinutes,
         onSetSearchHistoryPaused = viewModel::setSearchHistoryPaused,
         onSetShortsHistoryPaused = viewModel::setShortsHistoryPaused,
         onSetPipEnabled = viewModel::setPipEnabled,
         onSetBackgroundPlayEnabled = viewModel::setBackgroundPlayEnabled,
         onSetAppLanguage = viewModel::setAppLanguage,
         onSetAutoUpdateEnabled = updateViewModel::setAutoUpdateEnabled,
+        onSetSubscriptionNotificationsEnabled = viewModel::setSubscriptionNotificationsEnabled,
+        onSetSubscriptionCheckIntervalMinutes = viewModel::setSubscriptionCheckIntervalMinutes,
         onClearAllDownloads = viewModel::clearAllDownloads,
         onViewHistory = onViewHistory,
         onDataManagement = onDataManagement,
@@ -151,12 +159,16 @@ private fun SettingsContent(
     availableLocales: List<java.util.Locale>,
     isAutoUpdateEnabled: Boolean,
     updateInfo: com.arslandaim.playtube.domain.repository.UpdateInfo,
+    isSubscriptionNotificationsEnabled: Boolean,
+    subscriptionCheckIntervalMinutes: Int,
     onSetSearchHistoryPaused: (Boolean) -> Unit,
     onSetShortsHistoryPaused: (Boolean) -> Unit,
     onSetPipEnabled: (Boolean) -> Unit,
     onSetBackgroundPlayEnabled: (Boolean) -> Unit,
     onSetAppLanguage: (String?) -> Unit,
     onSetAutoUpdateEnabled: (Boolean) -> Unit,
+    onSetSubscriptionNotificationsEnabled: (Boolean) -> Unit,
+    onSetSubscriptionCheckIntervalMinutes: (Int) -> Unit,
     onClearAllDownloads: () -> Unit,
     onViewHistory: () -> Unit,
     onDataManagement: () -> Unit,
@@ -167,6 +179,7 @@ private fun SettingsContent(
     var showClearDownloadsDialog by remember { mutableStateOf(false) }
     var showDeveloperDialog by remember { mutableStateOf(false) }
     var showLanguageSheet by remember { mutableStateOf(false) }
+    var showCheckIntervalDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     val isPipSupported = remember {
@@ -208,6 +221,51 @@ private fun SettingsContent(
             onLanguageSelected = { tag ->
                 onSetAppLanguage(tag)
                 showLanguageSheet = false
+            }
+        )
+    }
+
+    if (showCheckIntervalDialog) {
+        val intervals = listOf(
+            15 to stringResource(R.string.interval_15_min),
+            30 to stringResource(R.string.interval_30_min),
+            60 to stringResource(R.string.interval_1_hour),
+            180 to stringResource(R.string.interval_3_hours),
+            360 to stringResource(R.string.interval_6_hours)
+        )
+        AlertDialog(
+            onDismissRequest = { showCheckIntervalDialog = false },
+            title = { Text(stringResource(R.string.notification_check_interval), fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    intervals.forEach { (minutes, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSetSubscriptionCheckIntervalMinutes(minutes)
+                                    showCheckIntervalDialog = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.RadioButton(
+                                selected = subscriptionCheckIntervalMinutes == minutes,
+                                onClick = {
+                                    onSetSubscriptionCheckIntervalMinutes(minutes)
+                                    showCheckIntervalDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCheckIntervalDialog = false }) {
+                    Text(stringResource(R.string.close))
+                }
             }
         )
     }
@@ -277,6 +335,37 @@ private fun SettingsContent(
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                         }
+                    }
+                }
+            }
+
+            // Notifications Category
+            item {
+                val intervalLabel = when (subscriptionCheckIntervalMinutes) {
+                    15 -> stringResource(R.string.interval_15_min)
+                    30 -> stringResource(R.string.interval_30_min)
+                    60 -> stringResource(R.string.interval_1_hour)
+                    180 -> stringResource(R.string.interval_3_hours)
+                    360 -> stringResource(R.string.interval_6_hours)
+                    else -> stringResource(R.string.interval_30_min)
+                }
+                SettingsGroup(title = stringResource(R.string.notifications_title)) {
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.subscription_notifications),
+                        subtitle = stringResource(R.string.subscription_notifications_desc),
+                        icon = Icons.Default.Notifications,
+                        checked = isSubscriptionNotificationsEnabled,
+                        onCheckedChange = onSetSubscriptionNotificationsEnabled
+                    )
+                    if (isSubscriptionNotificationsEnabled) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsItem(
+                            title = stringResource(R.string.notification_check_interval),
+                            subtitle = intervalLabel,
+                            icon = Icons.Default.Schedule,
+                            onClick = { showCheckIntervalDialog = true },
+                            trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight
+                        )
                     }
                 }
             }

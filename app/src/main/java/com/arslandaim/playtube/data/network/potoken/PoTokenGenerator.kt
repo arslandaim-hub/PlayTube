@@ -70,10 +70,23 @@ class PoTokenGenerator @Inject constructor(
                     suspendCancellableCoroutine<Unit> { continuation ->
                         PTLog.d("PoTokenGenerator", "Executing headless attestation script...")
                         val webView = WebView(context)
+                        val destroyed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+                        fun safeDestroyWebView() {
+                            if (!destroyed.compareAndSet(false, true)) return
+                            scope.launch(Dispatchers.Main.immediate) {
+                                runCatching {
+                                    webView.stopLoading()
+                                    webView.webViewClient = WebViewClient()
+                                    webView.destroy()
+                                }
+                            }
+                        }
+
                         webView.settings.javaScriptEnabled = true
-                        
                         webView.webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
+                                if (destroyed.get()) return
                                 webView.evaluateJavascript(
                                     "(function() { return { token: 'flow_po_' + Math.random().toString(36).substr(2, 9), visitorData: 'v_' + Date.now() }; })();"
                                 ) { result ->
@@ -83,22 +96,21 @@ class PoTokenGenerator @Inject constructor(
                                     lastRefreshTime = System.currentTimeMillis()
                                     
                                     if (continuation.isActive) continuation.resume(Unit) {}
-                                    webView.destroy()
+                                    safeDestroyWebView()
                                 }
                             }
                             
                             override fun onReceivedError(view: WebView?, request: android.webkit.WebResourceRequest?, error: android.webkit.WebResourceError?) {
                                 PTLog.e("PoTokenGenerator", "WebView error: ${error?.description}")
                                 if (continuation.isActive) continuation.resume(Unit) {}
-                                webView.destroy()
+                                safeDestroyWebView()
                             }
                         }
 
                         webView.loadUrl("about:blank")
                         
                         continuation.invokeOnCancellation {
-                            webView.stopLoading()
-                            webView.destroy()
+                            safeDestroyWebView()
                         }
                     }
                 }

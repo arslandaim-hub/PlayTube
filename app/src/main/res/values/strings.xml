@@ -303,4 +303,41 @@
     <string name="filter_type_videos">Videos</string>
     <string name="filter_type_channels">Channels</string>
     <string name="filter_type_playlists">Playlists &amp; Albums</string>
+
+    <!-- App Update Notifications & Home Popup -->
+    <string name="notification_channel_updates">App Updates</string>
+    <string name="notification_channel_updates_desc">Notifies you when a new PlayTube version is available on GitHub</string>
+    <string name="update_notification_title">PlayTube v%s is available</string>
+    <string name="update_notification_text">A new version of PlayTube is ready to download from GitHub.</string>
+    <string name="update_dialog_title">New Update Available</string>
+    <string name="update_dialog_version">Version %s is ready to download from GitHub.</string>
+    <string name="update_dialog_download">Download</string>
+    <string name="update_dialog_ok">OK</string>
+    <string name="update_whats_new">What\'s new</string>
+
+    <!-- Subscription Video Notifications -->
+    <string name="notification_channel_subscriptions">Subscribed Channel Videos</string>
+    <string name="notification_channel_subscriptions_desc">Notifies you when channels you subscribe to upload new videos</string>
+    <string name="notification_new_videos_summary_title">%d new videos from your subscriptions</string>
+    <string name="notification_uploaded_video">%s uploaded a new video</string>
+    <string name="notification_uploaded_short">%s uploaded a new Short</string>
+    <string name="notification_mute_channel">Mute channel</string>
+    <string name="notifications_title">Notifications</string>
+    <string name="subscription_notifications">Channel Notifications</string>
+    <string name="subscription_notifications_desc">Get notified when subscribed channels upload new videos</string>
+    <string name="subscription_notifications_active_count">Alerts on for %1$d of %2$d channels</string>
+    <string name="subscription_notifications_paused">New video alerts are off</string>
+    <string name="channel_notifications_enabled">Notifications enabled for %s</string>
+    <string name="channel_notifications_muted">Notifications muted for %s</string>
+    <string name="channel_notifications_on">Alerts on</string>
+    <string name="channel_notifications_off">Alerts off</string>
+    <string name="visit_channel">Visit channel</string>
+    <string name="notification_check_interval">Check Frequency</string>
+    <string name="notification_check_interval_desc">How often PlayTube checks for new videos</string>
+    <string name="interval_15_min">Every 15 minutes</string>
+    <string name="interval_30_min">Every 30 minutes</string>
+    <string name="interval_1_hour">Every 1 hour</string>
+    <string name="interval_3_hours">Every 3 hours</string>
+    <string name="interval_6_hours">Every 6 hours</string>
+    <string name="notification_permission_required">Allow notification permission to receive alerts</string>
 </resources>

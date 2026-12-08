@@ -139,8 +139,10 @@ class DataManagerRepositoryImpl @Inject constructor(
         if (!isZip) return try { cr.openInputStream(uri) } catch (e: Exception) { null }
         
         // Handle ZIP
+        var zipInputStream: ZipInputStream? = null
         return try {
-            val zipInputStream = ZipInputStream(cr.openInputStream(uri))
+            val rawStream = cr.openInputStream(uri) ?: return null
+            zipInputStream = ZipInputStream(rawStream)
             var entry = zipInputStream.nextEntry
             while (entry != null) {
                 // Google Takeout often nests files like "Takeout/YouTube and YouTube Music/history/watch-history.json"
@@ -154,6 +156,7 @@ class DataManagerRepositoryImpl @Inject constructor(
             zipInputStream.close()
             null
         } catch (e: Exception) {
+            runCatching { zipInputStream?.close() }
             PTLog.e("DataManager", "Error opening ZIP stream", e)
             null
         }
@@ -196,11 +199,13 @@ class DataManagerRepositoryImpl @Inject constructor(
                 preferredQuality = preferencesManager.preferredQuality.first(),
                 subtitleFontSize = preferencesManager.subtitleFontSize.first(),
                 subtitleBackgroundOpacity = preferencesManager.subtitleBackgroundOpacity.first(),
-                repeatMode = preferencesManager.repeatMode.first()
+                repeatMode = preferencesManager.repeatMode.first(),
+                isSubscriptionNotificationsEnabled = preferencesManager.isSubscriptionNotificationsEnabled.first(),
+                subscriptionCheckIntervalMinutes = preferencesManager.subscriptionCheckIntervalMinutes.first()
             )
 
             val backup = PlayTubeBackup(
-                version = 2,
+                version = 3,
                 timestamp = System.currentTimeMillis(),
                 history = history,
                 favorites = favorites,
@@ -285,7 +290,10 @@ class DataManagerRepositoryImpl @Inject constructor(
                 database.historyDao().insertAllIgnoreSync(parsedBackup.history ?: emptyList())
                 database.favoriteDao().insertAllIgnoreSync(parsedBackup.favorites ?: emptyList())
                 database.playlistFavoriteDao().insertAllIgnoreSync(parsedBackup.playlistFavorites ?: emptyList())
-                database.subscriptionDao().insertAllIgnoreSync(parsedBackup.subscriptions ?: emptyList())
+                val restoredSubscriptions = (parsedBackup.subscriptions ?: emptyList()).map { sub ->
+                    if (parsedBackup.version < 3) sub.copy(notificationsEnabled = true) else sub
+                }
+                database.subscriptionDao().insertAllIgnoreSync(restoredSubscriptions)
                 database.searchHistoryDao().insertAllIgnoreSync(parsedBackup.searchHistory ?: emptyList())
                 database.userInterestDao().insertAllIgnoreSync(parsedBackup.userInterests ?: emptyList())
                 
@@ -366,6 +374,12 @@ class DataManagerRepositoryImpl @Inject constructor(
                     prefs.repeatMode?.let { mode ->
                         launch { preferencesManager.setRepeatMode(mode) }
                     }
+                    prefs.isSubscriptionNotificationsEnabled?.let { enabled ->
+                        launch { preferencesManager.setSubscriptionNotificationsEnabled(enabled) }
+                    }
+                    prefs.subscriptionCheckIntervalMinutes?.let { minutes ->
+                        launch { preferencesManager.setSubscriptionCheckIntervalMinutes(minutes) }
+                    }
                 }
             }
 
@@ -440,5 +454,7 @@ data class PlayTubePreferences(
     @SerializedName("preferredQuality") val preferredQuality: String? = null,
     @SerializedName("subtitleFontSize") val subtitleFontSize: Float? = null,
     @SerializedName("subtitleBackgroundOpacity") val subtitleBackgroundOpacity: Float? = null,
-    @SerializedName("repeatMode") val repeatMode: String? = null
+    @SerializedName("repeatMode") val repeatMode: String? = null,
+    @SerializedName("isSubscriptionNotificationsEnabled") val isSubscriptionNotificationsEnabled: Boolean? = null,
+    @SerializedName("subscriptionCheckIntervalMinutes") val subscriptionCheckIntervalMinutes: Int? = null
 )

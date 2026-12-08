@@ -123,6 +123,30 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
             preferences[AUTO_UPDATE_ENABLED] ?: false
         }
 
+    open val lastNotifiedUpdateVersion: Flow<String?> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences())
+            else throw exception
+        }.map { preferences ->
+            preferences[LAST_NOTIFIED_UPDATE_VERSION]
+        }
+
+    open val isSubscriptionNotificationsEnabled: Flow<Boolean> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences())
+            else throw exception
+        }.map { preferences ->
+            preferences[SUBSCRIPTION_NOTIFICATIONS_ENABLED] ?: true
+        }
+
+    open val subscriptionCheckIntervalMinutes: Flow<Int> = dataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences())
+            else throw exception
+        }.map { preferences ->
+            preferences[SUBSCRIPTION_CHECK_INTERVAL_MINUTES] ?: DEFAULT_SUBSCRIPTION_CHECK_INTERVAL_MINUTES
+        }
+
     open val isDynamicColorEnabled: Flow<Boolean> = dataStore.data
         .catch { exception ->
             if (exception is IOException) emit(emptyPreferences())
@@ -362,6 +386,24 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         }
     }
 
+    suspend fun setLastNotifiedUpdateVersion(version: String) {
+        dataStore.edit { preferences ->
+            preferences[LAST_NOTIFIED_UPDATE_VERSION] = version
+        }
+    }
+
+    suspend fun setSubscriptionNotificationsEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[SUBSCRIPTION_NOTIFICATIONS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setSubscriptionCheckIntervalMinutes(minutes: Int) {
+        dataStore.edit { preferences ->
+            preferences[SUBSCRIPTION_CHECK_INTERVAL_MINUTES] = minutes.coerceAtLeast(15)
+        }
+    }
+
     suspend fun setDynamicColorEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[DYNAMIC_COLOR_ENABLED] = enabled
@@ -522,6 +564,10 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val SEARCH_GRID_VIEW = booleanPreferencesKey("search_grid_view")
         val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
+        val LAST_NOTIFIED_UPDATE_VERSION = stringPreferencesKey("last_notified_update_version")
+        val SUBSCRIPTION_NOTIFICATIONS_ENABLED = booleanPreferencesKey("subscription_notifications_enabled")
+        val SUBSCRIPTION_CHECK_INTERVAL_MINUTES = intPreferencesKey("subscription_check_interval_minutes")
+        const val DEFAULT_SUBSCRIPTION_CHECK_INTERVAL_MINUTES = 30
         val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
         val BLOCK_AI_CONTENT_ENABLED = booleanPreferencesKey("block_ai_content_enabled")
         val HIDE_VIEW_COUNTS = booleanPreferencesKey("hide_view_counts")

@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 interface UpdateRepository {
     val updateInfo: StateFlow<UpdateInfo>
-    suspend fun checkForUpdates()
+    suspend fun checkForUpdates(): UpdateInfo
 }
 
 data class UpdateInfo(
