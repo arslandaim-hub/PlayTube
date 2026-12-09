@@ -79,7 +79,8 @@ fun VideoPlayerView(
 fun InlineVideoPlayerView(
     player: Player,
     modifier: Modifier = Modifier,
-    resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+    keepScreenOn: Boolean = false
 ) {
     AndroidView(
         factory = { context ->
@@ -87,7 +88,7 @@ fun InlineVideoPlayerView(
                 .inflate(com.arslandaim.playtube.R.layout.view_inline_player, null, false) as PlayerView)
                 .apply {
                     this.player = player
-                    this.keepScreenOn = false
+                    this.keepScreenOn = keepScreenOn
                     this.resizeMode = resizeMode
                     useController = false
                     setKeepContentOnPlayerReset(false)
@@ -100,17 +101,17 @@ fun InlineVideoPlayerView(
             if (view.player != player) {
                 view.player = player
             }
+            if (view.keepScreenOn != keepScreenOn) {
+                view.keepScreenOn = keepScreenOn
+            }
             if (view.resizeMode != resizeMode) {
                 view.resizeMode = resizeMode
             }
             view.subtitleView?.visibility = android.view.View.GONE
         },
         onRelease = { view ->
-            if (view.player == player) {
-                view.player = null
-            } else {
-                view.player = null
-            }
+            view.keepScreenOn = false
+            view.player = null
         },
         modifier = modifier
     )

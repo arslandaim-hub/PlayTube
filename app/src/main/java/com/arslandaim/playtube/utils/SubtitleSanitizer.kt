@@ -7,6 +7,12 @@ package com.arslandaim.playtube.utils
 
 import java.util.regex.Pattern
 
+data class SubtitleCue(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
 object SubtitleSanitizer {
 
     private val INLINE_TIMESTAMP_REGEX = Pattern.compile("<\\d{1,2}:\\d{2}:\\d{2}[.,]\\d{3}>|<\\d{1,2}:\\d{2}[.,]\\d{3}>")
@@ -240,6 +246,76 @@ object SubtitleSanitizer {
         }
 
         return result
+    }
+
+    /**
+     * Parses a sanitized WebVTT string into chronological [SubtitleCue] entries for lightweight
+     * overlay lookup (e.g., inline feed subtitles without rebuilding ExoPlayer MediaSources).
+     */
+    fun parseWebVttCues(vttContent: String): List<SubtitleCue> {
+        val normalized = vttContent.removePrefix("\uFEFF")
+        if (normalized.isBlank()) return emptyList()
+
+        val cues = mutableListOf<SubtitleCue>()
+        var currentStartMs = -1L
+        var currentEndMs = -1L
+        val currentTextLines = mutableListOf<String>()
+
+        fun flush() {
+            if (currentStartMs < 0L || currentEndMs <= currentStartMs || currentTextLines.isEmpty()) return
+            val text = currentTextLines
+                .map { cleanCueText(it) }
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (text.isNotBlank()) {
+                cues.add(SubtitleCue(currentStartMs, currentEndMs, text))
+            }
+        }
+
+        for (line in normalized.lines()) {
+            val trimmed = line.trim()
+            val matcher = CUE_TIMING_REGEX.matcher(trimmed)
+            if (matcher.matches()) {
+                flush()
+                currentStartMs = parseTimestampToMs(matcher.group(1) ?: "00:00.000")
+                currentEndMs = parseTimestampToMs(matcher.group(2) ?: "00:00.000")
+                currentTextLines.clear()
+            } else if (
+                trimmed.isNotBlank() &&
+                !WEBVTT_HEADER_REGEX.matcher(trimmed).find() &&
+                !trimmed.startsWith("NOTE") &&
+                !trimmed.all { it.isDigit() }
+            ) {
+                currentTextLines.add(trimmed)
+            }
+        }
+        flush()
+
+        return cues.sortedBy { it.startMs }
+    }
+
+    /**
+     * Binary-searches a sorted [SubtitleCue] list for the subtitle text active at [positionMs].
+     */
+    fun findActiveCueText(cues: List<SubtitleCue>, positionMs: Long): String? {
+        if (cues.isEmpty() || positionMs < 0L) return null
+        var low = 0
+        var high = cues.lastIndex
+        var candidateIndex = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (cues[mid].startMs <= positionMs) {
+                candidateIndex = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        if (candidateIndex < 0) return null
+        val cue = cues[candidateIndex]
+        return if (positionMs in cue.startMs..cue.endMs) cue.text else null
     }
 
     private data class RawCue(

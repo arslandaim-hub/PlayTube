@@ -19,6 +19,7 @@ import com.arslandaim.playtube.domain.usecase.ToggleFavoriteUseCase
 import com.arslandaim.playtube.domain.usecase.ToggleSubscriptionUseCase
 import com.arslandaim.playtube.utils.PTLog
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
@@ -138,26 +139,34 @@ class ShortsViewModelHandoffTest {
     }
 
     @Test
-    fun `opening staged Home short already present in loaded feed jumps pager directly to existing index`() = runBlocking {
+    fun `opening staged Home short previously in loaded feed anchors it at index 0 with fresh unseen continuation`() = runBlocking {
         val initialFeed = listOf(shortItem(10), shortItem(11), shortItem(12), shortItem(13))
+        val freshMore = listOf(shortItem(14), shortItem(15), shortItem(16))
         coEvery { shortsRepository.loadInitialShorts(null) } returns initialFeed
+        coEvery { shortsRepository.loadMoreShorts() } returns freshMore
 
         viewModel.initialize(null)
         delay(50)
         assertEquals(0, viewModel.activeIndex.value)
 
-        // User goes to Home and taps shortItem(12) which is at index 2
+        // User goes to Home and taps shortItem(12) which had appeared earlier in the session
         val target = initialFeed[2]
         every { shortsRepository.consumeStagedShort() } returnsMany listOf(target, null)
 
         viewModel.onScreenResumed()
         delay(50)
 
-        assertEquals("Active index must jump to existing item's index", 2, viewModel.activeIndex.value)
+        val ids = viewModel.shorts.value.map { it.id }
+        assertEquals("Active index must anchor at 0 for the tapped Short", 0, viewModel.activeIndex.value)
+        assertEquals("Tapped Short must be at index 0", target.id, ids.first())
+        assertEquals("Fresh unseen Shorts must immediately follow the tapped Short", freshMore.map { it.id }, ids.drop(1))
+        assertFalse("Previously watched Short #1 must not replay", ids.contains(initialFeed[0].id))
+        assertFalse("Previously watched Short #2 must not replay", ids.contains(initialFeed[1].id))
+        assertFalse("Old Short #4 must not replay", ids.contains(initialFeed[3].id))
         val request = viewModel.pendingScrollRequest.value
         assertEquals("Pager scroll request must target the tapped Short", target.id, request?.videoId)
-        assertEquals("Pager scroll request must jump to index 2", 2, request?.page)
-        assertEquals("Existing feed size should remain unchanged", 4, viewModel.shorts.value.size)
+        assertEquals("Pager scroll request must target page 0", 0, request?.page)
+        coVerify(exactly = 0) { shortsRepository.resetSession(any()) }
     }
 
     @Test
@@ -228,9 +237,11 @@ class ShortsViewModelHandoffTest {
     }
 
     @Test
-    fun `openPendingStagedShort before navigation prepends tapped short not in feed and requests scroll to it`() = runBlocking {
+    fun `openPendingStagedShort before navigation replaces old feed with tapped short and fresh unseen shorts`() = runBlocking {
         val initialFeed = listOf(shortItem(80), shortItem(81), shortItem(82))
+        val freshMore = listOf(shortItem(100), shortItem(101), shortItem(102))
         coEvery { shortsRepository.loadInitialShorts(null) } returns initialFeed
+        coEvery { shortsRepository.loadMoreShorts() } returns freshMore
 
         viewModel.initialize(null)
         delay(50)
@@ -243,8 +254,12 @@ class ShortsViewModelHandoffTest {
 
         // NavGraph opens the staged Short synchronously before the Shorts destination composes
         assertTrue(viewModel.openPendingStagedShort())
+        delay(50)
 
-        assertEquals("Tapped Short must be at index 0", tapped.id, viewModel.shorts.value.first().id)
+        val ids = viewModel.shorts.value.map { it.id }
+        assertEquals("Tapped Short must be at index 0", tapped.id, ids.first())
+        assertEquals("Fresh unseen Shorts must follow immediately after tapped Short", freshMore.map { it.id }, ids.drop(1))
+        assertTrue("Previously served Shorts must not replay after Home Short handoff", initialFeed.none { it.id in ids })
         assertEquals("Active index must point at the tapped Short, not the previously watched one", 0, viewModel.activeIndex.value)
         assertEquals(tapped.id, viewModel.pendingScrollRequest.value?.videoId)
         verify { playerPool.activate(tapped.id, any()) }
@@ -254,7 +269,69 @@ class ShortsViewModelHandoffTest {
         viewModel.initialize(null)
         delay(50)
         assertEquals(tapped.id, viewModel.shorts.value[viewModel.activeIndex.value].id)
-        assertEquals(4, viewModel.shorts.value.size)
+        assertEquals(listOf(tapped.id) + freshMore.map { it.id }, viewModel.shorts.value.map { it.id })
+    }
+
+    @Test
+    fun `tapping Home short after scrolling 20 shorts loads brand new unseen shorts without replaying old feed`() = runBlocking {
+        val watchedFeed = (1..20).map { shortItem(it) }
+        val freshBatch = (201..208).map { shortItem(it) }
+        coEvery { shortsRepository.loadInitialShorts(null) } returns watchedFeed
+        coEvery { shortsRepository.loadMoreShorts() } returns freshBatch
+
+        viewModel.initialize(null)
+        delay(50)
+        // User scrolls down through ~20 Shorts, then navigates back to Home
+        viewModel.onPageSettled(19)
+        viewModel.onScreenPaused()
+
+        // User taps a Short on the Home screen
+        val homeTapped = shortItem(500)
+        every { shortsRepository.consumeStagedShort() } returnsMany listOf(homeTapped, null)
+
+        assertTrue(viewModel.openPendingStagedShort())
+        viewModel.onScreenResumed()
+        viewModel.initialize(null)
+        delay(50)
+
+        val resultIds = viewModel.shorts.value.map { it.id }
+        assertEquals(0, viewModel.activeIndex.value)
+        assertEquals(homeTapped.id, resultIds.first())
+        assertEquals(
+            "Swiping next after a Home Short must show fresh unseen Shorts, not the 20 previously watched ones",
+            freshBatch.map { it.id },
+            resultIds.drop(1)
+        )
+        assertTrue("None of the 20 previously watched Shorts should remain in the pager", watchedFeed.none { it.id in resultIds })
+        verify { shortsRepository.markVideoSeen(homeTapped.id) }
+        verify { shortsRepository.markVideoSeen(watchedFeed.first().id) }
+        verify { shortsRepository.markVideoSeen(watchedFeed.last().id) }
+        coVerify(exactly = 0) { shortsRepository.resetSession(any()) }
+    }
+
+    @Test
+    fun `opening specific short by videoId on warm feed anchors at index 0 with fresh unseen continuation`() = runBlocking {
+        val oldFeed = (301..305).map { shortItem(it) }
+        val freshBatch = (401..404).map { shortItem(it) }
+        coEvery { shortsRepository.loadInitialShorts(null) } returns oldFeed
+        coEvery { shortsRepository.loadMoreShorts() } returns freshBatch
+
+        viewModel.initialize(null)
+        delay(50)
+        viewModel.onPageSettled(4)
+        viewModel.onScreenPaused()
+
+        // Navigate via specific 11-char Short ID (e.g., Search or deep link)
+        val deepLinkId = "deepLnk0001"
+        viewModel.initialize(deepLinkId)
+        delay(50)
+
+        val resultIds = viewModel.shorts.value.map { it.id }
+        assertEquals(0, viewModel.activeIndex.value)
+        assertEquals(deepLinkId, resultIds.first())
+        assertEquals(freshBatch.map { it.id }, resultIds.drop(1))
+        assertTrue("Old warm feed must not replay behind deep-linked Short", oldFeed.none { it.id in resultIds })
+        coVerify(exactly = 0) { shortsRepository.resetSession(any()) }
     }
 
     @Test

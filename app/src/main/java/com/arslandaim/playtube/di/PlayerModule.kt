@@ -105,7 +105,8 @@ object PlayerModule {
     @Singleton
     fun provideExoPlayer(
         @ApplicationContext context: Context,
-        dataSourceFactory: DataSource.Factory
+        dataSourceFactory: DataSource.Factory,
+        bandwidthMeter: BandwidthMeter
     ): ExoPlayer {
         // Zero-Latency Media3 LoadControl Tuning (fast first frame + smooth rebuffer recovery)
         val loadControl = DefaultLoadControl.Builder()
@@ -125,6 +126,7 @@ object PlayerModule {
 
         return ExoPlayer.Builder(context, renderersFactory)
             .setLooper(android.os.Looper.getMainLooper())
+            .setBandwidthMeter(bandwidthMeter)
             .setAudioAttributes(
                 androidx.media3.common.AudioAttributes.Builder()
                     .setUsage(androidx.media3.common.C.USAGE_MEDIA)

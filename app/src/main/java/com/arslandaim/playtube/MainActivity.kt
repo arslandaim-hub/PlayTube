@@ -610,8 +610,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        inlineFeedPlayerManager.setAppInForeground(true)
+    }
+
     override fun onPause() {
         super.onPause()
+        inlineFeedPlayerManager.setAppInForeground(false)
         val isInPictureInPictureMode = isInPictureInPictureMode
         val isBackgroundPlayEnabled = mainViewModel.isBackgroundPlayEnabled.value
         if (!isInPictureInPictureMode && !isChangingConfigurations && !isBackgroundPlayEnabled) {
@@ -622,6 +628,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
+            inlineFeedPlayerManager.setAppInForeground(false)
             inlineFeedPlayerManager.releasePlayer()
         }
         if (isFinishing) {

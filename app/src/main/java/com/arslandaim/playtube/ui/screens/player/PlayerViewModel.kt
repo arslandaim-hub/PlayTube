@@ -73,10 +73,14 @@ class PlayerViewModel @Inject constructor(
 
     val isBuffering: StateFlow<Boolean> = playbackManager.isBuffering
     val isPlaying: StateFlow<Boolean> = playbackManager.isPlaying
+    val renderedVideoId: StateFlow<String?> = playbackManager.renderedVideoId
     val currentPosition: StateFlow<Long> = playbackManager.currentPosition
     val duration: StateFlow<Long> = playbackManager.duration
     val bufferedPosition: StateFlow<Long> = playbackManager.bufferedPosition
     val playbackStats: StateFlow<PlaybackStats> = playbackManager.playbackStats
+
+    private val _isLoadingVideo = MutableStateFlow(false)
+    val isLoadingVideo: StateFlow<Boolean> = _isLoadingVideo.asStateFlow()
 
     private val _isFavorite = MutableStateFlow(false)
     val isFavorite: StateFlow<Boolean> = _isFavorite.asStateFlow()
@@ -115,6 +119,7 @@ class PlayerViewModel @Inject constructor(
     val selectedSubtitle: StateFlow<SubtitleItem?> = _selectedSubtitle.asStateFlow()
 
     val currentCues: StateFlow<List<Cue>> = playbackManager.currentCues
+    val activeSubtitleText: StateFlow<String?> = playbackManager.activeSubtitleText
 
     val availableSubtitles: StateFlow<List<SubtitleItem>> = uiState.map { state ->
         if (state is PlayerUiState.Success) state.bundle.subtitles else emptyList()
@@ -253,10 +258,18 @@ class PlayerViewModel @Inject constructor(
     private var recoveryAttempts = 0
     private var retryJob: Job? = null
     private var preloadingJob: Job? = null
+    private var subtitleLoadJob: Job? = null
     private var isPreloaded = false
     private val sessionHistory = mutableListOf<String>()
 
     init {
+        viewModelScope.launch {
+            playbackManager.activeStreamQuality.collect { activeQuality ->
+                if (activeQuality != null && _currentQuality.value?.startsWith("Local") != true) {
+                    _currentQuality.value = activeQuality
+                }
+            }
+        }
         viewModelScope.launch {
             playbackManager.playbackError.collect { handlePlayerError(it) }
         }
@@ -332,7 +345,17 @@ class PlayerViewModel @Inject constructor(
             preferencesManager.isSubtitlesEnabled.collect { enabled ->
                 if (_isCcEnabled.value != enabled) {
                     _isCcEnabled.value = enabled
-                    playbackManager.updateCcState(enabled, _selectedSubtitleLanguage.value, _selectedSubtitle.value)
+                    val activeVideoId = currentVideoId
+                    val targetSub = _selectedSubtitle.value
+                    if (enabled && activeVideoId != null && targetSub != null) {
+                        applySubtitleTrackAsync(activeVideoId, targetSub, enableCc = true)
+                    } else {
+                        if (!enabled) {
+                            subtitleLoadJob?.cancel()
+                            subtitleLoadJob = null
+                        }
+                        playbackManager.updateCcState(enabled, _selectedSubtitleLanguage.value, _selectedSubtitle.value)
+                    }
                 }
             }
         }
@@ -430,7 +453,7 @@ class PlayerViewModel @Inject constructor(
                         _selectedSubtitle.value = activeSub
                         _selectedSubtitleLanguage.value = activeSub.languageTag
                         _isCcEnabled.value = true
-                        playbackManager.attachLocalSubtitleTrack(activeSub, enableCc = true)
+                        applySubtitleTrackAsync(videoId, activeSub, enableCc = true)
                     }
                     miniPlayerManager.updateMetadata(currentVideoItem)
                     _currentQuality.value = "Local (${download.quality})"
@@ -501,6 +524,7 @@ class PlayerViewModel @Inject constructor(
         if (!isSameVideo) {
             miniPlayerManager.onNewVideoSelected(video)
         }
+        _isLoadingVideo.value = !isSameVideo || playbackManager.player.playbackState == Player.STATE_IDLE
         
         updateUiWithPlaceholder(video)
         
@@ -542,6 +566,7 @@ class PlayerViewModel @Inject constructor(
                 if (withContext(Dispatchers.IO) { localFile.exists() }) {
                     val resumePos = resumeDeferred.await()
                     playLocal(videoId, downloadedVideo, localFile, isSameVideo, resumePos)
+                    if (currentVideoId == videoId) _isLoadingVideo.value = false
                     return@launch
                 }
             }
@@ -550,6 +575,7 @@ class PlayerViewModel @Inject constructor(
             getVideoStreamsUseCase(videoId).onSuccess { bundle ->
                 com.arslandaim.playtube.utils.InstantPlaybackTracker.onStreamResolved(videoId)
                 if (bundle.isUpcoming) {
+                    if (currentVideoId == videoId) _isLoadingVideo.value = false
                     _uiState.value = PlayerUiState.Upcoming(bundle.title, bundle.uploaderName, bundle.scheduledStartTime, bundle.thumbnailUrl)
                     miniPlayerManager.updateMetadata(
                         VideoItem(
@@ -585,8 +611,9 @@ class PlayerViewModel @Inject constructor(
                     }
                     _currentQuality.value = it.quality
                 }
+                if (currentVideoId == videoId) _isLoadingVideo.value = false
 
-                // Resolve and attach local sanitized subtitles asynchronously so video playback never waits
+                // Resolve and load sanitized subtitle cues asynchronously without rebuilding MediaSource
                 launch {
                     val activeBundle = resolveInitialSubtitles(videoId, bundle)
                     if (currentVideoId == videoId) {
@@ -594,10 +621,6 @@ class PlayerViewModel @Inject constructor(
                         val currentState = _uiState.value
                         if (currentState is PlayerUiState.Success) {
                             _uiState.value = currentState.copy(bundle = activeBundle)
-                        }
-                        val sub = _selectedSubtitle.value
-                        if (_isCcEnabled.value && sub != null) {
-                            playbackManager.attachLocalSubtitleTrack(sub, enableCc = true)
                         }
                     }
                 }
@@ -625,7 +648,10 @@ class PlayerViewModel @Inject constructor(
                         ) 
                     } 
                 }
-            }.onFailure { _uiState.value = PlayerUiState.Error(PlayTubeError.fromThrowable(it)) }
+            }.onFailure {
+                if (currentVideoId == videoId) _isLoadingVideo.value = false
+                _uiState.value = PlayerUiState.Error(PlayTubeError.fromThrowable(it))
+            }
         }
     }
 
@@ -695,6 +721,9 @@ class PlayerViewModel @Inject constructor(
                 }
             }
         }
+        if (localSubtitles.isNotEmpty()) {
+            applySubtitleTrackAsync(videoId, localSubtitles.first(), enableCc = true)
+        }
         _currentQuality.value = "Local (${downloadedVideo.quality})"
 
         // Populate downloaded videos playlist stack if no active online playlist
@@ -719,6 +748,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun resetPlaybackState(videoId: String, video: VideoItem, keepPlaylist: Boolean = false) {
+        subtitleLoadJob?.cancel()
+        subtitleLoadJob = null
         _isFavorite.value = false
         _isSaved.value = false
         _isSubscribed.value = false
@@ -911,10 +942,6 @@ class PlayerViewModel @Inject constructor(
                     val activeBundle = resolveInitialSubtitles(videoId, bundle)
                     if (currentVideoId == videoId) {
                         currentBundle = activeBundle
-                        val sub = _selectedSubtitle.value
-                        if (_isCcEnabled.value && sub != null) {
-                            playbackManager.attachLocalSubtitleTrack(sub, enableCc = true)
-                        }
                     }
                 }
             }.onFailure {
@@ -1053,61 +1080,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun selectAutoQuality(streams: List<StreamItem>): StreamItem? {
-        if (streams.isEmpty()) return null
-
-        val estimate = playbackManager.getBandwidthEstimate()
-        val bufferedDuration = (playbackManager.player.bufferedPosition - playbackManager.player.currentPosition)
-            .coerceAtLeast(0L)
-
-        val sortedStreams = streams.sortedWith(
-            compareBy<StreamItem> { VideoUtils.parseResolutionHeight(it.quality) }
-                .thenBy { if (VideoUtils.isHighFrameRate(it.quality)) 1 else 0 }
-        )
-
-        val thresholds = Constants.QualityThresholds
-        val isStartupOrLowBuffer = bufferedDuration < 5_000L
-
-        val targetMaxHeight = if (isStartupOrLowBuffer) {
-            when {
-                estimate in 1 until 320_000L -> 144
-                estimate in 320_000L until 680_000L -> 240
-                estimate in 680_000L until 1_800_000L -> 360
-                estimate in 1_800_000L until 4_500_000L -> 480
-                estimate >= 4_500_000L -> 720
-                else -> 360
-            }
-        } else {
-            when {
-                estimate >= thresholds.P2160 -> 2160
-                estimate >= thresholds.P1440 -> 1440
-                estimate >= thresholds.P1080 -> 1080
-                estimate >= thresholds.P720 -> 720
-                estimate >= thresholds.P480 -> 480
-                estimate >= thresholds.P360 -> 360
-                estimate in 280_000L until thresholds.P360 -> 240
-                estimate in 1 until 280_000L -> 144
-                else -> 480
-            }
-        }
-
-        // Prefer 30fps on <= 480p or startup for faster initial decode
-        val matchingWithinCap = sortedStreams.filter {
-            val h = VideoUtils.parseResolutionHeight(it.quality)
-            h in 1..targetMaxHeight
-        }
-        if (matchingWithinCap.isNotEmpty()) {
-            val bestHeight = VideoUtils.parseResolutionHeight(matchingWithinCap.last().quality)
-            val candidatesAtBestHeight = matchingWithinCap.filter {
-                VideoUtils.parseResolutionHeight(it.quality) == bestHeight
-            }
-            return if (isStartupOrLowBuffer || bestHeight <= 480) {
-                candidatesAtBestHeight.firstOrNull()
-            } else {
-                candidatesAtBestHeight.lastOrNull()
-            }
-        }
-
-        return sortedStreams.firstOrNull()
+        return playbackManager.selectAutoQualityStream(streams)
     }
 
     private fun selectBestMatchingQuality(streams: List<StreamItem>, preferred: String): StreamItem? {
@@ -1162,63 +1135,132 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private suspend fun prepareLocalSubtitleTrack(videoId: String, sub: SubtitleItem): SubtitleItem = withContext(Dispatchers.IO) {
-        if (sub.url.startsWith("file:") || sub.url.startsWith("content:")) return@withContext sub
+    private fun subtitleTrackKey(sub: SubtitleItem): String {
+        return sub.id.ifBlank { "${sub.languageTag}:${if (sub.isAutoGenerated) "asr" else "manual"}" }
+    }
 
-        val lang = sub.languageTag
-        val safeId = sub.id.ifBlank { lang }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val cacheFile = File(context.cacheDir, "sub_v2_${videoId}_${safeId}.vtt")
-
-        if (cacheFile.exists() && cacheFile.length() > 15) {
-            return@withContext sub.copy(url = android.net.Uri.fromFile(cacheFile).toString(), format = "vtt")
-        }
-
-        val (normalizedUrl, _) = CaptionTrackResolver.normalizeSubtitleUrl(sub.url, sub.format)
-        val candidateUrls = listOf(normalizedUrl, sub.url).filter { it.isNotBlank() }.distinct()
-        val visitorData = poTokenProvider.getVisitorData()
-
-        for (targetUrl in candidateUrls) {
-            try {
-                val requestBuilder = okhttp3.Request.Builder()
-                    .url(targetUrl)
-                    .header("User-Agent", Constants.DEFAULT_USER_AGENT)
-                    .header("Accept-Language", "en-US,en;q=0.9")
-
-                if (targetUrl.contains("youtube.com") || targetUrl.contains("googlevideo.com")) {
-                    requestBuilder.header("Cookie", Constants.YouTube.CONSENT_COOKIE)
-                    if (visitorData.isNotBlank()) {
-                        requestBuilder.header("X-Goog-Visitor-Id", visitorData)
-                    }
-                }
-
-                okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val rawText = response.body.string()
-                        val cleanWebVtt = if (rawText.isNotBlank()) {
-                            SubtitleSanitizer.sanitizeWebVtt(rawText)
-                        } else ""
-                        if (cleanWebVtt.length > 15) {
-                            cacheFile.writeText(cleanWebVtt, Charsets.UTF_8)
-                            PTLog.d("PlayerViewModel", "Successfully fetched and sanitized subtitle track for $videoId ($lang)")
-                            return@withContext sub.copy(url = android.net.Uri.fromFile(cacheFile).toString(), format = "vtt")
-                        } else {
-                            PTLog.w("PlayerViewModel", "Subtitle response had no parseable cues from $targetUrl for $videoId ($lang)")
-                        }
-                    } else {
-                        PTLog.w("PlayerViewModel", "Subtitle HTTP request failed with code ${response.code} for $videoId ($lang)")
-                    }
-                }
-            } catch (e: Exception) {
-                PTLog.e("PlayerViewModel", "Error fetching subtitle track from $targetUrl for $videoId ($lang)", e)
+    private suspend fun loadSubtitleCues(videoId: String, sub: SubtitleItem): Pair<SubtitleItem, List<SubtitleCue>> =
+        withContext(Dispatchers.IO) {
+            if (sub.url.startsWith("file:") || sub.url.startsWith("content:")) {
+                val rawText = readLocalSubtitleText(sub.url)
+                if (rawText.isNullOrBlank()) return@withContext sub to emptyList()
+                val alreadySanitized = sub.url.contains("sub_v2_") && sub.url.endsWith(".vtt", ignoreCase = true)
+                val vtt = if (alreadySanitized) rawText else SubtitleSanitizer.sanitizeWebVtt(rawText)
+                return@withContext sub to SubtitleSanitizer.parseWebVttCues(vtt)
             }
+
+            val lang = sub.languageTag
+            val safeId = sub.id.ifBlank { lang }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val cacheFile = File(context.cacheDir, "sub_v2_${videoId}_${safeId}.vtt")
+
+            if (cacheFile.exists() && cacheFile.length() > 15) {
+                val cachedVtt = try {
+                    cacheFile.readText(Charsets.UTF_8)
+                } catch (_: Exception) {
+                    ""
+                }
+                val cachedCues = SubtitleSanitizer.parseWebVttCues(cachedVtt)
+                if (cachedCues.isNotEmpty()) {
+                    val cachedSub = sub.copy(url = android.net.Uri.fromFile(cacheFile).toString(), format = "vtt")
+                    return@withContext cachedSub to cachedCues
+                }
+            }
+
+            val (normalizedUrl, _) = CaptionTrackResolver.normalizeSubtitleUrl(sub.url, sub.format)
+            val candidateUrls = listOf(normalizedUrl, sub.url).filter { it.isNotBlank() }.distinct()
+            val visitorData = poTokenProvider.getVisitorData()
+
+            for (targetUrl in candidateUrls) {
+                try {
+                    val requestBuilder = okhttp3.Request.Builder()
+                        .url(targetUrl)
+                        .header("User-Agent", Constants.DEFAULT_USER_AGENT)
+                        .header("Accept-Language", "en-US,en;q=0.9")
+
+                    if (targetUrl.contains("youtube.com") || targetUrl.contains("googlevideo.com")) {
+                        requestBuilder.header("Cookie", Constants.YouTube.CONSENT_COOKIE)
+                        if (visitorData.isNotBlank()) {
+                            requestBuilder.header("X-Goog-Visitor-Id", visitorData)
+                        }
+                    }
+
+                    okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+                        if (response.isSuccessful) {
+                            val rawText = response.body.string()
+                            val cleanWebVtt = if (rawText.isNotBlank()) {
+                                SubtitleSanitizer.sanitizeWebVtt(rawText)
+                            } else ""
+                            val cues = SubtitleSanitizer.parseWebVttCues(cleanWebVtt)
+                            if (cues.isNotEmpty()) {
+                                try {
+                                    cacheFile.writeText(cleanWebVtt, Charsets.UTF_8)
+                                } catch (e: Exception) {
+                                    PTLog.w("PlayerViewModel", "Failed to cache subtitle file for $videoId: ${e.message}")
+                                }
+                                PTLog.d("PlayerViewModel", "Loaded ${cues.size} sanitized subtitle cues for $videoId ($lang)")
+                                val cachedSub = sub.copy(url = android.net.Uri.fromFile(cacheFile).toString(), format = "vtt")
+                                return@withContext cachedSub to cues
+                            } else {
+                                PTLog.w("PlayerViewModel", "Subtitle response had no parseable cues from $targetUrl for $videoId ($lang)")
+                            }
+                        } else {
+                            PTLog.w("PlayerViewModel", "Subtitle HTTP request failed with code ${response.code} for $videoId ($lang)")
+                        }
+                    }
+                } catch (e: Exception) {
+                    PTLog.e("PlayerViewModel", "Error fetching subtitle track from $targetUrl for $videoId ($lang)", e)
+                }
+            }
+
+            sub to emptyList()
         }
 
-        sub
+    private fun readLocalSubtitleText(uriString: String): String? {
+        return try {
+            val uri = android.net.Uri.parse(uriString)
+            if (uri.scheme == "file") {
+                val path = uri.path ?: return null
+                File(path).takeIf { it.exists() }?.readText(Charsets.UTF_8)
+            } else {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }
+        } catch (e: Exception) {
+            PTLog.w("PlayerViewModel", "Failed to read local subtitle URI $uriString: ${e.message}")
+            null
+        }
+    }
+
+    private fun applySubtitleTrackAsync(videoId: String, sub: SubtitleItem, enableCc: Boolean) {
+        subtitleLoadJob?.cancel()
+        val trackKey = subtitleTrackKey(sub)
+        _selectedSubtitle.value = sub
+        _selectedSubtitleLanguage.value = sub.languageTag
+
+        if (playbackManager.hasLoadedExternalSubtitles(videoId, trackKey)) {
+            playbackManager.updateCcState(enableCc, sub.languageTag, sub)
+            return
+        }
+
+        subtitleLoadJob = viewModelScope.launch {
+            val (preparedSub, cues) = loadSubtitleCues(videoId, sub)
+            if (currentVideoId != videoId) return@launch
+            _selectedSubtitle.value = preparedSub
+            updateBundleWithSubtitle(preparedSub)
+            playbackManager.setExternalSubtitleCues(
+                videoId = videoId,
+                trackKey = trackKey,
+                cues = cues,
+                subtitleItem = preparedSub,
+                enableCc = enableCc && _isCcEnabled.value
+            )
+        }
     }
 
     fun setSubtitlesEnabled(enabled: Boolean) {
         _isCcEnabled.value = enabled
         if (!enabled) {
+            subtitleLoadJob?.cancel()
+            subtitleLoadJob = null
             playbackManager.updateCcState(false, _selectedSubtitleLanguage.value, _selectedSubtitle.value)
             viewModelScope.launch { preferencesManager.setSubtitlesEnabled(false) }
             return
@@ -1229,28 +1271,20 @@ class PlayerViewModel @Inject constructor(
             val available = (uiState.value as? PlayerUiState.Success)?.bundle?.subtitles
                 ?: currentBundle?.subtitles
                 ?: emptyList()
+            val preferredLang = _selectedSubtitleLanguage.value ?: preferencesManager.preferredSubtitleLanguage.first()
             if (available.isEmpty()) {
-                playbackManager.updateCcState(false, _selectedSubtitleLanguage.value, null)
+                // Allow embedded captions (e.g. HLS/DASH live streams) when no sidecar tracks exist
+                playbackManager.updateCcState(true, preferredLang, null)
                 return@launch
             }
 
-            val preferredLang = _selectedSubtitleLanguage.value ?: preferencesManager.preferredSubtitleLanguage.first()
             val targetSub = _selectedSubtitle.value?.takeIf { sel ->
                 available.any { it.id == sel.id || it.languageTag.equals(sel.languageTag, ignoreCase = true) }
             } ?: selectSubtitleTrack(available, preferredLang)
 
-            if (targetSub != null) {
-                _selectedSubtitle.value = targetSub
-                _selectedSubtitleLanguage.value = targetSub.languageTag
-                playbackManager.updateCcState(true, targetSub.languageTag, targetSub)
-
-                val currentVid = currentVideoId ?: "temp"
-                val preparedSub = prepareLocalSubtitleTrack(currentVid, targetSub)
-                if (_isCcEnabled.value && currentVideoId == currentVid) {
-                    _selectedSubtitle.value = preparedSub
-                    updateBundleWithSubtitle(preparedSub)
-                    playbackManager.attachLocalSubtitleTrack(preparedSub, enableCc = true)
-                }
+            val activeVideoId = currentVideoId
+            if (targetSub != null && activeVideoId != null) {
+                applySubtitleTrackAsync(activeVideoId, targetSub, enableCc = true)
             } else {
                 playbackManager.updateCcState(true, preferredLang, null)
             }
@@ -1275,18 +1309,18 @@ class PlayerViewModel @Inject constructor(
                     _isCcEnabled.value = true
                     _selectedSubtitle.value = matching
                     _selectedSubtitleLanguage.value = matching.languageTag
-                    playbackManager.updateCcState(true, matching.languageTag, matching)
                     preferencesManager.setSubtitlesEnabled(true)
                     preferencesManager.setPreferredSubtitleLanguage(matching.languageTag)
 
-                    val currentVid = currentVideoId ?: "temp"
-                    val preparedSub = prepareLocalSubtitleTrack(currentVid, matching)
-                    if (currentVideoId == currentVid) {
-                        _selectedSubtitle.value = preparedSub
-                        updateBundleWithSubtitle(preparedSub)
-                        playbackManager.attachLocalSubtitleTrack(preparedSub, enableCc = _isCcEnabled.value)
+                    val activeVideoId = currentVideoId
+                    if (activeVideoId != null) {
+                        applySubtitleTrackAsync(activeVideoId, matching, enableCc = true)
+                    } else {
+                        playbackManager.updateCcState(true, matching.languageTag, matching)
                     }
                 } else {
+                    subtitleLoadJob?.cancel()
+                    subtitleLoadJob = null
                     _selectedSubtitleLanguage.value = lang
                     _isCcEnabled.value = false
                     playbackManager.updateCcState(false, lang, null)
@@ -1387,8 +1421,15 @@ class PlayerViewModel @Inject constructor(
         if (available.isEmpty()) {
             _selectedSubtitle.value = null
             _selectedSubtitleLanguage.value = null
-            _isCcEnabled.value = false
-            playbackManager.updateCcState(false, null, null)
+            if (!bundle.isLive) {
+                _isCcEnabled.value = false
+                playbackManager.updateCcState(false, null, null)
+            } else {
+                val isEnabled = preferencesManager.isSubtitlesEnabled.first()
+                val preferredLang = preferencesManager.preferredSubtitleLanguage.first()
+                _isCcEnabled.value = isEnabled
+                playbackManager.updateCcState(isEnabled, preferredLang, null)
+            }
             return bundle
         }
 
@@ -1400,30 +1441,8 @@ class PlayerViewModel @Inject constructor(
             _selectedSubtitle.value = matchedSubtitle
             _selectedSubtitleLanguage.value = matchedSubtitle.languageTag
             _isCcEnabled.value = true
-            playbackManager.updateCcState(true, matchedSubtitle.languageTag, matchedSubtitle)
-
-            val preparedSub = withTimeoutOrNull(1200L) {
-                prepareLocalSubtitleTrack(videoId, matchedSubtitle)
-            }
-
-            if (preparedSub != null) {
-                _selectedSubtitle.value = preparedSub
-                playbackManager.updateCcState(true, preparedSub.languageTag, preparedSub)
-                val updatedSubs = available.map {
-                    if (it.id == matchedSubtitle.id && it.languageTag == matchedSubtitle.languageTag) preparedSub else it
-                }
-                return bundle.copy(subtitles = updatedSubs)
-            } else {
-                viewModelScope.launch {
-                    val asyncPrepared = prepareLocalSubtitleTrack(videoId, matchedSubtitle)
-                    if (currentVideoId == videoId && _isCcEnabled.value) {
-                        _selectedSubtitle.value = asyncPrepared
-                        updateBundleWithSubtitle(asyncPrepared)
-                        playbackManager.attachLocalSubtitleTrack(asyncPrepared, enableCc = true)
-                    }
-                }
-                return bundle
-            }
+            applySubtitleTrackAsync(videoId, matchedSubtitle, enableCc = true)
+            return bundle
         } else {
             _selectedSubtitle.value = matchedSubtitle
             _selectedSubtitleLanguage.value = matchedSubtitle?.languageTag ?: preferredLang
@@ -1577,6 +1596,7 @@ class PlayerViewModel @Inject constructor(
         currentVideoId = null
         currentBundle = null
         isStalledDueToNetwork = false
+        _isLoadingVideo.value = false
         _isRecovering.value = false
         _uiState.value = PlayerUiState.Loading
         _comments.value = emptyList()

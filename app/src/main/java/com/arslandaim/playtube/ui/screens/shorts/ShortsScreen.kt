@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbDown
@@ -132,7 +131,6 @@ fun ShortsScreen(
     val isPlaying by viewModel.playerPool.isPlaying.collectAsStateWithLifecycle()
     val isBuffering by viewModel.playerPool.isBuffering.collectAsStateWithLifecycle()
     val firstFrameIds by viewModel.playerPool.firstFrameRenderedIds.collectAsStateWithLifecycle()
-    val aspectRatios by viewModel.playerPool.videoAspectRatios.collectAsStateWithLifecycle()
     val bindingVersion by viewModel.playerPool.bindingVersion.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
@@ -283,10 +281,11 @@ fun ShortsScreen(
                     snapPositionalThreshold = 0.35f
                 )
 
-                // Reserve space for the bottom navigation bar so the Shorts metadata & scrub bar sit cleanly above it
+                // Keep Shorts strictly below system status bar icons and cleanly above the bottom navigation bar
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .statusBarsPadding()
                         .navigationBarsPadding()
                         .padding(bottom = MainActivity.BOTTOM_BAR_HEIGHT)
                 ) {
@@ -307,7 +306,6 @@ fun ShortsScreen(
                         }
                         val likeDelta = sessionLikeDelta[video.id] ?: 0
                         val hasFirstFrame = video.id in firstFrameIds
-                        val aspectRatio = aspectRatios[video.id]
 
                         ShortVideoPage(
                             video = video,
@@ -316,7 +314,6 @@ fun ShortsScreen(
                             isPlaying = isCurrentPage && isPlaying,
                             isBuffering = isCurrentPage && isBuffering,
                             hasFirstFrame = hasFirstFrame,
-                            videoAspectRatio = aspectRatio,
                             bindingVersion = bindingVersion,
                             playerPool = viewModel.playerPool,
                             isLiked = isLiked,
@@ -418,10 +415,9 @@ fun ShortsScreen(
             }
         }
 
-        // Top Floating Header (Shorts title + Refresh + Search)
+        // Top Floating Header (Shorts title + Search) positioned below the system status bar
         ShortsTopOverlayBar(
             isRefreshing = isRefreshing,
-            onRefreshClick = { viewModel.refreshFeed() },
             onSearchClick = {
                 viewModel.playerPool.pauseAll()
                 onSearchClick()
@@ -604,7 +600,6 @@ private fun ShortVideoPage(
     isPlaying: Boolean,
     isBuffering: Boolean,
     hasFirstFrame: Boolean,
-    videoAspectRatio: Float?,
     bindingVersion: Long,
     playerPool: ShortsPlayerPool,
     isLiked: Boolean,
@@ -638,14 +633,8 @@ private fun ShortVideoPage(
     val heartScale = remember(video.id) { Animatable(0f) }
     val heartAlpha = remember(video.id) { Animatable(0f) }
 
-    // Smart resize mode: vertical/square Shorts fill edge-to-edge (ZOOM), landscape videos stay FIT
-    val resizeMode = remember(videoAspectRatio) {
-        if (videoAspectRatio != null && videoAspectRatio > 1.15f) {
-            AspectRatioFrameLayout.RESIZE_MODE_FIT
-        } else {
-            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        }
-    }
+    // Fit within the safe viewport below the status bar so Shorts are never stretched or edge-cropped
+    val resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
 
     val boundPlayer = remember(video.id, bindingVersion) {
         playerPool.getPlayerForVideo(video.id)
@@ -757,11 +746,7 @@ private fun ShortVideoPage(
             AsyncImage(
                 model = video.thumbnailUrl,
                 contentDescription = null,
-                contentScale = if (resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
-                    ContentScale.Crop
-                } else {
-                    ContentScale.Fit
-                },
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = thumbnailAlpha }
@@ -853,7 +838,6 @@ private fun ShortVideoPage(
             exit = fadeOut(tween(150)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .statusBarsPadding()
                 .padding(top = 56.dp)
         ) {
             Surface(
@@ -1157,58 +1141,52 @@ private fun ShortsActionButton(
 @Composable
 private fun ShortsTopOverlayBar(
     isRefreshing: Boolean,
-    onRefreshClick: () -> Unit,
     onSearchClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Black.copy(alpha = 0.60f),
-                        Color.Black.copy(alpha = 0.22f),
-                        Color.Transparent
+    Column(
+        modifier = modifier.statusBarsPadding()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.60f),
+                            Color.Black.copy(alpha = 0.22f),
+                            Color.Transparent
+                        )
                     )
                 )
-            )
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.shorts),
-            color = Color.White,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.5).sp,
-                shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 1.5f), 4f)
-            ),
-            modifier = Modifier.weight(1f)
-        )
-        IconButton(
-            onClick = onRefreshClick,
-            enabled = !isRefreshing
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            if (isRefreshing) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(20.dp)
-                )
-            } else {
+            Text(
+                text = stringResource(R.string.shorts),
+                color = Color.White,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.5).sp,
+                    shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 1.5f), 4f)
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = onSearchClick) {
                 Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = stringResource(R.string.refresh_shorts),
+                    imageVector = Icons.Default.Search,
+                    contentDescription = stringResource(R.string.search),
                     tint = Color.White
                 )
             }
         }
-        IconButton(onClick = onSearchClick) {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = stringResource(R.string.search),
-                tint = Color.White
+        if (isRefreshing) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = Color.Transparent
             )
         }
     }
@@ -1383,6 +1361,7 @@ private fun ShortsLoadingPlaceholder() {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .statusBarsPadding()
             .navigationBarsPadding()
             .padding(bottom = MainActivity.BOTTOM_BAR_HEIGHT)
     ) {

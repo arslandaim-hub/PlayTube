@@ -94,14 +94,20 @@ fun HomeScreen(
 
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                viewModel.stopInlinePlayback()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.setInlineHostResumed(true)
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> viewModel.setInlineHostResumed(false)
+                else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        viewModel.setInlineHostResumed(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        )
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.stopInlinePlayback()
+            viewModel.setInlineHostResumed(false)
         }
     }
 
@@ -111,14 +117,19 @@ fun HomeScreen(
             isAllowed = viewModel.isInlinePlaybackAllowed,
             activeVideoId = manager.activeVideoId,
             isFirstFrameRendered = manager.isFirstFrameRendered,
+            isPlaying = manager.isPlaying,
             isMuted = manager.isMuted,
+            hasSubtitles = manager.hasSubtitles,
+            isSubtitlesEnabled = manager.isSubtitlesEnabled,
+            activeSubtitleText = manager.activeSubtitleText,
             progress = manager.progress,
             bufferedProgress = manager.bufferedProgress,
             positionMs = manager.positionMs,
             durationMs = manager.durationMs,
-            playerProvider = { manager.getOrCreatePlayer() },
+            playerProvider = { manager.getPlayerForActivePlayback() },
             onCandidateChanged = viewModel::onInlineCandidateChanged,
             onToggleMute = viewModel::toggleInlineMute,
+            onToggleSubtitles = viewModel::toggleInlineSubtitles,
             onSeekToFraction = viewModel::seekInlineToFraction,
             onViewportVideoIdsChanged = viewModel::onViewportVideosVisible
         )

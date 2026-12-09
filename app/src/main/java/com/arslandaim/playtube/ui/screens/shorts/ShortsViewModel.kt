@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.Page
@@ -163,6 +164,7 @@ class ShortsViewModel @Inject constructor(
     private var initialLoadJob: Job? = null
     private var refreshJob: Job? = null
     private var stagedFeedFillJob: Job? = null
+    private var loadMoreJob: Job? = null
     private var handledStaleSinceResume: Boolean = false
     private var commentsJob: Job? = null
     private var repliesJob: Job? = null
@@ -282,80 +284,117 @@ class ShortsViewModel @Inject constructor(
 
     /**
      * Immediately opens a [VideoItem] tapped from the Home screen Shorts shelf with full metadata
-     * (zero "Loading..." placeholder), preserving close-and-reopen staleness semantics and scrolling
-     * the pager cleanly to the exact target index.
+     * (zero "Loading..." placeholder), anchoring it at index 0 of a fresh unseen feed so swiping
+     * down continues into new Shorts instead of replaying previously watched Shorts.
      */
     fun openStagedShort(video: VideoItem) {
         val normalized = video.copy(isShort = true)
         lastHandledInitialVideoId = normalized.id
-        shortsRepository.markVideoSeen(normalized.id)
+        openAnchoredShortFeed(normalized)
+    }
 
+    /**
+     * Anchors the Shorts pager at index 0 on [anchor] and populates a fresh, unseen continuation
+     * batch right behind it.
+     *
+     * - On a warm, non-stale session (e.g., after scrolling ~20 Shorts, returning to Home, and
+     *   tapping a Home Short), previously served Shorts are discarded from the pager while
+     *   preserving [ShortsRepository]'s session `seenVideoIds` and active cursors, then
+     *   [ShortsRepository.loadMoreShorts] fills index `1..N` with strictly unseen Shorts.
+     * - On a stale session (post close-and-reopen) or cold/refreshing feed, the session is reset
+     *   if stale and [ShortsRepository.loadInitialShorts] populates the continuation feed.
+     */
+    private fun openAnchoredShortFeed(anchor: VideoItem) {
         val currentList = _shorts.value
         val wasSessionStale = shortsRepository.isSessionStale()
-        // An in-flight refresh would replace the whole list when it completes and wipe the tapped Short,
-        // so treat it like a fresh-feed handoff (cancel it and append a fresh batch after the tapped Short).
-        val needsFreshFeed = currentList.isEmpty() ||
-            (wasSessionStale && !handledStaleSinceResume) ||
-            refreshJob?.isActive == true
+        val shouldResetStaleSession = wasSessionStale && !handledStaleSinceResume
+        val wasColdOrRefreshing = currentList.isEmpty() || refreshJob?.isActive == true
 
-        if (needsFreshFeed) {
-            if (wasSessionStale) {
-                handledStaleSinceResume = true
-            }
-            stagedFeedFillJob?.cancel()
-            initialLoadJob?.cancel()
-            refreshJob?.cancel()
-            _isRefreshing.value = false
-            flushActiveWatchEngagement()
-            playerPool.reset()
-            lastActivatedVideoId = null
-            resolvedBundles.clear()
-            recoveryCounts.clear()
-            _metadataMap.value = emptyMap()
-            _feedError.value = null
-            _paginationError.value = false
-            _isInitialLoading.value = false
+        // Preserve any already-resolved stream/metadata for the tapped Short for instant playback.
+        val cachedAnchorBundle = resolvedBundles[anchor.id]
+        val cachedAnchorMetadata = _metadataMap.value[anchor.id]
 
-            _shorts.value = listOf(normalized)
-            _activeIndex.value = 0
-            requestScrollTo(0)
-            onPageSettled(0)
+        // Mark both the tapped Short and any previously served Shorts as seen so the follow-up
+        // batch never replays videos the user already scrolled through.
+        shortsRepository.markVideoSeen(anchor.id)
+        currentList.forEach { shortsRepository.markVideoSeen(it.id) }
 
-            stagedFeedFillJob = viewModelScope.launch {
+        if (shouldResetStaleSession) {
+            handledStaleSinceResume = true
+        }
+
+        stagedFeedFillJob?.cancel()
+        initialLoadJob?.cancel()
+        refreshJob?.cancel()
+        loadMoreJob?.cancel()
+        _isRefreshing.value = false
+        flushActiveWatchEngagement()
+        playerPool.reset()
+        lastActivatedVideoId = null
+        resolvedBundles.clear()
+        if (cachedAnchorBundle != null) {
+            resolvedBundles[anchor.id] = cachedAnchorBundle
+        }
+        recoveryCounts.clear()
+        _metadataMap.value = if (cachedAnchorMetadata != null) {
+            mapOf(anchor.id to cachedAnchorMetadata)
+        } else {
+            emptyMap()
+        }
+        _feedError.value = null
+        _paginationError.value = false
+        _isInitialLoading.value = false
+
+        _shorts.value = listOf(anchor)
+        _activeIndex.value = 0
+        requestScrollTo(0)
+        // Start playback immediately without triggering an extra loadMoreShorts() before
+        // stagedFeedFillJob populates the continuation batch.
+        settlePage(0, allowPagination = false)
+
+        stagedFeedFillJob = viewModelScope.launch {
+            loadMoreMutex.withLock {
+                _isLoadingMore.value = true
+                _paginationError.value = false
                 try {
-                    if (wasSessionStale) {
-                        shortsRepository.resetSession(preserveHistoryAvoidance = true)
+                    val fresh = when {
+                        shouldResetStaleSession -> {
+                            shortsRepository.resetSession(preserveHistoryAvoidance = true)
+                            shortsRepository.markVideoSeen(anchor.id)
+                            shortsRepository.loadInitialShorts(null)
+                        }
+                        wasColdOrRefreshing -> {
+                            shortsRepository.markVideoSeen(anchor.id)
+                            shortsRepository.loadInitialShorts(null)
+                        }
+                        else -> {
+                            val more = shortsRepository.loadMoreShorts()
+                            if (more.isNotEmpty()) more else shortsRepository.loadInitialShorts(null)
+                        }
                     }
-                    shortsRepository.markVideoSeen(normalized.id)
-                    val fresh = shortsRepository.loadInitialShorts(null)
+                    var added: List<VideoItem> = emptyList()
                     if (fresh.isNotEmpty()) {
                         _shorts.update { existing ->
                             val existingIds = existing.mapTo(HashSet()) { it.id }
-                            existing + fresh.filter { it.id !in existingIds }
+                            added = fresh.filter { it.id !in existingIds }
+                            existing + added
                         }
+                    }
+                    if (added.isNotEmpty()) {
                         prefetchUpcomingWindow(_activeIndex.value)
+                    } else {
+                        _paginationError.value = true
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    PTLog.w(TAG, "Failed to populate Shorts feed after staged Short: ${e.message}")
+                    PTLog.w(TAG, "Failed to populate Shorts feed after anchored Short: ${e.message}")
+                    _paginationError.value = true
+                } finally {
+                    _isLoadingMore.value = false
                 }
             }
-            return
         }
-
-        val existingIdx = currentList.indexOfFirst { it.id == normalized.id }
-        if (existingIdx != -1) {
-            _activeIndex.value = existingIdx
-            requestScrollTo(existingIdx)
-            onPageSettled(existingIdx)
-            return
-        }
-
-        _shorts.update { listOf(normalized) + it }
-        _activeIndex.value = 0
-        requestScrollTo(0)
-        onPageSettled(0)
     }
 
     private fun beginTrackingVideo(video: VideoItem) {
@@ -367,35 +406,24 @@ class ShortsViewModel @Inject constructor(
 
     private fun openSpecificShort(videoId: String) {
         lastHandledInitialVideoId = videoId
-        val existingIdx = _shorts.value.indexOfFirst { it.id == videoId }
-        if (existingIdx != -1) {
-            _activeIndex.value = existingIdx
-            requestScrollTo(existingIdx)
-            onPageSettled(existingIdx)
-            return
-        }
-        viewModelScope.launch {
-            val placeholder = VideoItem(
-                id = videoId,
-                title = "Loading...",
-                thumbnailUrl = VideoUtils.getHighResThumbnail(videoId),
-                uploaderName = "",
-                uploaderUrl = null,
-                viewCount = 0L,
-                uploadDate = null,
-                duration = 0L,
-                isShort = true
-            )
-            _shorts.update { listOf(placeholder) + it }
-            _activeIndex.value = 0
-            requestScrollTo(0)
-            onPageSettled(0)
-        }
+        val anchor = _shorts.value.firstOrNull { it.id == videoId } ?: VideoItem(
+            id = videoId,
+            title = "Loading...",
+            thumbnailUrl = VideoUtils.getHighResThumbnail(videoId),
+            uploaderName = "",
+            uploaderUrl = null,
+            viewCount = 0L,
+            uploadDate = null,
+            duration = 0L,
+            isShort = true
+        )
+        openAnchoredShortFeed(anchor)
     }
 
     fun loadInitialFeed(initialVideoId: String? = null) {
         stagedFeedFillJob?.cancel()
         refreshJob?.cancel()
+        loadMoreJob?.cancel()
         initialLoadJob?.cancel()
         initialLoadJob = viewModelScope.launch {
             _isInitialLoading.value = true
@@ -425,6 +453,7 @@ class ShortsViewModel @Inject constructor(
     fun refreshFeed() {
         if (refreshJob?.isActive == true) return
         stagedFeedFillJob?.cancel()
+        loadMoreJob?.cancel()
         initialLoadJob?.cancel()
         handledStaleSinceResume = true
         refreshJob = viewModelScope.launch {
@@ -480,6 +509,10 @@ class ShortsViewModel @Inject constructor(
      * sliding-window StreamBundle prefetching (`n+1..n+4`), cache pruning, and proactive pagination.
      */
     fun onPageSettled(index: Int) {
+        settlePage(index, allowPagination = true)
+    }
+
+    private fun settlePage(index: Int, allowPagination: Boolean) {
         val list = _shorts.value
         if (index !in list.indices) return
         val current = list[index]
@@ -514,7 +547,7 @@ class ShortsViewModel @Inject constructor(
 
         // 6. Proactively paginate well before the user reaches the end
         val remaining = list.lastIndex - index
-        if (remaining <= PAGINATION_THRESHOLD && stagedFeedFillJob?.isActive != true) {
+        if (allowPagination && remaining <= PAGINATION_THRESHOLD && stagedFeedFillJob?.isActive != true) {
             loadMoreShorts()
         }
     }
@@ -563,7 +596,7 @@ class ShortsViewModel @Inject constructor(
     }
 
     private fun loadMoreShorts() {
-        viewModelScope.launch {
+        loadMoreJob = viewModelScope.launch {
             if (!loadMoreMutex.tryLock()) return@launch
             try {
                 _isLoadingMore.value = true
@@ -592,6 +625,8 @@ class ShortsViewModel @Inject constructor(
                 } else {
                     _paginationError.value = true
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 PTLog.w(TAG, "Pagination failed: ${e.message}")
                 _paginationError.value = true

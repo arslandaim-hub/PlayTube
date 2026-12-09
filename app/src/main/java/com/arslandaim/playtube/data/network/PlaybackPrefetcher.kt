@@ -13,15 +13,16 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.SimpleCache
-import androidx.media3.exoplayer.upstream.BandwidthMeter
 import com.arslandaim.playtube.di.ApplicationScope
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.repository.VideoRepository
+import com.arslandaim.playtube.ui.screens.player.AutoQualityPolicy
+import com.arslandaim.playtube.ui.screens.player.BandwidthSampleTracker
 import com.arslandaim.playtube.utils.Constants
 import com.arslandaim.playtube.utils.InstantPlaybackTracker
+import com.arslandaim.playtube.utils.NetworkUtils
 import com.arslandaim.playtube.utils.PTLog
-import com.arslandaim.playtube.utils.VideoUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +43,8 @@ class PlaybackPrefetcher @Inject constructor(
     private val videoRepository: VideoRepository,
     private val cacheProvider: Provider<SimpleCache>,
     @Named("HttpDataSourceFactory") private val httpDataSourceFactory: DataSource.Factory,
-    private val bandwidthMeter: BandwidthMeter,
+    private val bandwidthSampleTracker: BandwidthSampleTracker,
+    private val networkUtils: NetworkUtils,
     @ApplicationScope private val externalScope: CoroutineScope
 ) {
     companion object {
@@ -147,8 +149,8 @@ class PlaybackPrefetcher @Inject constructor(
         cacheInitialRange(cacheDataSource, videoStream.url, PREWARM_VIDEO_BYTES)
 
         if (videoStream.isAdaptive) {
-            val estimate = bandwidthMeter.bitrateEstimate
-            val audioUrl = if (estimate in 1 until Constants.QualityThresholds.P480) {
+            val estimate = bandwidthSampleTracker.bitrateEstimate
+            val audioUrl = if (bandwidthSampleTracker.hasMeasuredBandwidth && estimate in 1 until Constants.QualityThresholds.P480) {
                 bundle.lowBitrateAudioStreamUrl ?: bundle.bestAudioStreamUrl
             } else {
                 bundle.bestAudioStreamUrl ?: bundle.lowBitrateAudioStreamUrl
@@ -179,15 +181,11 @@ class PlaybackPrefetcher @Inject constructor(
     }
 
     private fun selectFastStartStream(streams: List<StreamItem>): StreamItem? {
-        if (streams.isEmpty()) return null
-        val estimate = bandwidthMeter.bitrateEstimate
-        val sortedAsc = streams.sortedBy { VideoUtils.parseResolutionHeight(it.quality) }
-        val targetMaxHeight = when {
-            estimate in 1 until 650_000L -> 240
-            estimate in 650_000L until 2_200_000L -> 360
-            else -> 360
-        }
-        return sortedAsc.lastOrNull { VideoUtils.parseResolutionHeight(it.quality) in 1..targetMaxHeight }
-            ?: sortedAsc.firstOrNull()
+        return AutoQualityPolicy.selectInitialStream(
+            streams = streams,
+            bandwidthEstimateBps = bandwidthSampleTracker.bitrateEstimate,
+            hasMeasuredBandwidth = bandwidthSampleTracker.hasMeasuredBandwidth,
+            isMobileData = networkUtils.isMobileData()
+        )
     }
 }

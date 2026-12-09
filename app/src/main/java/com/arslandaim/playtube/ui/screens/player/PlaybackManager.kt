@@ -16,12 +16,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.upstream.BandwidthMeter
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.model.SubtitleItem
-import com.arslandaim.playtube.utils.Constants
 import com.arslandaim.playtube.utils.PTLog
+import com.arslandaim.playtube.utils.SubtitleCue
+import com.arslandaim.playtube.utils.SubtitleSanitizer
 import com.arslandaim.playtube.utils.VideoUtils
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
@@ -38,17 +38,44 @@ import javax.inject.Singleton
 
 @UnstableApi
 @Singleton
-class PlaybackManager @Inject constructor(
+class PlaybackManager internal constructor(
     @ApplicationContext private val context: Context,
     val player: ExoPlayer,
     private val libraryRepository: com.arslandaim.playtube.domain.repository.LibraryRepository,
-    private val bandwidthMeter: BandwidthMeter,
+    private val bandwidthSampleTracker: BandwidthSampleTracker,
+    private val networkUtils: com.arslandaim.playtube.utils.NetworkUtils,
     private val okHttpClient: okhttp3.OkHttpClient,
     @Named("HttpDataSourceFactory") private val httpDataSourceFactory: DataSource.Factory,
     private val dataSourceFactory: DataSource.Factory,
     private val trackManager: PlayerTrackManager,
-    private val dashManifestGenerator: com.arslandaim.playtube.data.network.AdaptiveDashManifestGenerator
+    private val dashManifestGenerator: com.arslandaim.playtube.data.network.AdaptiveDashManifestGenerator,
+    mainDispatcher: CoroutineDispatcher
 ) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        player: ExoPlayer,
+        libraryRepository: com.arslandaim.playtube.domain.repository.LibraryRepository,
+        bandwidthSampleTracker: BandwidthSampleTracker,
+        networkUtils: com.arslandaim.playtube.utils.NetworkUtils,
+        okHttpClient: okhttp3.OkHttpClient,
+        @Named("HttpDataSourceFactory") httpDataSourceFactory: DataSource.Factory,
+        dataSourceFactory: DataSource.Factory,
+        trackManager: PlayerTrackManager,
+        dashManifestGenerator: com.arslandaim.playtube.data.network.AdaptiveDashManifestGenerator
+    ) : this(
+        context = context,
+        player = player,
+        libraryRepository = libraryRepository,
+        bandwidthSampleTracker = bandwidthSampleTracker,
+        networkUtils = networkUtils,
+        okHttpClient = okHttpClient,
+        httpDataSourceFactory = httpDataSourceFactory,
+        dataSourceFactory = dataSourceFactory,
+        trackManager = trackManager,
+        dashManifestGenerator = dashManifestGenerator,
+        mainDispatcher = Dispatchers.Main
+    )
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
@@ -101,6 +128,10 @@ class PlaybackManager @Inject constructor(
     private var isAutoQualityEnabled = true
     private var hasCustomAudioSelection = false
     private var lastQualitySwitchTime = 0L
+    private var lastPlaybackDisruptionTime = 0L
+    private var lastSwitchWasDowngrade = false
+    private var autoUpgradesForCurrentVideo = 0
+    private var consecutiveLowBufferTicks = 0
     private var currentCcEnabled = false
     private var currentPreferredLang: String? = null
     private var currentSelectedSubtitle: SubtitleItem? = null
@@ -108,19 +139,41 @@ class PlaybackManager @Inject constructor(
     private val _activeStreamQuality = MutableStateFlow<String?>(null)
     val activeStreamQuality: StateFlow<String?> = _activeStreamQuality.asStateFlow()
 
+    private val _renderedVideoId = MutableStateFlow<String?>(null)
+    val renderedVideoId: StateFlow<String?> = _renderedVideoId.asStateFlow()
+    private var awaitingFirstFrameReset = false
+
     private val _currentCues = MutableStateFlow<List<Cue>>(emptyList())
     val currentCues: StateFlow<List<Cue>> = _currentCues.asStateFlow()
+
+    private val _activeSubtitleText = MutableStateFlow<String?>(null)
+    val activeSubtitleText: StateFlow<String?> = _activeSubtitleText.asStateFlow()
+
+    private var externalSubtitleCues: List<SubtitleCue> = emptyList()
+    private var loadedSubtitleVideoId: String? = null
+    private var loadedSubtitleTrackKey: String? = null
+
     private var sponsorSegments: List<com.arslandaim.playtube.domain.model.SponsorSegment> = emptyList()
     private val _sponsorSegmentsFlow = MutableStateFlow<List<com.arslandaim.playtube.domain.model.SponsorSegment>>(emptyList())
     val sponsorSegmentsFlow: StateFlow<List<com.arslandaim.playtube.domain.model.SponsorSegment>> = _sponsorSegmentsFlow.asStateFlow()
 
-    private var managerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var managerScope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private var progressJob: Job? = null
     private var bufferingWatchdogJob: Job? = null
     private var heartbeatJob: Job? = null
+    private var subtitleTickerJob: Job? = null
 
     fun getBandwidthEstimate(): Long {
-        return bandwidthMeter.bitrateEstimate
+        return bandwidthSampleTracker.bitrateEstimate
+    }
+
+    fun selectAutoQualityStream(streams: List<StreamItem>): StreamItem? {
+        return AutoQualityPolicy.selectInitialStream(
+            streams = streams,
+            bandwidthEstimateBps = bandwidthSampleTracker.bitrateEstimate,
+            hasMeasuredBandwidth = bandwidthSampleTracker.hasMeasuredBandwidth,
+            isMobileData = networkUtils.isMobileData()
+        )
     }
 
     private val playerListener = object : Player.Listener {
@@ -130,8 +183,14 @@ class PlaybackManager @Inject constructor(
             _duration.value = if (rawDuration == C.TIME_UNSET) 0L else rawDuration.coerceAtLeast(0L)
             
             if (playbackState == Player.STATE_READY) {
+                val currentId = player.currentMediaItem?.mediaId
+                if (!awaitingFirstFrameReset && currentId != null && _renderedVideoId.value != currentId) {
+                    _renderedVideoId.value = currentId
+                }
                 stopBufferingWatchdog()
                 startProgressUpdate()
+                refreshActiveSubtitleCue(player.currentPosition.coerceAtLeast(0L))
+                syncSubtitleTicker()
             } else {
                 stopProgressUpdate()
                 if (playbackState == Player.STATE_BUFFERING) {
@@ -142,6 +201,8 @@ class PlaybackManager @Inject constructor(
             }
 
             if (playbackState == Player.STATE_ENDED) {
+                stopSubtitleTicker()
+                _activeSubtitleText.value = null
                 managerScope.launch { _playbackEnded.emit(Unit) }
             }
         }
@@ -229,6 +290,8 @@ class PlaybackManager @Inject constructor(
                 _lastPauseTimestamp = 0L
                 stopHeartbeat()
             }
+            refreshActiveSubtitleCue(player.currentPosition.coerceAtLeast(0L))
+            syncSubtitleTicker()
         }
 
         override fun onPositionDiscontinuity(
@@ -237,18 +300,53 @@ class PlaybackManager @Inject constructor(
             reason: Int
         ) {
             if (player.mediaItemCount > 0) {
-                _currentPosition.value = newPosition.positionMs.coerceAtLeast(0L)
+                val pos = newPosition.positionMs.coerceAtLeast(0L)
+                _currentPosition.value = pos
+                refreshActiveSubtitleCue(pos)
+            }
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                lastPlaybackDisruptionTime = System.currentTimeMillis()
+                consecutiveLowBufferTicks = 0
             }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val newMediaId = mediaItem?.mediaId
+            if (newMediaId == null) {
+                _renderedVideoId.value = null
+            } else if (newMediaId != _renderedVideoId.value) {
+                when (reason) {
+                    Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> {
+                        awaitingFirstFrameReset = false
+                        _renderedVideoId.value = newMediaId
+                    }
+                    Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> {
+                        if (player.playbackState == Player.STATE_READY) {
+                            awaitingFirstFrameReset = false
+                            _renderedVideoId.value = newMediaId
+                        } else {
+                            _renderedVideoId.value = null
+                        }
+                    }
+                    else -> {
+                        if (awaitingFirstFrameReset) {
+                            _renderedVideoId.value = null
+                        }
+                    }
+                }
+            }
+            if (newMediaId != loadedSubtitleVideoId) {
+                clearExternalSubtitleCues()
+            }
             if (mediaItem != null) {
-                _currentPosition.value = player.currentPosition.coerceAtLeast(0L)
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                _currentPosition.value = pos
                 val rawDuration = player.duration
                 _duration.value = if (rawDuration == C.TIME_UNSET) 0L else rawDuration.coerceAtLeast(0L)
+                refreshActiveSubtitleCue(pos)
             }
             managerScope.launch { 
-                _mediaItemTransition.emit(mediaItem?.mediaId) 
+                _mediaItemTransition.emit(newMediaId) 
             }
         }
 
@@ -259,6 +357,8 @@ class PlaybackManager @Inject constructor(
         override fun onRenderedFirstFrame() {
             val videoId = player.currentMediaItem?.mediaId
             if (videoId != null) {
+                awaitingFirstFrameReset = false
+                _renderedVideoId.value = videoId
                 com.arslandaim.playtube.utils.InstantPlaybackTracker.onFirstFrameRendered(videoId)
             }
         }
@@ -268,8 +368,9 @@ class PlaybackManager @Inject constructor(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            trackManager.updateCcState(player, currentCcEnabled, currentSelectedSubtitle, currentPreferredLang)
-            PTLog.d("PlaybackManager", "onTracksChanged: updated CC state (enabled=$currentCcEnabled, lang=$currentPreferredLang)")
+            val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
+            trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+            PTLog.d("PlaybackManager", "onTracksChanged: updated CC state (native=$useNativeTracks, enabled=$currentCcEnabled, lang=$currentPreferredLang)")
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -340,18 +441,12 @@ class PlaybackManager @Inject constructor(
             .build()
 
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
-        val subtitleConfigs = trackManager.createSubtitleConfigs(
-            bundle = bundle,
-            selectedSubtitle = currentSelectedSubtitle,
-            preferredLang = currentPreferredLang
-        )
 
         if (_isAudioOnlyMode.value && !bundle.isLive && !bundle.bestAudioStreamUrl.isNullOrBlank()) {
             val audioOnlyItem = MediaItem.Builder()
                 .setUri(bundle.bestAudioStreamUrl)
                 .setMediaId(videoId)
                 .setMediaMetadata(metadata)
-                .setSubtitleConfigurations(subtitleConfigs)
                 .build()
             return mediaSourceFactory.createMediaSource(audioOnlyItem)
         }
@@ -360,7 +455,6 @@ class PlaybackManager @Inject constructor(
             .setUri(stream.url)
             .setMediaId(videoId)
             .setMediaMetadata(metadata)
-            .setSubtitleConfigurations(subtitleConfigs)
 
         if (bundle.isLive || isManifest) {
             val mimeType = if (stream.format == "mpd") MimeTypes.APPLICATION_MPD else MimeTypes.APPLICATION_M3U8
@@ -379,10 +473,10 @@ class PlaybackManager @Inject constructor(
         val videoSource = mediaSourceFactory.createMediaSource(videoMediaItemBuilder.build())
 
         val streamHeight = VideoUtils.parseResolutionHeight(stream.quality)
-        val bwEstimate = bandwidthMeter.bitrateEstimate
+        val bwEstimate = bandwidthSampleTracker.bitrateEstimate
         val preferLowBitrateAudio = !hasCustomAudioSelection &&
             isAutoQualityEnabled &&
-            ((streamHeight in 1..360) || (bwEstimate in 1 until 1_200_000L))
+            ((streamHeight in 1..360) || (bandwidthSampleTracker.hasMeasuredBandwidth && bwEstimate in 1 until 1_200_000L))
         val effectiveAudioUrl = if (preferLowBitrateAudio) {
             bundle.lowBitrateAudioStreamUrl ?: bundle.bestAudioStreamUrl
         } else {
@@ -409,13 +503,18 @@ class PlaybackManager @Inject constructor(
     }
 
     fun play(videoId: String, bundle: StreamBundle, stream: StreamItem, startPosition: Long = 0) {
+        val now = System.currentTimeMillis()
         val effectiveStartMs = if (!bundle.isLive && startPosition > 0L) startPosition else 0L
         currentExtractedAt = bundle.extractedAt
         currentBundle = bundle
         currentStream = stream
         hasCustomAudioSelection = false
         _activeStreamQuality.value = stream.quality
-        lastQualitySwitchTime = System.currentTimeMillis()
+        lastQualitySwitchTime = now
+        lastPlaybackDisruptionTime = now
+        lastSwitchWasDowngrade = false
+        autoUpgradesForCurrentVideo = 0
+        consecutiveLowBufferTicks = 0
         
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
@@ -423,6 +522,11 @@ class PlaybackManager @Inject constructor(
         stopProgressUpdate()
         stopHeartbeat()
         stopBufferingWatchdog()
+        if (videoId != loadedSubtitleVideoId) {
+            clearExternalSubtitleCues()
+        }
+        awaitingFirstFrameReset = true
+        _renderedVideoId.value = null
         player.stop()
         player.clearMediaItems()
         _currentPosition.value = effectiveStartMs
@@ -435,30 +539,43 @@ class PlaybackManager @Inject constructor(
         
         player.prepare()
         player.playWhenReady = true
-        trackManager.updateCcState(player, currentCcEnabled, currentSelectedSubtitle, currentPreferredLang)
+        val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
+        trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+        refreshActiveSubtitleCue(effectiveStartMs)
+        syncSubtitleTicker()
     }
 
     /**
      * Switches the video quality without stopping the player or resetting position.
      */
     fun switchQualitySeamlessly(videoId: String, bundle: StreamBundle, stream: StreamItem) {
+        if (currentStream?.url == stream.url &&
+            currentStream?.quality == stream.quality &&
+            player.currentMediaItem?.mediaId == videoId &&
+            player.playbackState != Player.STATE_IDLE
+        ) {
+            _activeStreamQuality.value = stream.quality
+            return
+        }
+        val now = System.currentTimeMillis()
         val mergedBundle = mergeCachedSubtitles(bundle)
         currentBundle = mergedBundle
         currentStream = stream
         _activeStreamQuality.value = stream.quality
-        lastQualitySwitchTime = System.currentTimeMillis()
-        val currentPosition = player.currentPosition
+        lastQualitySwitchTime = now
+        lastPlaybackDisruptionTime = now
+        consecutiveLowBufferTicks = 0
+        val currentPosition = player.currentPosition.coerceAtLeast(0L)
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
 
         val compositeSource = buildCompositeMediaSource(videoId, mergedBundle, stream, mediaSourceFactory)
 
-        player.setMediaSource(compositeSource, false) // false = don't reset position
+        player.setMediaSource(compositeSource, currentPosition)
         player.prepare()
-        if (currentPosition > 0) {
-            player.seekTo(currentPosition)
-        }
-        trackManager.updateCcState(player, currentCcEnabled, currentSelectedSubtitle, currentPreferredLang)
+        val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
+        trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+        refreshActiveSubtitleCue(currentPosition)
     }
 
     fun playLocal(
@@ -472,19 +589,18 @@ class PlaybackManager @Inject constructor(
     ) {
         val effectiveStartMs = startPosition.coerceAtLeast(0L)
         currentBundle = bundle
+        currentStream = null
+        _activeStreamQuality.value = null
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(uploader)
             .setArtworkUri(thumbnail?.let { Uri.parse(it) })
             .build()
 
-        val subtitleConfigs = if (bundle != null) trackManager.createSubtitleConfigs(bundle) else emptyList()
-
         val videoMediaItem = MediaItem.Builder()
             .setUri(Uri.fromFile(file))
             .setMediaId(videoId)
             .setMediaMetadata(metadata)
-            .setSubtitleConfigurations(subtitleConfigs)
             .build()
 
         val mediaSourceFactory = createMediaSourceFactory(isManifest = false)
@@ -493,6 +609,11 @@ class PlaybackManager @Inject constructor(
         stopProgressUpdate()
         stopBufferingWatchdog()
         stopHeartbeat()
+        if (videoId != loadedSubtitleVideoId) {
+            clearExternalSubtitleCues()
+        }
+        awaitingFirstFrameReset = true
+        _renderedVideoId.value = null
         player.stop()
         player.clearMediaItems()
         _currentPosition.value = effectiveStartMs
@@ -513,12 +634,18 @@ class PlaybackManager @Inject constructor(
         stopProgressUpdate()
         stopBufferingWatchdog()
         stopHeartbeat()
+        clearExternalSubtitleCues()
+        awaitingFirstFrameReset = true
+        _renderedVideoId.value = null
         player.stop()
         player.clearMediaItems()
         currentBundle = null
         currentStream = null
         currentExtractedAt = 0L
         hasCustomAudioSelection = false
+        lastSwitchWasDowngrade = false
+        autoUpgradesForCurrentVideo = 0
+        consecutiveLowBufferTicks = 0
         _activeStreamQuality.value = null
         _isPlaying.value = false
         _isBuffering.value = false
@@ -560,12 +687,15 @@ class PlaybackManager @Inject constructor(
      * Retains the current position and state.
      */
     fun hotSwapSource(videoId: String, bundle: StreamBundle, stream: StreamItem, position: Long) {
+        val now = System.currentTimeMillis()
         val mergedBundle = mergeCachedSubtitles(bundle)
         currentExtractedAt = mergedBundle.extractedAt
         currentBundle = mergedBundle
         currentStream = stream
         _activeStreamQuality.value = stream.quality
-        lastQualitySwitchTime = System.currentTimeMillis()
+        lastQualitySwitchTime = now
+        lastPlaybackDisruptionTime = now
+        consecutiveLowBufferTicks = 0
 
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
@@ -573,17 +703,20 @@ class PlaybackManager @Inject constructor(
         val compositeSource = buildCompositeMediaSource(videoId, mergedBundle, stream, mediaSourceFactory)
 
         PTLog.d("PlaybackManager", "Performing hot-swap for $videoId at position $position")
-        player.setMediaSource(compositeSource, false) // false = don't reset position
+        player.setMediaSource(compositeSource, position.coerceAtLeast(0L))
         player.prepare()
-        if (position > 0) {
-            player.seekTo(position)
-        }
         player.play()
-        trackManager.updateCcState(player, currentCcEnabled, currentSelectedSubtitle, currentPreferredLang)
+        val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
+        trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+        refreshActiveSubtitleCue(position.coerceAtLeast(0L))
     }
 
     fun seekTo(position: Long) {
-        player.seekTo(position)
+        lastPlaybackDisruptionTime = System.currentTimeMillis()
+        consecutiveLowBufferTicks = 0
+        val clamped = position.coerceAtLeast(0L)
+        refreshActiveSubtitleCue(clamped)
+        player.seekTo(clamped)
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -617,69 +750,93 @@ class PlaybackManager @Inject constructor(
         if (isPlaying) {
             player.play()
         }
-        trackManager.updateCcState(player, currentCcEnabled, currentSelectedSubtitle, currentPreferredLang)
+        val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
+        trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
     }
 
-    fun attachLocalSubtitleTrack(subtitleItem: SubtitleItem, enableCc: Boolean = true) {
-        val bundle = currentBundle ?: return
-        val stream = currentStream ?: return
-        val videoId = player.currentMediaItem?.mediaId ?: return
+    fun hasLoadedExternalSubtitles(videoId: String, trackKey: String): Boolean {
+        return loadedSubtitleVideoId == videoId &&
+            loadedSubtitleTrackKey == trackKey &&
+            externalSubtitleCues.isNotEmpty()
+    }
 
-        val existingSubtitles = bundle.subtitles.toMutableList()
-        val index = if (subtitleItem.id.isNotBlank()) {
-            existingSubtitles.indexOfFirst { it.id == subtitleItem.id }.takeIf { it != -1 }
-                ?: existingSubtitles.indexOfFirst { it.languageTag.equals(subtitleItem.languageTag, ignoreCase = true) }
-        } else {
-            existingSubtitles.indexOfFirst { it.languageTag.equals(subtitleItem.languageTag, ignoreCase = true) }
+    /**
+     * Applies parsed sidecar subtitle cues directly to the overlay cue engine without rebuilding
+     * ExoPlayer's MediaSource or interrupting video/audio playback.
+     */
+    fun setExternalSubtitleCues(
+        videoId: String,
+        trackKey: String,
+        cues: List<SubtitleCue>,
+        subtitleItem: SubtitleItem? = null,
+        enableCc: Boolean = currentCcEnabled
+    ) {
+        val activeMediaId = player.currentMediaItem?.mediaId
+        if (activeMediaId != null && activeMediaId != videoId) {
+            return
         }
 
-        val hasMatchingPlayerTrack = player.currentTracks.groups.any { group ->
-            group.type == C.TRACK_TYPE_TEXT && group.isSupported && (0 until group.length).any { i ->
-                val format = group.getTrackFormat(i)
-                val formatId = format.id ?: ""
-                (subtitleItem.id.isNotBlank() && (formatId.equals(subtitleItem.id, ignoreCase = true) || formatId.endsWith(":${subtitleItem.id}", ignoreCase = true))) ||
-                    format.language.equals(subtitleItem.languageTag, ignoreCase = true)
-            }
-        }
-        val alreadyAttached = index != -1 && existingSubtitles[index].url == subtitleItem.url && hasMatchingPlayerTrack
-        if (index != -1) {
-            existingSubtitles[index] = subtitleItem
-        } else {
-            existingSubtitles.add(subtitleItem)
-        }
-
-        val updatedBundle = bundle.copy(subtitles = existingSubtitles)
-        currentBundle = updatedBundle
-        currentSelectedSubtitle = subtitleItem
-        currentPreferredLang = subtitleItem.languageTag
+        externalSubtitleCues = cues
+        loadedSubtitleVideoId = videoId
+        loadedSubtitleTrackKey = trackKey
         currentCcEnabled = enableCc
+        if (subtitleItem != null) {
+            currentSelectedSubtitle = subtitleItem
+            currentPreferredLang = subtitleItem.languageTag
+        }
 
-        if (!alreadyAttached) {
-            val currentPosition = player.currentPosition
-            val isPlaying = player.isPlaying
-            val isManifest = stream.format == "m3u8" || stream.format == "mpd"
-            val mediaSourceFactory = createMediaSourceFactory(isManifest)
+        // Disable ExoPlayer's native text track when sidecar cues drive the overlay so they never
+        // compete; fall back to native embedded tracks (e.g. HLS/DASH live captions) when empty.
+        val useNativeTracks = enableCc && cues.isEmpty()
+        trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+        refreshActiveSubtitleCue(player.currentPosition.coerceAtLeast(0L))
+        syncSubtitleTicker()
+    }
 
-            val compositeSource = buildCompositeMediaSource(videoId, updatedBundle, stream, mediaSourceFactory)
+    fun clearExternalSubtitleCues() {
+        stopSubtitleTicker()
+        externalSubtitleCues = emptyList()
+        loadedSubtitleVideoId = null
+        loadedSubtitleTrackKey = null
+        _activeSubtitleText.value = null
+    }
 
-            PTLog.d("PlaybackManager", "Seamlessly attaching subtitle track (${subtitleItem.languageTag}) for $videoId")
-            player.setMediaSource(compositeSource, false)
-            player.prepare()
-            if (currentPosition > 0) {
-                player.seekTo(currentPosition)
-            }
-            if (isPlaying) {
-                player.play()
+    private fun refreshActiveSubtitleCue(positionMs: Long) {
+        _activeSubtitleText.value = if (currentCcEnabled && externalSubtitleCues.isNotEmpty()) {
+            SubtitleSanitizer.findActiveCueText(externalSubtitleCues, positionMs)
+        } else {
+            null
+        }
+    }
+
+    private fun syncSubtitleTicker() {
+        val shouldRun = currentCcEnabled && externalSubtitleCues.isNotEmpty() && player.isPlaying
+        if (!shouldRun) {
+            stopSubtitleTicker()
+            return
+        }
+        if (subtitleTickerJob?.isActive == true) return
+        subtitleTickerJob = managerScope.launch {
+            while (isActive && currentCcEnabled && externalSubtitleCues.isNotEmpty()) {
+                refreshActiveSubtitleCue(player.currentPosition.coerceAtLeast(0L))
+                delay(100L)
             }
         }
-        trackManager.updateCcState(player, enableCc, subtitleItem, subtitleItem.languageTag)
+    }
+
+    private fun stopSubtitleTicker() {
+        subtitleTickerJob?.cancel()
+        subtitleTickerJob = null
     }
 
     fun updateCcState(enabled: Boolean, preferredLang: String?, selectedSubtitle: SubtitleItem? = null) {
         currentCcEnabled = enabled
         currentPreferredLang = preferredLang
         currentSelectedSubtitle = selectedSubtitle
-        trackManager.updateCcState(player, enabled, selectedSubtitle, preferredLang)
+        val useNativeTracks = enabled && externalSubtitleCues.isEmpty()
+        trackManager.updateCcState(player, useNativeTracks, selectedSubtitle, preferredLang)
+        refreshActiveSubtitleCue(player.currentPosition.coerceAtLeast(0L))
+        syncSubtitleTicker()
     }
 
     fun updateCcState(enabled: Boolean, preferredLang: String?) {
@@ -707,8 +864,7 @@ class PlaybackManager @Inject constructor(
     fun prepareNextSource(video: com.arslandaim.playtube.domain.model.VideoItem, bundle: StreamBundle) {
         if (player.mediaItemCount > 1) return
         
-        val stream = bundle.videoStreams.find { it.quality.contains("360") }
-            ?: bundle.videoStreams.find { it.quality.contains("480") }
+        val stream = selectAutoQualityStream(bundle.videoStreams)
             ?: bundle.videoStreams.firstOrNull() ?: return
             
         val metadata = MediaMetadata.Builder()
@@ -721,7 +877,6 @@ class PlaybackManager @Inject constructor(
             .setUri(stream.url)
             .setMediaId(video.id)
             .setMediaMetadata(metadata)
-            .setSubtitleConfigurations(trackManager.createSubtitleConfigs(bundle))
 
         if (stream.format == "m3u8" || stream.format == "mpd") {
             val mimeType = if (stream.format == "mpd") MimeTypes.APPLICATION_MPD else MimeTypes.APPLICATION_M3U8
@@ -766,6 +921,10 @@ class PlaybackManager @Inject constructor(
 
     fun setAutoQualityEnabled(enabled: Boolean) {
         isAutoQualityEnabled = enabled
+        consecutiveLowBufferTicks = 0
+        if (!enabled) {
+            stopBufferingWatchdog()
+        }
     }
 
     fun setVolumeBoostLevel(level: com.arslandaim.playtube.utils.VolumeBoostLevel) {
@@ -784,70 +943,50 @@ class PlaybackManager @Inject constructor(
         val videoId = player.currentMediaItem?.mediaId ?: return
         if (bundle.isLive || bundle.videoStreams.isEmpty()) return
 
-        val pos = player.currentPosition
+        val pos = player.currentPosition.coerceAtLeast(0L)
         val wasPlaying = player.isPlaying
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
         val compositeSource = buildCompositeMediaSource(videoId, bundle, stream, mediaSourceFactory)
 
-        player.setMediaSource(compositeSource, false)
+        lastPlaybackDisruptionTime = System.currentTimeMillis()
+        consecutiveLowBufferTicks = 0
+        player.setMediaSource(compositeSource, pos)
         player.prepare()
-        if (pos > 0) player.seekTo(pos)
         if (wasPlaying) player.play()
-        trackManager.updateCcState(player, currentCcEnabled, currentSelectedSubtitle, currentPreferredLang)
-    }
-
-    private fun requiredBitrateForHeight(height: Int): Long = when {
-        height >= 2160 -> Constants.QualityThresholds.P2160
-        height >= 1440 -> Constants.QualityThresholds.P1440
-        height >= 1080 -> Constants.QualityThresholds.P1080
-        height >= 720 -> Constants.QualityThresholds.P720
-        height >= 480 -> Constants.QualityThresholds.P480
-        height >= 360 -> Constants.QualityThresholds.P360
-        height >= 240 -> 280_000L
-        else -> Constants.QualityThresholds.P144
+        val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
+        trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+        refreshActiveSubtitleCue(pos)
     }
 
     private fun dropQuality(): Boolean {
         val bundle = currentBundle ?: return false
         val currentVideoId = player.currentMediaItem?.mediaId ?: return false
         val currentHeight = VideoUtils.parseResolutionHeight(currentStream?.quality)
-        if (currentHeight <= 144) return false
+        val nextLowerStream = AutoQualityPolicy.selectDowngradeStream(
+            streams = bundle.videoStreams,
+            currentHeight = currentHeight,
+            bandwidthEstimateBps = bandwidthSampleTracker.bitrateEstimate,
+            hasMeasuredBandwidth = bandwidthSampleTracker.hasMeasuredBandwidth
+        ) ?: return false
 
-        val nextLowerStream = bundle.videoStreams
-            .filter { VideoUtils.parseResolutionHeight(it.quality) in 1 until currentHeight }
-            .maxWithOrNull(
-                compareBy<StreamItem> { VideoUtils.parseResolutionHeight(it.quality) }
-                    .thenBy { if (VideoUtils.isHighFrameRate(it.quality)) 0 else 1 }
-            )
-
-        if (nextLowerStream != null) {
-            lastQualitySwitchTime = System.currentTimeMillis()
-            switchQualitySeamlessly(currentVideoId, bundle, nextLowerStream)
-            return true
-        }
-        return false
+        lastSwitchWasDowngrade = true
+        consecutiveLowBufferTicks = 0
+        switchQualitySeamlessly(currentVideoId, bundle, nextLowerStream)
+        return true
     }
 
-    private fun upgradeQuality(maxTargetHeight: Int): Boolean {
+    private fun applyAutoUpgrade(targetStream: StreamItem): Boolean {
         val bundle = currentBundle ?: return false
         val currentVideoId = player.currentMediaItem?.mediaId ?: return false
-        val currentHeight = VideoUtils.parseResolutionHeight(currentStream?.quality)
-        if (currentHeight <= 0 || currentHeight >= maxTargetHeight) return false
-
-        val nextHigherStream = bundle.videoStreams
-            .filter { VideoUtils.parseResolutionHeight(it.quality) in (currentHeight + 1)..maxTargetHeight }
-            .minWithOrNull(
-                compareBy<StreamItem> { VideoUtils.parseResolutionHeight(it.quality) }
-                    .thenBy { if (VideoUtils.isHighFrameRate(it.quality)) 1 else 0 }
-            )
-
-        if (nextHigherStream != null) {
-            lastQualitySwitchTime = System.currentTimeMillis()
-            switchQualitySeamlessly(currentVideoId, bundle, nextHigherStream)
-            return true
+        if (targetStream.url == currentStream?.url && targetStream.quality == currentStream?.quality) {
+            return false
         }
-        return false
+        lastSwitchWasDowngrade = false
+        autoUpgradesForCurrentVideo++
+        consecutiveLowBufferTicks = 0
+        switchQualitySeamlessly(currentVideoId, bundle, targetStream)
+        return true
     }
 
     private fun startBufferingWatchdog() {
@@ -855,20 +994,25 @@ class PlaybackManager @Inject constructor(
         if (!isAutoQualityEnabled || _isAudioOnlyMode.value) return
         bufferingWatchdogJob = managerScope.launch {
             while (isActive && player.playbackState == Player.STATE_BUFFERING) {
-                delay(2_200L)
+                delay(AutoQualityPolicy.BUFFERING_WATCHDOG_STALL_MS)
                 val now = System.currentTimeMillis()
+                val dur = if (player.duration == C.TIME_UNSET) 0L else player.duration
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                val bufPos = player.bufferedPosition.coerceAtLeast(0L)
+                val isNearEnd = AutoQualityPolicy.isNearEndOfVideo(pos, bufPos, dur)
                 if (player.playbackState == Player.STATE_BUFFERING &&
                     player.playWhenReady &&
                     isAutoQualityEnabled &&
                     !_isAudioOnlyMode.value &&
                     !player.isCurrentMediaItemLive &&
-                    now - lastQualitySwitchTime >= 4_000L
+                    !isNearEnd &&
+                    now - lastPlaybackDisruptionTime >= AutoQualityPolicy.BUFFERING_WATCHDOG_GRACE_MS
                 ) {
                     val currentHeight = VideoUtils.parseResolutionHeight(currentStream?.quality)
                     if (currentHeight > 144) {
                         PTLog.w(
                             "PlaybackManager",
-                            "Buffering stall at ${currentStream?.quality} (bw=${bandwidthMeter.bitrateEstimate}). Auto-downgrading."
+                            "Buffering stall at ${currentStream?.quality} (bw=${bandwidthSampleTracker.bitrateEstimate}). Auto-downgrading."
                         )
                         if (!dropQuality()) break
                     } else {
@@ -896,47 +1040,70 @@ class PlaybackManager @Inject constructor(
                 _duration.value = dur
                 _bufferedPosition.value = bufPos
 
-                // Dynamic ABR: fast buffer-depletion downgrade & hysteresis upgrade
+                // Dynamic ABR: guarded buffer-depletion downgrade & direct-jump hysteresis upgrade
                 val now = System.currentTimeMillis()
-                if (isAutoQualityEnabled && !_isAudioOnlyMode.value && !player.isCurrentMediaItemLive) {
-                    val estimate = bandwidthMeter.bitrateEstimate
+                if (isAutoQualityEnabled && !_isAudioOnlyMode.value && !player.isCurrentMediaItemLive && player.playWhenReady) {
+                    val estimate = bandwidthSampleTracker.bitrateEstimate
+                    val hasMeasured = bandwidthSampleTracker.hasMeasuredBandwidth
                     val bufferedAheadMs = (bufPos - currentPos).coerceAtLeast(0L)
+                    val remainingDurationMs = if (dur > 0L) (dur - currentPos).coerceAtLeast(0L) else 0L
                     val currentHeight = VideoUtils.parseResolutionHeight(currentStream?.quality)
+                    val timeSinceDisruption = now - lastPlaybackDisruptionTime
 
-                    if (currentPos > 3_500L && now - lastQualitySwitchTime >= 6_000L &&
-                        currentHeight > 144 && bufferedAheadMs < 2_200L
+                    if (!AutoQualityPolicy.isNearEndOfVideo(currentPos, bufPos, dur) &&
+                        timeSinceDisruption >= AutoQualityPolicy.STARTUP_OR_SEEK_DOWNGRADE_GRACE_MS &&
+                        bufferedAheadMs < AutoQualityPolicy.LOW_BUFFER_THRESHOLD_MS
                     ) {
-                        val requiredBw = requiredBitrateForHeight(currentHeight)
-                        if (bufferedAheadMs < 900L || (estimate in 1 until requiredBw)) {
-                            PTLog.w(
-                                "PlaybackManager",
-                                "Low buffer (${bufferedAheadMs}ms) & bw=$estimate at ${currentStream?.quality}. Downgrading."
+                        consecutiveLowBufferTicks++
+                    } else {
+                        consecutiveLowBufferTicks = 0
+                    }
+
+                    if (AutoQualityPolicy.shouldDowngradeForLowBuffer(
+                            currentHeight = currentHeight,
+                            currentPositionMs = currentPos,
+                            bufferedPositionMs = bufPos,
+                            durationMs = dur,
+                            timeSinceLastDisruptionMs = timeSinceDisruption,
+                            consecutiveLowBufferTicks = consecutiveLowBufferTicks,
+                            bandwidthEstimateBps = estimate,
+                            hasMeasuredBandwidth = hasMeasured
+                        )
+                    ) {
+                        PTLog.w(
+                            "PlaybackManager",
+                            "Sustained low buffer (${bufferedAheadMs}ms) & bw=$estimate at ${currentStream?.quality}. Downgrading."
+                        )
+                        dropQuality()
+                    } else {
+                        val upgradeTarget = currentBundle?.videoStreams?.let { streams ->
+                            AutoQualityPolicy.selectUpgradeStream(
+                                streams = streams,
+                                currentHeight = currentHeight,
+                                bandwidthEstimateBps = estimate,
+                                hasMeasuredBandwidth = hasMeasured,
+                                bufferedAheadMs = bufferedAheadMs,
+                                remainingDurationMs = remainingDurationMs,
+                                timeSinceLastSwitchMs = now - lastQualitySwitchTime,
+                                lastSwitchWasDowngrade = lastSwitchWasDowngrade,
+                                upgradesPerformedForVideo = autoUpgradesForCurrentVideo
                             )
-                            dropQuality()
                         }
-                    } else if (bufferedAheadMs >= 12_000L && now - lastQualitySwitchTime >= 12_000L &&
-                        estimate > 0 && currentHeight in 1 until 1080
-                    ) {
-                        val nextCandidateHeight = currentBundle?.videoStreams
-                            ?.map { VideoUtils.parseResolutionHeight(it.quality) }
-                            ?.filter { it in (currentHeight + 1)..1080 }
-                            ?.minOrNull()
-                        if (nextCandidateHeight != null) {
-                            val upgradeThreshold = (requiredBitrateForHeight(nextCandidateHeight) * 1.35).toLong()
-                            if (estimate >= upgradeThreshold) {
-                                PTLog.d(
-                                    "PlaybackManager",
-                                    "Healthy buffer (${bufferedAheadMs}ms) & bw=$estimate >= $upgradeThreshold. Upgrading to ${nextCandidateHeight}p."
-                                )
-                                upgradeQuality(nextCandidateHeight)
-                            }
+                        if (upgradeTarget != null) {
+                            PTLog.d(
+                                "PlaybackManager",
+                                "Healthy buffer (${bufferedAheadMs}ms) & bw=$estimate. Direct-upgrading from ${currentStream?.quality} to ${upgradeTarget.quality}."
+                            )
+                            applyAutoUpgrade(upgradeTarget)
                         }
                     }
+                } else {
+                    consecutiveLowBufferTicks = 0
                 }
 
                 // Update Stats
                 val videoFormat = player.videoFormat
-                val bandwidth = bandwidthMeter.bitrateEstimate
+                val bandwidth = bandwidthSampleTracker.bitrateEstimate
                 _playbackStats.update { stats ->
                     stats.copy(
                         videoFormat = videoFormat?.sampleMimeType,
@@ -1011,6 +1178,7 @@ class PlaybackManager @Inject constructor(
         stopProgressUpdate()
         stopBufferingWatchdog()
         stopHeartbeat()
+        stopSubtitleTicker()
         // We don't remove the listener here because this is a Singleton.
         // If we remove it, subsequent uses of this instance (e.g. re-entering the app) 
         // will not receive updates. The listener is managed by process lifecycle.

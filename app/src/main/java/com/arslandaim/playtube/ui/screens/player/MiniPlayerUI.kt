@@ -5,9 +5,13 @@
 */
 package com.arslandaim.playtube.ui.screens.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,13 +32,17 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.arslandaim.playtube.ui.components.ThumbnailImage
+import com.arslandaim.playtube.ui.components.ThumbnailQuality
 import com.arslandaim.playtube.ui.components.player.VideoPlayerView
+import com.arslandaim.playtube.utils.VideoUtils
 import kotlin.math.abs
 
 import androidx.compose.ui.unit.IntOffset
@@ -45,6 +53,9 @@ import kotlin.math.roundToInt
 fun MiniPlayerUI(
     player: Player,
     isPlaying: Boolean,
+    videoId: String = "",
+    thumbnailUrl: String = "",
+    showThumbnailPlaceholder: Boolean = false,
     isIncognito: Boolean = false,
     progressProvider: () -> Float = {
         val dur = player.duration
@@ -118,6 +129,29 @@ fun MiniPlayerUI(
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
                 modifier = Modifier.fillMaxSize()
             )
+
+            AnimatedVisibility(
+                visible = showThumbnailPlaceholder && videoId.isNotBlank(),
+                enter = EnterTransition.None,
+                exit = fadeOut(animationSpec = tween(durationMillis = 150)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                ) {
+                    key(videoId) {
+                        ThumbnailImage(
+                            videoId = videoId,
+                            thumbnailUrl = thumbnailUrl.ifBlank { VideoUtils.getBestThumbnailUrl(videoId) },
+                            quality = ThumbnailQuality.Medium,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+                }
+            }
 
             // Minimal Controls Overlay
             Box(

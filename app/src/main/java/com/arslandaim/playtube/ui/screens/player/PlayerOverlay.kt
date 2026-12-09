@@ -286,9 +286,13 @@ fun PlayerOverlay(
             ) {
                 val currentPos by viewModel.currentPosition.collectAsStateWithLifecycle()
                 val totalDur by viewModel.duration.collectAsStateWithLifecycle()
+                val renderedVideoId by viewModel.renderedVideoId.collectAsStateWithLifecycle()
                 MiniPlayerUI(
                     player = viewModel.player,
                     isPlaying = isPlaying,
+                    videoId = displayVideo.id,
+                    thumbnailUrl = displayVideo.thumbnailUrl,
+                    showThumbnailPlaceholder = renderedVideoId != displayVideo.id,
                     isIncognito = isIncognito,
                     progressProvider = {
                         if (totalDur > 0) (currentPos.toFloat() / totalDur).coerceIn(0f, 1f) else 0f

@@ -6,6 +6,8 @@
 package com.arslandaim.playtube.ui.components
 import android.content.Intent
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -49,6 +51,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,6 +69,8 @@ import com.arslandaim.playtube.utils.Constants
 import com.arslandaim.playtube.ui.components.player.InlineVideoPlayerView
 import android.content.res.Configuration
 import androidx.annotation.OptIn
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -81,7 +86,11 @@ class InlinePlaybackBinding(
     val isAllowed: StateFlow<Boolean>,
     val activeVideoId: StateFlow<String?>,
     val isFirstFrameRendered: StateFlow<Boolean>,
+    val isPlaying: StateFlow<Boolean>,
     val isMuted: StateFlow<Boolean>,
+    val hasSubtitles: StateFlow<Boolean>,
+    val isSubtitlesEnabled: StateFlow<Boolean>,
+    val activeSubtitleText: StateFlow<String?>,
     val progress: StateFlow<Float>,
     val bufferedProgress: StateFlow<Float>,
     val positionMs: StateFlow<Long>,
@@ -89,6 +98,7 @@ class InlinePlaybackBinding(
     val playerProvider: () -> Player?,
     val onCandidateChanged: (VideoItem?) -> Unit,
     val onToggleMute: () -> Unit,
+    val onToggleSubtitles: () -> Unit,
     val onSeekToFraction: (Float) -> Unit,
     val onViewportVideoIdsChanged: ((List<String>) -> Unit)? = null
 )
@@ -486,7 +496,6 @@ fun VideoList(
             videos = videos,
             videoByIdProvider = { latestVideoById },
             isInlineAllowed = isInlineAllowed,
-            activeInlineVideoId = activeInlineVideoId,
             inlinePlayback = inlinePlayback
         )
 
@@ -592,7 +601,6 @@ fun VideoList(
             videos = videos,
             videoByIdProvider = { latestVideoById },
             isInlineAllowed = isInlineAllowed,
-            activeInlineVideoId = activeInlineVideoId,
             inlinePlayback = inlinePlayback
         )
 
@@ -692,10 +700,10 @@ private fun InlineScrollListObserver(
     videos: List<VideoItem>,
     videoByIdProvider: () -> Map<String, VideoItem>,
     isInlineAllowed: Boolean,
-    activeInlineVideoId: String?,
     inlinePlayback: InlinePlaybackBinding?
 ) {
     if (inlinePlayback == null) return
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(listState, videos, inlinePlayback) {
         if (videos.isEmpty() || inlinePlayback.onViewportVideoIdsChanged == null) return@LaunchedEffect
@@ -713,7 +721,7 @@ private fun InlineScrollListObserver(
             }
     }
 
-    LaunchedEffect(listState, videos, isInlineAllowed, activeInlineVideoId, inlinePlayback) {
+    LaunchedEffect(listState, videos, isInlineAllowed, inlinePlayback, lifecycleOwner) {
         if (!isInlineAllowed || videos.isEmpty()) {
             inlinePlayback.onCandidateChanged(null)
             return@LaunchedEffect
@@ -721,6 +729,7 @@ private fun InlineScrollListObserver(
 
         snapshotFlow {
             val map = videoByIdProvider()
+            val currentActiveId = inlinePlayback.activeVideoId.value
             val layoutInfo = listState.layoutInfo
             val viewportStart = layoutInfo.viewportStartOffset
             val viewportEnd = layoutInfo.viewportEndOffset
@@ -741,7 +750,7 @@ private fun InlineScrollListObserver(
                 val visiblePx = (visibleEnd - visibleStart).coerceAtLeast(0)
                 val visibleFraction = if (item.size > 0) visiblePx.toFloat() / item.size.toFloat() else 0f
 
-                if (id == activeInlineVideoId && visibleFraction >= 0.50f) {
+                if (id == currentActiveId && visibleFraction >= 0.50f) {
                     activeStillVisible = true
                 }
 
@@ -765,7 +774,7 @@ private fun InlineScrollListObserver(
             .distinctUntilChanged()
             .collectLatest { snap ->
                 if (!snap.hasLayout) return@collectLatest
-                if (activeInlineVideoId != null && !snap.isActiveStillVisible) {
+                if (inlinePlayback.activeVideoId.value != null && !snap.isActiveStillVisible) {
                     inlinePlayback.onCandidateChanged(null)
                 }
                 if (!snap.isScrolling) {
@@ -774,7 +783,12 @@ private fun InlineScrollListObserver(
                         inlinePlayback.onCandidateChanged(null)
                     } else if (candidateId != inlinePlayback.activeVideoId.value) {
                         delay(420L)
-                        inlinePlayback.onCandidateChanged(videoByIdProvider()[candidateId])
+                        if (
+                            inlinePlayback.isAllowed.value &&
+                            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        ) {
+                            inlinePlayback.onCandidateChanged(videoByIdProvider()[candidateId])
+                        }
                     }
                 }
             }
@@ -787,10 +801,10 @@ private fun InlineScrollGridObserver(
     videos: List<VideoItem>,
     videoByIdProvider: () -> Map<String, VideoItem>,
     isInlineAllowed: Boolean,
-    activeInlineVideoId: String?,
     inlinePlayback: InlinePlaybackBinding?
 ) {
     if (inlinePlayback == null) return
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(gridState, videos, inlinePlayback) {
         if (videos.isEmpty() || inlinePlayback.onViewportVideoIdsChanged == null) return@LaunchedEffect
@@ -808,7 +822,7 @@ private fun InlineScrollGridObserver(
             }
     }
 
-    LaunchedEffect(gridState, videos, isInlineAllowed, activeInlineVideoId, inlinePlayback) {
+    LaunchedEffect(gridState, videos, isInlineAllowed, inlinePlayback, lifecycleOwner) {
         if (!isInlineAllowed || videos.isEmpty()) {
             inlinePlayback.onCandidateChanged(null)
             return@LaunchedEffect
@@ -816,6 +830,7 @@ private fun InlineScrollGridObserver(
 
         snapshotFlow {
             val map = videoByIdProvider()
+            val currentActiveId = inlinePlayback.activeVideoId.value
             val layoutInfo = gridState.layoutInfo
             val viewportStart = layoutInfo.viewportStartOffset
             val viewportEnd = layoutInfo.viewportEndOffset
@@ -837,7 +852,7 @@ private fun InlineScrollGridObserver(
                 val visiblePx = (visibleEnd - visibleStart).coerceAtLeast(0)
                 val visibleFraction = if (itemHeight > 0) visiblePx.toFloat() / itemHeight.toFloat() else 0f
 
-                if (id == activeInlineVideoId && visibleFraction >= 0.50f) {
+                if (id == currentActiveId && visibleFraction >= 0.50f) {
                     activeStillVisible = true
                 }
 
@@ -861,7 +876,7 @@ private fun InlineScrollGridObserver(
             .distinctUntilChanged()
             .collectLatest { snap ->
                 if (!snap.hasLayout) return@collectLatest
-                if (activeInlineVideoId != null && !snap.isActiveStillVisible) {
+                if (inlinePlayback.activeVideoId.value != null && !snap.isActiveStillVisible) {
                     inlinePlayback.onCandidateChanged(null)
                 }
                 if (!snap.isScrolling) {
@@ -870,7 +885,12 @@ private fun InlineScrollGridObserver(
                         inlinePlayback.onCandidateChanged(null)
                     } else if (candidateId != inlinePlayback.activeVideoId.value) {
                         delay(420L)
-                        inlinePlayback.onCandidateChanged(videoByIdProvider()[candidateId])
+                        if (
+                            inlinePlayback.isAllowed.value &&
+                            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        ) {
+                            inlinePlayback.onCandidateChanged(videoByIdProvider()[candidateId])
+                        }
                     }
                 }
             }
@@ -962,9 +982,21 @@ fun VideoItemRow(
     val isFirstFrameRendered = if (inlinePlayback != null) {
         inlinePlayback.isFirstFrameRendered.collectAsStateWithLifecycle().value
     } else false
+    val isInlinePlaying = if (inlinePlayback != null) {
+        inlinePlayback.isPlaying.collectAsStateWithLifecycle().value
+    } else false
     val isInlineMuted = if (inlinePlayback != null) {
         inlinePlayback.isMuted.collectAsStateWithLifecycle().value
     } else true
+    val hasInlineSubtitles = if (inlinePlayback != null) {
+        inlinePlayback.hasSubtitles.collectAsStateWithLifecycle().value
+    } else false
+    val isInlineSubtitlesEnabled = if (inlinePlayback != null) {
+        inlinePlayback.isSubtitlesEnabled.collectAsStateWithLifecycle().value
+    } else false
+    val inlineSubtitleText = if (inlinePlayback != null) {
+        inlinePlayback.activeSubtitleText.collectAsStateWithLifecycle().value
+    } else null
     val inlineProgress = if (inlinePlayback != null) {
         inlinePlayback.progress.collectAsStateWithLifecycle().value
     } else 0f
@@ -1018,12 +1050,11 @@ fun VideoItemRow(
             )
 
             if (isInlineActive) {
-                val activePlayer = remember(inlinePlayback, video.id) {
-                    inlinePlayback.playerProvider()
-                }
+                val activePlayer = inlinePlayback.playerProvider()
                 if (activePlayer != null) {
                     InlineVideoPlayerView(
                         player = activePlayer,
+                        keepScreenOn = isInlinePlaying,
                         modifier = Modifier
                             .matchParentSize()
                             .graphicsLayer { alpha = inlineVideoAlpha }
@@ -1044,31 +1075,138 @@ fun VideoItemRow(
                     )
             )
 
-            // Flat Mute / Unmute Action Button during active inline playback
+            // Inline Subtitle Caption Overlay (positioned cleanly near the progress bar)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isInlineActive && isFirstFrameRendered && isInlineSubtitlesEnabled && !inlineSubtitleText.isNullOrBlank(),
+                enter = fadeIn(animationSpec = tween(120)),
+                exit = fadeOut(animationSpec = tween(120)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 22.dp)
+            ) {
+                val caption = inlineSubtitleText
+                if (!caption.isNullOrBlank()) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(4.dp),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp
+                    ) {
+                        Text(
+                            text = caption,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            // When subtitles are enabled, place the live timestamp at TopStart so captions
+            // can sit snugly above the progress bar without overlapping the timestamp pill.
+            if (isInlineActive && isFirstFrameRendered && isInlineSubtitlesEnabled) {
+                val effectiveDurationMs = if (inlineDurationMs > 0L) {
+                    inlineDurationMs
+                } else {
+                    video.duration.coerceAtLeast(0L) * 1_000L
+                }
+                val totalDurationSec = effectiveDurationMs / 1_000L
+                if (totalDurationSec > 0L) {
+                    val displayPositionSec = inlinePositionMs.coerceAtLeast(0L) / 1_000L
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.68f),
+                        shape = RoundedCornerShape(4.dp),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 10.dp, start = 10.dp)
+                    ) {
+                        Text(
+                            text = "${VideoUtils.formatDuration(displayPositionSec)} / ${VideoUtils.formatDuration(totalDurationSec)}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            // Flat Subtitles & Mute Action Buttons during active inline playback
             if (isInlineActive && isFirstFrameRendered) {
-                Surface(
-                    onClick = { inlinePlayback.onToggleMute() },
-                    color = Color.Black.copy(alpha = 0.68f),
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(4.dp),
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 10.dp, end = if (isDownloaded) 44.dp else 10.dp)
-                        .size(32.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isInlineMuted) {
-                                Icons.AutoMirrored.Filled.VolumeOff
+                    if (hasInlineSubtitles) {
+                        Surface(
+                            onClick = { inlinePlayback.onToggleSubtitles() },
+                            color = if (isInlineSubtitlesEnabled) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
                             } else {
-                                Icons.AutoMirrored.Filled.VolumeUp
+                                Color.Black.copy(alpha = 0.68f)
                             },
-                            contentDescription = if (isInlineMuted) "Unmute video" else "Mute video",
-                            modifier = Modifier.size(18.dp),
-                            tint = Color.White
-                        )
+                            contentColor = if (isInlineSubtitlesEnabled) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                Color.White
+                            },
+                            shape = RoundedCornerShape(4.dp),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isInlineSubtitlesEnabled) {
+                                        Icons.Default.ClosedCaption
+                                    } else {
+                                        Icons.Default.ClosedCaptionDisabled
+                                    },
+                                    contentDescription = if (isInlineSubtitlesEnabled) {
+                                        "Disable subtitles"
+                                    } else {
+                                        "Enable subtitles"
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = { inlinePlayback.onToggleMute() },
+                        color = Color.Black.copy(alpha = 0.68f),
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(4.dp),
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isInlineMuted) {
+                                    Icons.AutoMirrored.Filled.VolumeOff
+                                } else {
+                                    Icons.AutoMirrored.Filled.VolumeUp
+                                },
+                                contentDescription = if (isInlineMuted) "Unmute video" else "Mute video",
+                                modifier = Modifier.size(18.dp),
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -1121,6 +1259,7 @@ fun VideoItemRow(
                     positionMs = inlinePositionMs,
                     durationMs = inlineDurationMs,
                     fallbackDurationSec = video.duration,
+                    showBottomTimestamp = !isInlineSubtitlesEnabled,
                     onSeekToFraction = inlinePlayback.onSeekToFraction,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1361,6 +1500,7 @@ private fun InlineInteractiveSeekBar(
     positionMs: Long,
     durationMs: Long,
     fallbackDurationSec: Long,
+    showBottomTimestamp: Boolean = true,
     onSeekToFraction: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1405,7 +1545,7 @@ private fun InlineInteractiveSeekBar(
     Column(
         modifier = modifier.fillMaxWidth()
     ) {
-        if (totalDurationSec > 0L) {
+        if (totalDurationSec > 0L && (showBottomTimestamp || isScrubbing)) {
             Surface(
                 color = Color.Black.copy(alpha = if (isScrubbing) 0.84f else 0.68f),
                 shape = RoundedCornerShape(4.dp),

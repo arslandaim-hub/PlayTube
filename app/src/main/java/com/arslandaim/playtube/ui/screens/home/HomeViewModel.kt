@@ -91,10 +91,13 @@ class HomeViewModel @Inject constructor(
 
     val isInlinePlaybackAllowed: StateFlow<Boolean> = combine(
         preferencesManager.isInlinePlaybackEnabled,
-        miniPlayerManager.visibilityState
-    ) { inlineEnabled, miniVisibility ->
-        inlineEnabled && miniVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Hidden
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+        miniPlayerManager.visibilityState,
+        inlineFeedPlayerManager.isForegroundEligible
+    ) { inlineEnabled, miniVisibility, foregroundEligible ->
+        inlineEnabled &&
+            foregroundEligible &&
+            miniVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Hidden
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private var trendingFetchJob: Job? = null
     private var shortsShelfJob: Job? = null
@@ -646,8 +649,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun setInlineHostResumed(resumed: Boolean) {
+        inlineFeedPlayerManager.setHostResumed(resumed)
+    }
+
     fun toggleInlineMute() {
         inlineFeedPlayerManager.toggleMute()
+    }
+
+    fun toggleInlineSubtitles() {
+        inlineFeedPlayerManager.toggleSubtitles()
     }
 
     fun seekInlineToFraction(fraction: Float) {
@@ -667,7 +678,7 @@ class HomeViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        inlineFeedPlayerManager.stopInlinePlayback()
+        inlineFeedPlayerManager.setHostResumed(false)
         super.onCleared()
     }
 }
