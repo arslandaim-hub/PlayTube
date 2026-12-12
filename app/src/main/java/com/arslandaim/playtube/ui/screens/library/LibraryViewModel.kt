@@ -49,9 +49,12 @@ class LibraryViewModel @Inject constructor(
     private val syncSubscriptionMetadataUseCase: SyncSubscriptionMetadataUseCase,
     private val playlistFavoriteDao: PlaylistFavoriteDao,
     private val libraryRepository: com.arslandaim.playtube.domain.repository.LibraryRepository,
+    private val videoRepository: com.arslandaim.playtube.domain.repository.VideoRepository,
     private val preferencesManager: com.arslandaim.playtube.data.local.PreferencesManager,
     private val notificationWorkScheduler: com.arslandaim.playtube.workers.NotificationWorkScheduler
 ) : ViewModel() {
+
+    private val attemptedFavoriteEnrichmentIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     val downloads: StateFlow<List<DownloadEntity>> = getDownloadsUseCase()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -67,8 +70,30 @@ class LibraryViewModel @Inject constructor(
     val history: StateFlow<List<HistoryEntity>> = getHistoryUseCase()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val favorites: StateFlow<List<FavoriteEntity>> = getFavoritesUseCase()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val favorites: StateFlow<List<FavoriteEntity>> = combine(
+        getFavoritesUseCase(),
+        history
+    ) { favs, historyList ->
+        val historyDurationById = HashMap<String, Long>(historyList.size)
+        for (item in historyList) {
+            if (item.durationMs > 0L) {
+                historyDurationById[item.videoId] = item.durationMs / 1000L
+            }
+        }
+        favs.map { fav ->
+            if (fav.duration <= 0L) {
+                val fallbackDuration = historyDurationById[fav.videoId]
+                    ?: videoRepository.getCachedVideoDuration(fav.videoId)
+                if (fallbackDuration != null && fallbackDuration > 0L) {
+                    fav.copy(duration = fallbackDuration)
+                } else {
+                    fav
+                }
+            } else {
+                fav
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val subscriptions: StateFlow<List<SubscriptionEntity>> = getSubscriptionsUseCase()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -135,6 +160,60 @@ class LibraryViewModel @Inject constructor(
 
     init {
         syncSubscriptions()
+        enrichLegacyFavoriteMetadata()
+    }
+
+    private fun enrichLegacyFavoriteMetadata() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val semaphore = kotlinx.coroutines.sync.Semaphore(3)
+            getFavoritesUseCase().collect { favs ->
+                val pending = favs
+                    .filter { fav ->
+                        (fav.duration <= 0L || fav.viewCount <= 0L || fav.uploadDate.isNullOrBlank()) &&
+                            !attemptedFavoriteEnrichmentIds.contains(fav.videoId)
+                    }
+                    .take(25)
+                    .filter { attemptedFavoriteEnrichmentIds.add(it.videoId) }
+
+                if (pending.isEmpty()) return@collect
+
+                kotlinx.coroutines.coroutineScope {
+                    pending.forEach { fav ->
+                        launch {
+                            semaphore.acquire()
+                            try {
+                                val bundle = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                                    videoRepository.getCachedStreamBundle(fav.videoId)
+                                        ?: videoRepository.getStreamBundle(fav.videoId)
+                                } ?: return@launch
+
+                                val resolvedDuration = if (fav.duration > 0L) fav.duration else (bundle.durationMs / 1000L).coerceAtLeast(0L)
+                                val resolvedViewCount = if (fav.viewCount > 0L) fav.viewCount else bundle.viewCount.coerceAtLeast(0L)
+                                val resolvedUploadDate = fav.uploadDate?.takeIf { it.isNotBlank() } ?: bundle.uploadDate?.takeIf { it.isNotBlank() }
+
+                                if (resolvedDuration != fav.duration ||
+                                    resolvedViewCount != fav.viewCount ||
+                                    resolvedUploadDate != fav.uploadDate
+                                ) {
+                                    libraryRepository.updateFavoriteMetadata(
+                                        videoId = fav.videoId,
+                                        duration = resolvedDuration,
+                                        viewCount = resolvedViewCount,
+                                        uploadDate = resolvedUploadDate
+                                    )
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                // Best-effort metadata backfill for previously liked videos
+                            } finally {
+                                semaphore.release()
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun syncSubscriptions() {

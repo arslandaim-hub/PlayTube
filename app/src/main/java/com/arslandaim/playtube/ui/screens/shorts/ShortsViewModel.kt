@@ -919,7 +919,10 @@ class ShortsViewModel @Inject constructor(
                     videoId = video.id,
                     title = enriched.title,
                     thumbnailUrl = enriched.thumbnailUrl,
-                    uploaderName = enriched.uploaderName
+                    uploaderName = enriched.uploaderName,
+                    duration = enriched.duration,
+                    viewCount = enriched.viewCount,
+                    uploadDate = enriched.uploadDate
                 ),
                 recordForRecommendations = false
             )

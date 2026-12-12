@@ -47,15 +47,16 @@ class SubscriptionsFeedViewModel @Inject constructor(
 
     companion object {
         private var lastSyncTimeMs: Long = 0L
-        private var lastSyncedSubCount: Int = 0
+        private var lastSyncedChannelIds: Set<String> = emptySet()
         private const val SYNC_TTL_MS = 15 * 60 * 1000L // 15 minutes
+        private const val PER_CHANNEL_SYNC_TIMEOUT_MS = 4_000L
         private const val DURATION_ENRICHMENT_WAVE_SIZE = 6
         private const val DURATION_ENRICHMENT_MAX_CHANNELS = 60
         private const val DURATION_ENRICHMENT_CHANNEL_TIMEOUT_MS = 6_000L
 
         internal fun resetSyncStateForTests() {
             lastSyncTimeMs = 0L
-            lastSyncedSubCount = 0
+            lastSyncedChannelIds = emptySet()
         }
     }
 
@@ -92,11 +93,31 @@ class SubscriptionsFeedViewModel @Inject constructor(
         val progress = args[4] as Float
         val history = args[5] as List<HistoryEntity>
 
+        val avatarByChannelId = HashMap<String, String>(subs.size)
+        for (sub in subs) {
+            val thumb = sub.thumbnailUrl
+            if (!thumb.isNullOrBlank()) {
+                avatarByChannelId[sub.channelId] = thumb
+            }
+        }
+        val hydratedVideos = activeFeed.videos
+            .distinctBy { it.id }
+            .map { video ->
+                if (video.uploaderThumbnailUrl.isNullOrBlank()) {
+                    val cid = extractChannelIdFromVideo(video)
+                    val subAvatar = cid?.let { avatarByChannelId[it] }
+                    if (subAvatar != null) video.copy(uploaderThumbnailUrl = subAvatar) else video
+                } else {
+                    video
+                }
+            }
+            .applyHistory(history)
+
         SubscriptionsFeedUIState(
             selectedChannelId = selectedId,
             subscriptions = subs,
             activeFeed = activeFeed.copy(
-                videos = activeFeed.videos.distinctBy { it.id }.applyHistory(history)
+                videos = hydratedVideos
             ),
             isThoroughSearching = isSearching,
             thoroughSearchProgress = progress
@@ -122,13 +143,15 @@ class SubscriptionsFeedViewModel @Inject constructor(
 
     // Independent Job Management
     private var thoroughSearchJob: Job? = null
+    private var inFlightChannelIds: Set<String>? = null
     private var durationEnrichmentJob: Job? = null
     private var channelFetchJob: Job? = null
     private var fetchedChannelsIndex = 0
     private val CHUNK_SIZE = 10
 
-    private fun isSyncNeeded(subCount: Int): Boolean {
-        if (subCount != lastSyncedSubCount) return true
+    private fun isSyncNeeded(channelIds: Set<String>): Boolean {
+        if (channelIds.isEmpty()) return false
+        if (channelIds != lastSyncedChannelIds) return true
         return System.currentTimeMillis() - lastSyncTimeMs > SYNC_TTL_MS
     }
 
@@ -136,8 +159,16 @@ class SubscriptionsFeedViewModel @Inject constructor(
         viewModelScope.launch {
             libraryRepository.getSubscriptions().collect { subs ->
                 _subscriptions.value = subs
-                
-                if (isSyncNeeded(subs.size) && subs.isNotEmpty() && _selectedChannelId.value == null) {
+
+                val currentIds = subs.mapTo(HashSet(subs.size)) { it.channelId }
+                if (currentIds.isEmpty() || _selectedChannelId.value != null) return@collect
+
+                // Ignore metadata-only Room emissions (avatars, names, subscriber counts, notifications)
+                // when a single sync pass for this exact channel set is already running.
+                if (thoroughSearchJob?.isActive == true && inFlightChannelIds == currentIds) {
+                    return@collect
+                }
+                if (isSyncNeeded(currentIds)) {
                     runThoroughSearch(subs)
                 }
             }
@@ -229,7 +260,8 @@ class SubscriptionsFeedViewModel @Inject constructor(
             if (_isThoroughSearching.value && thoroughSearchJob?.isActive == true) return
             
             val subs = _subscriptions.value
-            if (isSyncNeeded(subs.size) && subs.isNotEmpty()) {
+            val currentIds = subs.mapTo(HashSet(subs.size)) { it.channelId }
+            if (isSyncNeeded(currentIds)) {
                 runThoroughSearch(subs)
             } else if (_allFeedState.value.videos.isEmpty() && subs.isNotEmpty()) {
                 runThoroughSearch(subs, force = true)
@@ -249,15 +281,20 @@ class SubscriptionsFeedViewModel @Inject constructor(
     }
 
     private fun runThoroughSearch(allSubscriptions: List<SubscriptionEntity>, force: Boolean = false) {
-        if (!force && !isSyncNeeded(allSubscriptions.size) && _allFeedState.value.videos.isNotEmpty()) return
+        if (allSubscriptions.isEmpty()) return
+        val targetIds = allSubscriptions.mapTo(HashSet(allSubscriptions.size)) { it.channelId }
+
+        if (!force && thoroughSearchJob?.isActive == true && inFlightChannelIds == targetIds) return
+        if (!force && !isSyncNeeded(targetIds) && _allFeedState.value.videos.isNotEmpty()) return
 
         thoroughSearchJob?.cancel()
+        inFlightChannelIds = targetIds
         thoroughSearchJob = viewModelScope.launch {
             _isThoroughSearching.value = true
             _thoroughSearchProgress.value = 0f
 
             try {
-                val limit = allSubscriptions.take(if (force) 100 else 1000)
+                val limit = allSubscriptions.take(1000)
                 val semaphore = Semaphore(12)
                 val completedCount = AtomicInteger(0)
 
@@ -266,25 +303,29 @@ class SubscriptionsFeedViewModel @Inject constructor(
                         async(Dispatchers.IO) {
                             semaphore.withPermit {
                                 try {
-                                    val rssVideos = channelRssParser.fetchChannelFeed(sub.channelId)
-                                    val result = if (rssVideos.isNotEmpty()) {
-                                        rssVideos.take(10).map { video ->
-                                            val cachedDur = if (video.duration <= 0L && !video.isLive) {
-                                                videoRepository.getCachedVideoDuration(video.id)
-                                            } else null
-                                            video.copy(
-                                                duration = if (cachedDur != null && cachedDur > 0L) cachedDur else video.duration,
-                                                uploaderThumbnailUrl = video.uploaderThumbnailUrl ?: sub.thumbnailUrl
-                                            )
+                                    withTimeoutOrNull(PER_CHANNEL_SYNC_TIMEOUT_MS) {
+                                        val rssVideos = channelRssParser.fetchChannelFeed(sub.channelId)
+                                        if (rssVideos.isNotEmpty()) {
+                                            rssVideos.take(10).map { video ->
+                                                val cachedDur = if (video.duration <= 0L && !video.isLive) {
+                                                    videoRepository.getCachedVideoDuration(video.id)
+                                                } else null
+                                                video.copy(
+                                                    duration = if (cachedDur != null && cachedDur > 0L) cachedDur else video.duration,
+                                                    uploaderThumbnailUrl = video.uploaderThumbnailUrl ?: sub.thumbnailUrl
+                                                )
+                                            }
+                                        } else {
+                                            videoRepository.getChannelDetails(sub.channelId).videos.take(10)
                                         }
-                                    } else {
-                                        videoRepository.getChannelDetails(sub.channelId).videos.take(10)
-                                    }
+                                    }.orEmpty()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    emptyList()
+                                } finally {
                                     val current = completedCount.incrementAndGet()
                                     _thoroughSearchProgress.value = (current.toFloat() / limit.size).coerceAtMost(1f)
-                                    result
-                                } catch (e: Exception) {
-                                    emptyList()
                                 }
                             }
                         }
@@ -304,16 +345,20 @@ class SubscriptionsFeedViewModel @Inject constructor(
                             fresh
                         }
                     }
-                    val updated = (mergedFresh + state.videos)
+                    val retainedExisting = state.videos.filter { existing ->
+                        val cid = extractChannelIdFromVideo(existing)
+                        cid == null || cid in targetIds
+                    }
+                    val updated = (mergedFresh + retainedExisting)
                         .distinctBy { it.id }
                         .sortedByDescending { it.rawUploadDate ?: 0L }
 
-                    state.copy(videos = updated.take(1000))
+                    state.copy(videos = updated.take(1000), error = null)
                 }
 
                 libraryRepository.updateCachedFeed("subs_all", _allFeedState.value.videos)
                 lastSyncTimeMs = System.currentTimeMillis()
-                lastSyncedSubCount = allSubscriptions.size
+                lastSyncedChannelIds = targetIds
                 _isThoroughSearching.value = false
                 fetchedChannelsIndex = limit.size
                 enrichMissingDurations(_allFeedState.value.videos)
@@ -324,6 +369,10 @@ class SubscriptionsFeedViewModel @Inject constructor(
                 _isThoroughSearching.value = false
                 _snackbarMessage.emit("Failed to sync subscriptions: ${PlayTubeError.fromThrowable(e).getMessage()}")
                 _allFeedState.update { it.copy(error = PlayTubeError.fromThrowable(e)) }
+            } finally {
+                if (inFlightChannelIds == targetIds) {
+                    inFlightChannelIds = null
+                }
             }
         }
     }
@@ -519,12 +568,16 @@ class SubscriptionsFeedViewModel @Inject constructor(
         viewModelScope.launch {
             val isFavorite = libraryRepository.isFavorite(video.id).first()
             toggleFavoriteUseCase(
-                FavoriteEntity(
+                favorite = FavoriteEntity(
                     videoId = video.id,
                     title = video.title,
                     thumbnailUrl = video.thumbnailUrl,
-                    uploaderName = video.uploaderName
-                )
+                    uploaderName = video.uploaderName,
+                    duration = video.duration,
+                    viewCount = video.viewCount,
+                    uploadDate = video.uploadDate
+                ),
+                uploaderUrl = video.uploaderUrl
             )
             _snackbarMessage.emit(if (isFavorite) "Removed from Liked Videos" else "Added to Liked Videos")
         }

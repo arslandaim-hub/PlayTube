@@ -618,7 +618,10 @@ class HomeViewModel @Inject constructor(
                     videoId = video.id,
                     title = video.title,
                     thumbnailUrl = video.thumbnailUrl,
-                    uploaderName = video.uploaderName
+                    uploaderName = video.uploaderName,
+                    duration = video.duration,
+                    viewCount = video.viewCount,
+                    uploadDate = video.uploadDate
                 ),
                 uploaderUrl = video.uploaderUrl
             )

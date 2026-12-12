@@ -288,6 +288,58 @@ private fun SubscriptionFeedContent(
                                 actionText = if (state.subscriptions.isEmpty()) "Explore Content" else stringResource(R.string.retry),
                                 onActionClick = onRefresh
                             )
+                        } else if (state.isThoroughSearching && activeFeed.videos.isEmpty()) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (state.subscriptions.isNotEmpty()) {
+                                    SubscriptionFilterBar(
+                                        subscriptions = state.subscriptions,
+                                        selectedChannelId = state.selectedChannelId,
+                                        onChannelSelected = onChannelSelected,
+                                        onViewAllClick = onNavigateToSubscriptionsList,
+                                        listState = bubbleListState
+                                    )
+                                    val selectedSub = remember(state.selectedChannelId, state.subscriptions) {
+                                        state.selectedChannelId?.let { id ->
+                                            state.subscriptions.find { it.channelId == id }
+                                        }
+                                    }
+                                    SubscriptionNotificationsStrip(
+                                        subscriptions = state.subscriptions,
+                                        selectedSubscription = selectedSub,
+                                        isGlobalNotificationsEnabled = isNotificationsEnabled,
+                                        onGlobalToggle = { enabled ->
+                                            if (enabled) {
+                                                runWithNotificationPermission { onSetNotificationsEnabled(true) }
+                                            } else {
+                                                onSetNotificationsEnabled(false)
+                                            }
+                                        },
+                                        onChannelToggle = { sub ->
+                                            if (!sub.notificationsEnabled || !isNotificationsEnabled) {
+                                                runWithNotificationPermission { onToggleChannelNotifications(sub) }
+                                            } else {
+                                                onToggleChannelNotifications(sub)
+                                            }
+                                        },
+                                        onVisitChannel = onChannelClick
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { state.thoroughSearchProgress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(2.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = Color.Transparent
+                                )
+                                Text(
+                                    text = "Updating feed... ${(state.thoroughSearchProgress * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                                )
+                                com.arslandaim.playtube.ui.components.VideoListSkeleton()
+                            }
                         } else if (isReady || state.isThoroughSearching || activeFeed.videos.isNotEmpty()) {
                             VideoList(
                                 videos = activeFeed.videos,

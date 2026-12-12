@@ -858,6 +858,18 @@ class PlayerViewModel @Inject constructor(
     fun toggleFavorite(video: VideoItem? = null) {
         val target = video ?: currentVideoItem ?: return
         val activeBundle = if (video == null || video.id == currentVideoId) currentBundle else null
+        val resolvedDuration = if (activeBundle != null && activeBundle.durationMs > 0L) {
+            activeBundle.durationMs / 1000L
+        } else {
+            target.duration
+        }
+        val resolvedViewCount = if (activeBundle != null && activeBundle.viewCount > 0L) {
+            activeBundle.viewCount
+        } else {
+            target.viewCount
+        }
+        val resolvedUploadDate = activeBundle?.uploadDate?.takeIf { it.isNotBlank() } ?: target.uploadDate
+
         viewModelScope.launch {
             val isFav = libraryRepository.isFavorite(target.id).first()
             toggleFavoriteUseCase(
@@ -865,7 +877,10 @@ class PlayerViewModel @Inject constructor(
                     videoId = target.id,
                     title = target.title,
                     thumbnailUrl = target.thumbnailUrl,
-                    uploaderName = target.uploaderName
+                    uploaderName = target.uploaderName,
+                    duration = resolvedDuration,
+                    viewCount = resolvedViewCount,
+                    uploadDate = resolvedUploadDate
                 ),
                 uploaderUrl = activeBundle?.uploaderUrl ?: target.uploaderUrl,
                 category = activeBundle?.category,

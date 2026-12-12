@@ -28,6 +28,9 @@ interface FavoriteDao {
     @Query("SELECT * FROM favorites ORDER BY timestamp DESC")
     suspend fun getAllFavoritesStatic(): List<FavoriteEntity>
 
+    @Query("UPDATE favorites SET duration = :duration, viewCount = :viewCount, uploadDate = :uploadDate WHERE videoId = :videoId")
+    suspend fun updateMetadata(videoId: String, duration: Long, viewCount: Long, uploadDate: String?)
+
     @Query("DELETE FROM favorites")
     fun clearFavorites()
 

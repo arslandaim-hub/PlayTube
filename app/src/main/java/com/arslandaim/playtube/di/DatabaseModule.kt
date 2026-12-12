@@ -40,7 +40,7 @@ object DatabaseModule {
             db.execSQL("CREATE TABLE IF NOT EXISTS `downloads` (`videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `uploaderName` TEXT NOT NULL, `filePath` TEXT NOT NULL, `totalSize` INTEGER NOT NULL, `downloadedSize` INTEGER NOT NULL, `status` TEXT NOT NULL, `quality` TEXT, `format` TEXT, `videoUrl` TEXT, `audioUrl` TEXT, `playlistId` TEXT, `playlistTitle` TEXT, `subtitlePath` TEXT, `subtitleLanguage` TEXT, PRIMARY KEY(`videoId`))")
             db.execSQL("CREATE TABLE IF NOT EXISTS `history` (`videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `uploaderName` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `progressMs` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_history_timestamp` ON `history` (`timestamp`)")
-            db.execSQL("CREATE TABLE IF NOT EXISTS `favorites` (`videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `uploaderName` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `favorites` (`videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnailUrl` TEXT NOT NULL, `uploaderName` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `duration` INTEGER NOT NULL DEFAULT 0, `viewCount` INTEGER NOT NULL DEFAULT 0, `uploadDate` TEXT, PRIMARY KEY(`videoId`))")
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_favorites_timestamp` ON `favorites` (`timestamp`)")
             db.execSQL("CREATE TABLE IF NOT EXISTS `subscriptions` (`channelId` TEXT NOT NULL, `name` TEXT NOT NULL, `thumbnailUrl` TEXT, `subscriberCount` INTEGER, `notificationsEnabled` INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(`channelId`))")
             db.execSQL("CREATE TABLE IF NOT EXISTS `search_history` (`query` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, PRIMARY KEY(`query`))")
@@ -115,19 +115,42 @@ object DatabaseModule {
             }
         }
 
+        val migration20To21 = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                try {
+                    db.execSQL("ALTER TABLE `favorites` ADD COLUMN `duration` INTEGER NOT NULL DEFAULT 0")
+                } catch (_: Exception) { }
+                try {
+                    db.execSQL("ALTER TABLE `favorites` ADD COLUMN `viewCount` INTEGER NOT NULL DEFAULT 0")
+                } catch (_: Exception) { }
+                try {
+                    db.execSQL("ALTER TABLE `favorites` ADD COLUMN `uploadDate` TEXT")
+                } catch (_: Exception) { }
+            }
+        }
+
         val legacyMigrations = (1..14).map { startVersion ->
-            object : Migration(startVersion, 20) {
+            object : Migration(startVersion, 21) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     createAllTablesIfNotExists(db)
                     try {
                         db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `notificationsEnabled` INTEGER NOT NULL DEFAULT 1")
+                    } catch (_: Exception) { }
+                    try {
+                        db.execSQL("ALTER TABLE `favorites` ADD COLUMN `duration` INTEGER NOT NULL DEFAULT 0")
+                    } catch (_: Exception) { }
+                    try {
+                        db.execSQL("ALTER TABLE `favorites` ADD COLUMN `viewCount` INTEGER NOT NULL DEFAULT 0")
+                    } catch (_: Exception) { }
+                    try {
+                        db.execSQL("ALTER TABLE `favorites` ADD COLUMN `uploadDate` TEXT")
                     } catch (_: Exception) { }
                     db.execSQL("DROP INDEX IF EXISTS `index_shorts_history_timestamp`")
                     db.execSQL("DROP TABLE IF EXISTS `shorts_history`")
                 }
             } as Migration
         }
-        val allMigrations = (legacyMigrations + migration15To16 + migration16To17 + migration17To18 + migration18To19 + migration19To20).toTypedArray()
+        val allMigrations = (legacyMigrations + migration15To16 + migration16To17 + migration17To18 + migration18To19 + migration19To20 + migration20To21).toTypedArray()
 
         return Room.databaseBuilder(
             context,

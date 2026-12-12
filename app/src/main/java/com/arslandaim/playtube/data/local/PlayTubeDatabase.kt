@@ -30,7 +30,7 @@ import androidx.room.TypeConverters
         RelatedGraphEntity::class,
         ChannelAffinityEntity::class
     ],
-    version = 20
+    version = 21
 )
 @TypeConverters(Converters::class)
 abstract class PlayTubeDatabase : RoomDatabase() {

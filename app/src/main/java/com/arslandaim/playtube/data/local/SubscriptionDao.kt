@@ -43,6 +43,18 @@ interface SubscriptionDao {
     @Query("UPDATE subscriptions SET name = :name, thumbnailUrl = :thumbnailUrl, subscriberCount = :subscriberCount WHERE channelId = :channelId")
     suspend fun updateMetadata(channelId: String, name: String, thumbnailUrl: String?, subscriberCount: Long?)
 
+    @Transaction
+    suspend fun updateMetadataBatch(updates: List<SubscriptionMetadataUpdate>) {
+        for (update in updates) {
+            updateMetadata(
+                channelId = update.channelId,
+                name = update.name,
+                thumbnailUrl = update.thumbnailUrl,
+                subscriberCount = update.subscriberCount
+            )
+        }
+    }
+
     @Query("UPDATE subscriptions SET name = :name WHERE channelId = :channelId")
     fun updateNameSync(channelId: String, name: String)
 
@@ -55,3 +67,10 @@ interface SubscriptionDao {
     @Delete
     suspend fun deleteSubscription(subscription: SubscriptionEntity)
 }
+
+data class SubscriptionMetadataUpdate(
+    val channelId: String,
+    val name: String,
+    val thumbnailUrl: String?,
+    val subscriberCount: Long?
+)

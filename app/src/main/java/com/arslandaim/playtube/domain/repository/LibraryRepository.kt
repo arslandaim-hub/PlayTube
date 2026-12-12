@@ -30,6 +30,7 @@ interface LibraryRepository {
     fun isFavorite(videoId: String): Flow<Boolean>
     suspend fun addToFavorites(favorite: FavoriteEntity)
     suspend fun removeFromFavorites(favorite: FavoriteEntity)
+    suspend fun updateFavoriteMetadata(videoId: String, duration: Long, viewCount: Long, uploadDate: String?) {}
 
     // Playlist Favorites
     fun getPlaylistFavorites(): Flow<List<PlaylistFavoriteEntity>>
@@ -47,6 +48,11 @@ interface LibraryRepository {
     suspend fun setChannelNotificationsEnabled(channelId: String, enabled: Boolean) {}
     suspend fun setAllChannelNotificationsEnabled(enabled: Boolean) {}
     suspend fun updateSubscriptionMetadata(channelId: String, name: String, thumbnailUrl: String?, subscriberCount: Long?) {}
+    suspend fun updateSubscriptionMetadataBatch(updates: List<com.arslandaim.playtube.data.local.SubscriptionMetadataUpdate>) {
+        for (update in updates) {
+            updateSubscriptionMetadata(update.channelId, update.name, update.thumbnailUrl, update.subscriberCount)
+        }
+    }
 
     // Search History
     fun getSearchHistory(): Flow<List<SearchHistoryEntity>>

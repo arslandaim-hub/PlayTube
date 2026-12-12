@@ -58,7 +58,7 @@ class SyncSubscriptionMetadataUseCase @Inject constructor(
             val batches = pending.chunked(BATCH_SIZE)
 
             batches.forEachIndexed { batchIndex, batch ->
-                coroutineScope {
+                val resolvedUpdates = coroutineScope {
                     batch.map { sub ->
                         async(Dispatchers.IO) {
                             semaphore.withPermit {
@@ -66,7 +66,7 @@ class SyncSubscriptionMetadataUseCase @Inject constructor(
                                     // Lightweight getChannelInfo (1 request) instead of full getChannelDetails (3+ requests)
                                     val details = withTimeoutOrNull(PER_CHANNEL_TIMEOUT_MS) {
                                         videoRepository.getChannelInfo(sub.channelId)
-                                    } ?: return@withPermit
+                                    } ?: return@withPermit null
 
                                     val resolvedName = details.name
                                         .takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
@@ -75,7 +75,7 @@ class SyncSubscriptionMetadataUseCase @Inject constructor(
                                     // Store non-null subscriberCount (even -1L for hidden counts) to avoid endless re-sync loops
                                     val resolvedSubCount = details.subscriberCount
 
-                                    libraryRepository.updateSubscriptionMetadata(
+                                    com.arslandaim.playtube.data.local.SubscriptionMetadataUpdate(
                                         channelId = sub.channelId,
                                         name = resolvedName,
                                         thumbnailUrl = resolvedAvatar,
@@ -85,10 +85,15 @@ class SyncSubscriptionMetadataUseCase @Inject constructor(
                                     throw e
                                 } catch (e: Exception) {
                                     PTLog.w(TAG, "Skipped metadata sync for ${sub.channelId}: ${e.message}")
+                                    null
                                 }
                             }
                         }
-                    }.awaitAll()
+                    }.awaitAll().filterNotNull()
+                }
+
+                if (resolvedUpdates.isNotEmpty()) {
+                    libraryRepository.updateSubscriptionMetadataBatch(resolvedUpdates)
                 }
 
                 if (batchIndex < batches.lastIndex) {

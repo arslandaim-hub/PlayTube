@@ -195,12 +195,16 @@ class PlaylistViewModel @Inject constructor(
     fun toggleVideoFavorite(video: VideoItem) {
         viewModelScope.launch {
             toggleFavoriteUseCase(
-                com.arslandaim.playtube.data.local.FavoriteEntity(
+                favorite = com.arslandaim.playtube.data.local.FavoriteEntity(
                     videoId = video.id,
                     title = video.title,
                     thumbnailUrl = video.thumbnailUrl,
-                    uploaderName = video.uploaderName
-                )
+                    uploaderName = video.uploaderName,
+                    duration = video.duration,
+                    viewCount = video.viewCount,
+                    uploadDate = video.uploadDate
+                ),
+                uploaderUrl = video.uploaderUrl
             )
             val isFav = libraryRepository.isFavorite(video.id).first()
             _snackbarMessage.emit(if (isFav) "Added to Liked Videos" else "Removed from Liked Videos")

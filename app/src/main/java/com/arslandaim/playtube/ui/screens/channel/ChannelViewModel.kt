@@ -194,12 +194,16 @@ class ChannelViewModel @Inject constructor(
         viewModelScope.launch {
             val isFavorite = libraryRepository.isFavorite(video.id).first()
             toggleFavoriteUseCase(
-                FavoriteEntity(
+                favorite = FavoriteEntity(
                     videoId = video.id,
                     title = video.title,
                     thumbnailUrl = video.thumbnailUrl,
-                    uploaderName = video.uploaderName
-                )
+                    uploaderName = video.uploaderName,
+                    duration = video.duration,
+                    viewCount = video.viewCount,
+                    uploadDate = video.uploadDate
+                ),
+                uploaderUrl = video.uploaderUrl
             )
             _snackbarMessage.emit(if (isFavorite) "Removed from Liked Videos" else "Added to Liked Videos")
         }

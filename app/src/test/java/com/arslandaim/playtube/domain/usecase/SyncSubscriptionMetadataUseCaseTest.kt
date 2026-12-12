@@ -83,13 +83,17 @@ class SyncSubscriptionMetadataUseCaseTest {
         coVerify(exactly = 0) { videoRepository.getChannelInfo("UC_HIDDEN_SUBS_000000002") }
         coVerify(exactly = 0) { videoRepository.getChannelDetails(any()) }
 
-        // Preserves Imported CSV Title when API returns "Unknown"
+        // Preserves Imported CSV Title when API returns "Unknown" and commits in a single batch write
         coVerify(exactly = 1) {
-            libraryRepository.updateSubscriptionMetadata(
-                channelId = "UC_NEEDS_SYNC_0000000003",
-                name = "Imported CSV Title",
-                thumbnailUrl = "https://img/avatar3.jpg",
-                subscriberCount = 123_456L
+            libraryRepository.updateSubscriptionMetadataBatch(
+                listOf(
+                    com.arslandaim.playtube.data.local.SubscriptionMetadataUpdate(
+                        channelId = "UC_NEEDS_SYNC_0000000003",
+                        name = "Imported CSV Title",
+                        thumbnailUrl = "https://img/avatar3.jpg",
+                        subscriberCount = 123_456L
+                    )
+                )
             )
         }
     }

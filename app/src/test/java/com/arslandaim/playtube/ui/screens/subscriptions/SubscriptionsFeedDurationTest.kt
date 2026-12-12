@@ -231,4 +231,86 @@ class SubscriptionsFeedDurationTest {
         // Since duration was preserved from cached item, no extra duration fetch is required
         coVerify(exactly = 0) { videoRepository.getChannelVideoDurations(any()) }
     }
+
+    @Test
+    fun `metadata-only subscription updates during active sync do not restart feed fetch, preserve chronological order, and hydrate avatars`() = runBlocking {
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        val videoRepository = mockk<VideoRepository>(relaxed = true)
+        val channelRssParser = mockk<ChannelRssParser>()
+
+        val channelASyncStarted = CompletableDeferred<Unit>()
+        val releaseChannelASync = CompletableDeferred<Unit>()
+        val fetchCountA = java.util.concurrent.atomic.AtomicInteger(0)
+        val fetchCountB = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val subsFlow = MutableStateFlow(
+            listOf(
+                SubscriptionEntity(channelIdA, "Google Developers", thumbnailUrl = null, subscriberCount = null),
+                SubscriptionEntity(channelIdB, "MKBHD", thumbnailUrl = null, subscriberCount = null)
+            )
+        )
+        every { libraryRepository.getSubscriptions() } returns subsFlow
+        every { libraryRepository.getCachedFeed("subs_all") } returns flowOf(null)
+        every { videoRepository.getCachedVideoDuration(any()) } returns 300L
+
+        coEvery { channelRssParser.fetchChannelFeed(channelIdA) } coAnswers {
+            fetchCountA.incrementAndGet()
+            channelASyncStarted.complete(Unit)
+            releaseChannelASync.await()
+            listOf(
+                rssVideo("vid_a_old", channelIdA, rawDate = 1_000L, duration = 300L),
+                rssVideo("vid_a_newest", channelIdA, rawDate = 5_000L, duration = 300L)
+            )
+        }
+        coEvery { channelRssParser.fetchChannelFeed(channelIdB) } coAnswers {
+            fetchCountB.incrementAndGet()
+            listOf(
+                rssVideo("vid_b_mid", channelIdB, rawDate = 3_000L, duration = 300L)
+            )
+        }
+
+        val viewModel = createViewModel(libraryRepository, videoRepository, channelRssParser)
+
+        // Wait until the single feed fetch is actively in progress
+        withTimeout(5_000L) { channelASyncStarted.await() }
+
+        // Simulate background SyncSubscriptionMetadataUseCase updating avatars & sub counts in Room
+        subsFlow.value = listOf(
+            SubscriptionEntity(channelIdA, "Google Developers", thumbnailUrl = "https://img/avatarA.jpg", subscriberCount = 1_000_000L),
+            SubscriptionEntity(channelIdB, "MKBHD", thumbnailUrl = null, subscriberCount = null)
+        )
+        subsFlow.value = listOf(
+            SubscriptionEntity(channelIdA, "Google Developers", thumbnailUrl = "https://img/avatarA.jpg", subscriberCount = 1_000_000L),
+            SubscriptionEntity(channelIdB, "MKBHD", thumbnailUrl = "https://img/avatarB.jpg", subscriberCount = 19_000_000L)
+        )
+
+        // Let the single in-flight fetch finish
+        releaseChannelASync.complete(Unit)
+
+        val finalState = withTimeout(5_000L) {
+            viewModel.uiState.first { state ->
+                !state.isThoroughSearching && state.activeFeed.videos.size == 3
+            }
+        }
+
+        // Each channel must have been fetched EXACTLY ONCE (no cancel/restart thrashing)
+        assertEquals(1, fetchCountA.get())
+        assertEquals(1, fetchCountB.get())
+
+        // Videos must appear strictly sorted newest-first
+        assertEquals(
+            listOf("vid_a_newest", "vid_b_mid", "vid_a_old"),
+            finalState.activeFeed.videos.map { it.id }
+        )
+
+        // Late-arriving subscription avatars must hydrate onto feed cards without re-fetching
+        assertEquals(
+            "https://img/avatarA.jpg",
+            finalState.activeFeed.videos.first { it.id == "vid_a_newest" }.uploaderThumbnailUrl
+        )
+        assertEquals(
+            "https://img/avatarB.jpg",
+            finalState.activeFeed.videos.first { it.id == "vid_b_mid" }.uploaderThumbnailUrl
+        )
+    }
 }

@@ -85,6 +85,15 @@ class LibraryRepositoryImpl @Inject constructor(
         favoriteDao.deleteFavorite(favorite)
     }
 
+    override suspend fun updateFavoriteMetadata(
+        videoId: String,
+        duration: Long,
+        viewCount: Long,
+        uploadDate: String?
+    ) {
+        favoriteDao.updateMetadata(videoId, duration, viewCount, uploadDate)
+    }
+
     override fun getPlaylistFavorites(): Flow<List<PlaylistFavoriteEntity>> = 
         playlistFavoriteDao.getAllPlaylistFavorites()
 
@@ -135,6 +144,11 @@ class LibraryRepositoryImpl @Inject constructor(
         subscriberCount: Long?
     ) {
         subscriptionDao.updateMetadata(channelId, name, thumbnailUrl, subscriberCount)
+    }
+
+    override suspend fun updateSubscriptionMetadataBatch(updates: List<SubscriptionMetadataUpdate>) {
+        if (updates.isEmpty()) return
+        subscriptionDao.updateMetadataBatch(updates)
     }
 
     override fun getSearchHistory(): Flow<List<SearchHistoryEntity>> = searchHistoryDao.getAllSearchHistory()

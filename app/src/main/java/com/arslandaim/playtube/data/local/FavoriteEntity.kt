@@ -5,6 +5,7 @@
 */
 package com.arslandaim.playtube.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -20,7 +21,10 @@ data class FavoriteEntity(
     val title: String,
     val thumbnailUrl: String,
     val uploaderName: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "0") val duration: Long = 0L,
+    @ColumnInfo(defaultValue = "0") val viewCount: Long = 0L,
+    val uploadDate: String? = null
 ) {
     fun toVideoItem() = VideoItem(
         id = videoId,
@@ -28,10 +32,10 @@ data class FavoriteEntity(
         thumbnailUrl = thumbnailUrl,
         uploaderName = uploaderName,
         uploaderUrl = null,
-        viewCount = 0,
-        uploadDate = null,
+        viewCount = viewCount,
+        uploadDate = uploadDate,
         rawUploadDate = null,
-        duration = 0,
+        duration = duration,
         isShort = false
     )
 }
