@@ -283,9 +283,6 @@
     <string name="next_short">Next</string>
     <string name="loading_shorts">Loading Shorts...</string>
     <string name="refresh_shorts">Refresh Shorts</string>
-    <string name="settings_pause_shorts_history">Pause Shorts watch history</string>
-    <string name="settings_pause_shorts_history_desc">Stop saving watched Shorts to your Shorts history</string>
-    <string name="settings_resume_shorts_history_desc">Shorts watch history is paused — toggle off to resume</string>
 
     <!-- Distraction-Free / Visual Metrics (Issue #40) -->
     <string name="distraction_free">Distraction-Free Mode</string>

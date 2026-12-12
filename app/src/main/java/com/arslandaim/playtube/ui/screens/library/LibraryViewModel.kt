@@ -178,7 +178,8 @@ class LibraryViewModel @Inject constructor(
                 }
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _snackbarMessage.emit("Failed to clean up downloads: ${e.message ?: "Unknown error"}")
+                com.arslandaim.playtube.utils.PTLog.w("LibraryViewModel", "Failed to clean up downloads: ${e.message}")
+                _snackbarMessage.emit("Couldn't clean up watched downloads")
             }
         }
     }
@@ -189,7 +190,8 @@ class LibraryViewModel @Inject constructor(
                 deleteDownloadUseCase(videoId)
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _snackbarMessage.emit("Failed to delete download: ${e.message ?: "Unknown error"}")
+                com.arslandaim.playtube.utils.PTLog.w("LibraryViewModel", "Failed to delete download $videoId: ${e.message}")
+                _snackbarMessage.emit("Couldn't delete download")
             }
         }
     }
@@ -200,7 +202,8 @@ class LibraryViewModel @Inject constructor(
                 cancelDownloadUseCase(videoId)
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _snackbarMessage.emit("Failed to cancel download: ${e.message ?: "Unknown error"}")
+                com.arslandaim.playtube.utils.PTLog.w("LibraryViewModel", "Failed to cancel download $videoId: ${e.message}")
+                _snackbarMessage.emit("Couldn't cancel download")
             }
         }
     }
@@ -211,7 +214,8 @@ class LibraryViewModel @Inject constructor(
                 pauseDownloadUseCase(videoId)
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _snackbarMessage.emit("Failed to pause download: ${e.message ?: "Unknown error"}")
+                com.arslandaim.playtube.utils.PTLog.w("LibraryViewModel", "Failed to pause download $videoId: ${e.message}")
+                _snackbarMessage.emit("Couldn't pause download")
             }
         }
     }
@@ -222,7 +226,8 @@ class LibraryViewModel @Inject constructor(
                 resumeDownloadUseCase(videoId)
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _snackbarMessage.emit("Failed to resume download: ${e.message ?: "Unknown error"}")
+                com.arslandaim.playtube.utils.PTLog.w("LibraryViewModel", "Failed to resume download $videoId: ${e.message}")
+                _snackbarMessage.emit("Couldn't resume download")
             }
         }
     }
@@ -231,7 +236,10 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             saveToPublicStorageUseCase(videoId)
                 .onSuccess { _snackbarMessage.emit("Saved to gallery") }
-                .onFailure { _snackbarMessage.emit("Failed to save: ${it.message}") }
+                .onFailure {
+                    com.arslandaim.playtube.utils.PTLog.w("LibraryViewModel", "Failed to save $videoId to gallery: ${it.message}")
+                    _snackbarMessage.emit(com.arslandaim.playtube.utils.PlayTubeError.fromThrowable(it).getMessage())
+                }
         }
     }
 

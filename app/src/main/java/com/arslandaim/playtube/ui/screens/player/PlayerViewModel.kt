@@ -112,6 +112,9 @@ class PlayerViewModel @Inject constructor(
     private val _isRecovering = MutableStateFlow(false)
     val isRecovering: StateFlow<Boolean> = _isRecovering.asStateFlow()
 
+    private val _playbackConnectionState = MutableStateFlow(PlaybackConnectionState.CONNECTED)
+    val playbackConnectionState: StateFlow<PlaybackConnectionState> = _playbackConnectionState.asStateFlow()
+
     private val _selectedSubtitleLanguage = MutableStateFlow<String?>(null)
     val selectedSubtitleLanguage: StateFlow<String?> = _selectedSubtitleLanguage.asStateFlow()
 
@@ -252,6 +255,7 @@ class PlayerViewModel @Inject constructor(
     private var lastSavedPosition = 0L
     private var hasUpdatedInterestsForCurrentVideo = false
     private var isStalledDueToNetwork = false
+    private var wasPlayingBeforeNetworkLoss = false
     private var lastFailedPosition = 0L
     private var lastPauseTimestamp = 0L
     private var retryCount = 0
@@ -317,8 +321,12 @@ class PlayerViewModel @Inject constructor(
             playbackManager.isPlaying.collect { playing ->
                 if (playing) {
                     isStalledDueToNetwork = false
+                    wasPlayingBeforeNetworkLoss = false
                     _isRecovering.value = false
+                    _playbackConnectionState.value = PlaybackConnectionState.CONNECTED
+                    retryCount = 0
                     recoveryAttempts = 0
+                    retryJob?.cancel()
                 } else {
                     saveWatchProgress()
                 }
@@ -379,13 +387,32 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
-        // Network recovery
+        // Network recovery: auto-resume as soon as validated connectivity returns
         viewModelScope.launch {
             connectivityObserver.observe().collectLatest { status ->
-                if (status == ConnectivityObserver.Status.Available && isStalledDueToNetwork) {
-                    retryCount = 0
-                    retryJob?.cancel()
-                    retryPlayback()
+                when (status) {
+                    ConnectivityObserver.Status.Available -> {
+                        if (isStalledDueToNetwork) {
+                            retryCount = 0
+                            recoveryAttempts = 0
+                            retryJob?.cancel()
+                            if (_uiState.value is PlayerUiState.Error) {
+                                retryCurrentVideo()
+                            } else {
+                                _playbackConnectionState.value = PlaybackConnectionState.RECONNECTING
+                                _isRecovering.value = true
+                                retryPlayback()
+                            }
+                        }
+                    }
+                    ConnectivityObserver.Status.Lost, ConnectivityObserver.Status.Unavailable -> {
+                        if (isStalledDueToNetwork && _uiState.value is PlayerUiState.Success) {
+                            retryJob?.cancel()
+                            _playbackConnectionState.value = PlaybackConnectionState.WAITING_FOR_NETWORK
+                            _isRecovering.value = true
+                        }
+                    }
+                    else -> {}
                 }
             }
         }
@@ -491,15 +518,18 @@ class PlayerViewModel @Inject constructor(
         video: VideoItem,
         playlistId: String? = null,
         playlistTitle: String? = null,
-        startPositionOverrideMs: Long? = null
+        startPositionOverrideMs: Long? = null,
+        forceRefresh: Boolean = false
     ) {
         val videoId = video.id
         if (videoId.isBlank()) return
 
-        playbackPrefetcher.onVideoTapped(videoId)
+        if (!forceRefresh) {
+            playbackPrefetcher.onVideoTapped(videoId)
+        }
         
         val isSameVideo = currentVideoId == videoId && playbackManager.player.mediaItemCount > 0
-        if (isSameVideo && _uiState.value is PlayerUiState.Success && !(uiState.value as PlayerUiState.Success).bundle.videoStreams.isEmpty()) {
+        if (!forceRefresh && isSameVideo && _uiState.value is PlayerUiState.Success && !(uiState.value as PlayerUiState.Success).bundle.videoStreams.isEmpty()) {
             miniPlayerManager.maximize()
             if (!playbackManager.isPlaying.value && playbackManager.player.playWhenReady) playbackManager.resume()
             return
@@ -572,7 +602,7 @@ class PlayerViewModel @Inject constructor(
             }
 
             // Phase 4: Fast-Path Stream Extraction (/player vs /next decoupling)
-            getVideoStreamsUseCase(videoId).onSuccess { bundle ->
+            getVideoStreamsUseCase(videoId, forceRefresh = forceRefresh).onSuccess { bundle ->
                 com.arslandaim.playtube.utils.InstantPlaybackTracker.onStreamResolved(videoId)
                 if (bundle.isUpcoming) {
                     if (currentVideoId == videoId) _isLoadingVideo.value = false
@@ -650,7 +680,14 @@ class PlayerViewModel @Inject constructor(
                 }
             }.onFailure {
                 if (currentVideoId == videoId) _isLoadingVideo.value = false
-                _uiState.value = PlayerUiState.Error(PlayTubeError.fromThrowable(it))
+                val mappedError = PlayTubeError.fromThrowable(it)
+                if (mappedError.isNetworkRelated) {
+                    isStalledDueToNetwork = true
+                    if (startPositionOverrideMs != null && startPositionOverrideMs > 0L) {
+                        lastFailedPosition = startPositionOverrideMs
+                    }
+                }
+                _uiState.value = PlayerUiState.Error(mappedError)
             }
         }
     }
@@ -778,7 +815,10 @@ class PlayerViewModel @Inject constructor(
         lastSavedPosition = 0L
         hasUpdatedInterestsForCurrentVideo = false
         isStalledDueToNetwork = false
+        wasPlayingBeforeNetworkLoss = false
+        lastFailedPosition = 0L
         _isRecovering.value = false
+        _playbackConnectionState.value = PlaybackConnectionState.CONNECTED
         isPreloaded = false
         preloadingJob?.cancel()
         retryCount = 0
@@ -817,9 +857,22 @@ class PlayerViewModel @Inject constructor(
 
     fun toggleFavorite(video: VideoItem? = null) {
         val target = video ?: currentVideoItem ?: return
+        val activeBundle = if (video == null || video.id == currentVideoId) currentBundle else null
         viewModelScope.launch {
             val isFav = libraryRepository.isFavorite(target.id).first()
-            toggleFavoriteUseCase(FavoriteEntity(videoId = target.id, title = target.title, thumbnailUrl = target.thumbnailUrl, uploaderName = target.uploaderName))
+            toggleFavoriteUseCase(
+                favorite = FavoriteEntity(
+                    videoId = target.id,
+                    title = target.title,
+                    thumbnailUrl = target.thumbnailUrl,
+                    uploaderName = target.uploaderName
+                ),
+                uploaderUrl = activeBundle?.uploaderUrl ?: target.uploaderUrl,
+                category = activeBundle?.category,
+                tags = activeBundle?.tags ?: emptyList(),
+                relatedVideos = activeBundle?.relatedVideos ?: emptyList(),
+                recordForRecommendations = true
+            )
             _snackbarMessage.emit(if (isFav) context.getString(R.string.removed_from_favorites) else context.getString(R.string.added_to_favorites))
         }
     }
@@ -830,6 +883,25 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch { toggleSubscriptionUseCase(SubscriptionEntity(channelId = uploaderId, name = bundle.uploaderName, thumbnailUrl = bundle.uploaderThumbnailUrl, subscriberCount = bundle.uploaderSubscriberCount)) }
     }
 
+    fun retryCurrentVideo() {
+        val videoId = currentVideoId
+        val video = currentVideoItem
+        retryJob?.cancel()
+        retryCount = 0
+        recoveryAttempts = 0
+
+        if (_uiState.value is PlayerUiState.Success && videoId != null) {
+            isStalledDueToNetwork = true
+            wasPlayingBeforeNetworkLoss = true
+            _playbackConnectionState.value = PlaybackConnectionState.RECONNECTING
+            _isRecovering.value = true
+            recoverExpiredUrl()
+        } else if (video != null) {
+            val resumeAt = lastFailedPosition.takeIf { it > 0L }
+            loadVideo(video, startPositionOverrideMs = resumeAt, forceRefresh = true)
+        }
+    }
+
     private fun handlePlayerError(error: PlaybackException) {
         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             playbackManager.player.seekToDefaultPosition()
@@ -837,84 +909,174 @@ class PlayerViewModel @Inject constructor(
             playbackManager.resume()
             return
         }
-        if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode == 403) {
-            lastFailedPosition = playbackManager.player.currentPosition
+        val invalidResp = generateSequence<Throwable>(error) { it.cause }
+            .take(8)
+            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()
+        if (invalidResp != null && (invalidResp.responseCode == 403 || invalidResp.responseCode == 410)) {
+            captureFailurePosition()
             recoverExpiredUrl()
             return
         }
         if (isNetworkError(error)) {
-            lastFailedPosition = playbackManager.player.currentPosition
-            isStalledDueToNetwork = playbackManager.player.playWhenReady
-            _isRecovering.value = isStalledDueToNetwork
-            if (_uiState.value !is PlayerUiState.Success) _uiState.value = PlayerUiState.Error(PlayTubeError.Network)
-            else viewModelScope.launch { _snackbarMessage.emit(context.getString(R.string.connection_lost_waiting)) }
-            scheduleRetry()
+            captureFailurePosition()
+            wasPlayingBeforeNetworkLoss = wasPlayingBeforeNetworkLoss || playbackManager.player.playWhenReady
+            isStalledDueToNetwork = true
+
+            if (_uiState.value !is PlayerUiState.Success) {
+                _isRecovering.value = false
+                _uiState.value = PlayerUiState.Error(PlayTubeError.fromThrowable(error))
+                return
+            }
+
+            // Keep PlayerUiState.Success intact so metadata, comments, and last frame stay visible.
+            viewModelScope.launch {
+                if (trySwitchToCompletedDownload(lastFailedPosition)) {
+                    return@launch
+                }
+
+                if (!connectivityObserver.isConnectedNow()) {
+                    retryJob?.cancel()
+                    _playbackConnectionState.value = PlaybackConnectionState.WAITING_FOR_NETWORK
+                    _isRecovering.value = true
+                } else {
+                    _playbackConnectionState.value = PlaybackConnectionState.RECONNECTING
+                    _isRecovering.value = true
+                    scheduleRetry()
+                }
+            }
         } else {
+            _isRecovering.value = false
+            _playbackConnectionState.value = PlaybackConnectionState.CONNECTED
             _uiState.value = PlayerUiState.Error(PlayTubeError.fromThrowable(error))
         }
     }
 
-    private fun isNetworkError(error: PlaybackException) = when (error.errorCode) {
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT, PlaybackException.ERROR_CODE_IO_UNSPECIFIED, PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED, PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> true
-        else -> error.cause is java.net.UnknownHostException || error.cause is java.net.ConnectException || error.cause is java.net.SocketTimeoutException
+    private fun captureFailurePosition() {
+        val currentPos = playbackManager.player.currentPosition
+        if (currentPos > 0L) {
+            lastFailedPosition = currentPos
+        }
+    }
+
+    private fun isNetworkError(error: PlaybackException): Boolean {
+        val networkCode = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+            PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> true
+            else -> false
+        }
+        if (networkCode) return true
+        return generateSequence<Throwable>(error) { it.cause }
+            .take(8)
+            .any {
+                it is java.net.UnknownHostException ||
+                    it is java.net.ConnectException ||
+                    it is java.net.SocketTimeoutException ||
+                    it is java.net.SocketException
+            }
     }
 
     private fun scheduleRetry() {
         retryJob?.cancel()
-        if (retryCount >= 5) return
-        val delayMs = (Math.pow(2.0, retryCount.toDouble()) * 1000).toLong()
+        if (!connectivityObserver.isConnectedNow()) {
+            _playbackConnectionState.value = PlaybackConnectionState.WAITING_FOR_NETWORK
+            _isRecovering.value = true
+            return
+        }
+        // Stage 1: up to 2 fast in-place retries; Stage 2: 1 fresh URL hot-swap (handles IP changes / expired URLs)
+        if (retryCount >= 3) {
+            _isRecovering.value = false
+            _playbackConnectionState.value = PlaybackConnectionState.FAILED
+            return
+        }
+        val attempt = retryCount
+        val delayMs = (1L shl attempt) * 1000L // 1s, 2s, 4s
         retryCount++
         retryJob = viewModelScope.launch {
             delay(delayMs)
-            if (isStalledDueToNetwork) retryPlayback()
-        }
-    }
-
-    private fun retryPlayback() {
-        checkAndSwitchToLocalIfAvailable()
-        playbackManager.player.seekTo(lastFailedPosition)
-        playbackManager.player.prepare()
-        playbackManager.resume()
-    }
-
-    private fun checkAndSwitchToLocalIfAvailable() {
-        val videoId = currentVideoId ?: return
-        viewModelScope.launch {
-            val download = withContext(Dispatchers.IO) { downloadRepository.getDownloadByVideoIdResilient(videoId) }
-            if (download != null && download.status == DownloadStatus.COMPLETED) {
-                val localFile = File(download.filePath)
-                if (withContext(Dispatchers.IO) { localFile.exists() }) {
-                    val metadata = MediaMetadata.Builder().setTitle(download.title).setArtist(download.uploaderName).setArtworkUri(download.thumbnailUrl.let { android.net.Uri.parse(it) }).build()
-                    playbackManager.player.setMediaItem(androidx.media3.common.MediaItem.Builder().setUri(android.net.Uri.fromFile(localFile)).setMediaId(videoId).setMediaMetadata(metadata).build())
-                    _currentQuality.value = "Local (${download.quality})"
-                }
+            if (!isStalledDueToNetwork) return@launch
+            if (!connectivityObserver.isConnectedNow()) {
+                _playbackConnectionState.value = PlaybackConnectionState.WAITING_FOR_NETWORK
+                _isRecovering.value = true
+                return@launch
+            }
+            if (attempt < 2) {
+                retryPlayback()
+            } else {
+                recoverExpiredUrl()
             }
         }
     }
 
+    private fun retryPlayback() {
+        viewModelScope.launch {
+            if (trySwitchToCompletedDownload(lastFailedPosition)) {
+                return@launch
+            }
+            if (lastFailedPosition > 0L) {
+                playbackManager.player.seekTo(lastFailedPosition)
+            }
+            playbackManager.player.prepare()
+            if (wasPlayingBeforeNetworkLoss) {
+                playbackManager.resume()
+            } else {
+                _isRecovering.value = false
+                _playbackConnectionState.value = PlaybackConnectionState.CONNECTED
+                isStalledDueToNetwork = false
+            }
+        }
+    }
+
+    private suspend fun trySwitchToCompletedDownload(resumePosMs: Long): Boolean {
+        val videoId = currentVideoId ?: return false
+        val download = withContext(Dispatchers.IO) { downloadRepository.getDownloadByVideoIdResilient(videoId) }
+            ?: return false
+        if (download.status != DownloadStatus.COMPLETED) return false
+        val localFile = File(download.filePath)
+        if (!withContext(Dispatchers.IO) { localFile.exists() }) return false
+
+        playLocal(videoId, download, localFile, isSameVideo = false, initialPositionMs = resumePosMs)
+        isStalledDueToNetwork = false
+        wasPlayingBeforeNetworkLoss = false
+        _isRecovering.value = false
+        _playbackConnectionState.value = PlaybackConnectionState.CONNECTED
+        return true
+    }
+
     private fun recoverExpiredUrl() {
         val videoId = currentVideoId ?: return
+        if (!connectivityObserver.isConnectedNow()) {
+            isStalledDueToNetwork = true
+            _playbackConnectionState.value = PlaybackConnectionState.WAITING_FOR_NETWORK
+            _isRecovering.value = true
+            return
+        }
         if (recoveryAttempts >= 2) {
             _isRecovering.value = false
-            _uiState.value = PlayerUiState.Error(PlayTubeError.Unknown("Stream playback failed after multiple recovery attempts"))
+            if (_uiState.value is PlayerUiState.Success) {
+                _playbackConnectionState.value = PlaybackConnectionState.FAILED
+            } else {
+                _uiState.value = PlayerUiState.Error(
+                    PlayTubeError.Extraction("Couldn't resume playback. Please try again.")
+                )
+            }
             return
         }
         recoveryAttempts++
         val previousQuality = _currentQuality.value
         _isRecovering.value = true
+        _playbackConnectionState.value = PlaybackConnectionState.RECONNECTING
         viewModelScope.launch {
-            // Check if it finished downloading while paused
-            val download = withContext(Dispatchers.IO) { downloadRepository.getDownloadByVideoIdResilient(videoId) }
-            if (download != null && download.status == DownloadStatus.COMPLETED) {
-                val localFile = File(download.filePath)
-                if (withContext(Dispatchers.IO) { localFile.exists() }) {
-                    playLocal(videoId, download, localFile, true)
-                    _isRecovering.value = false
-                    return@launch
-                }
+            if (trySwitchToCompletedDownload(lastFailedPosition)) {
+                return@launch
             }
 
             getVideoStreamsUseCase(videoId, forceRefresh = true).onSuccess { bundle ->
+                if (currentVideoId != videoId) return@onSuccess
                 currentBundle = bundle
                 _uiState.value = PlayerUiState.Success(bundle.title, bundle.uploaderName, bundle)
                 syncAudioTrack(bundle)
@@ -928,14 +1090,21 @@ class PlayerViewModel @Inject constructor(
                 }
 
                 if (stream != null) {
-                    // Phase 3: Seamless Hot-Swap Recovery
+                    // Seamless Hot-Swap Recovery at the exact interrupted position
                     playbackManager.hotSwapSource(videoId, bundle, stream, lastFailedPosition)
                     _currentQuality.value = stream.quality
                     isStalledDueToNetwork = false
+                    wasPlayingBeforeNetworkLoss = false
                     _isRecovering.value = false
+                    _playbackConnectionState.value = PlaybackConnectionState.CONNECTED
                 } else {
                     _isRecovering.value = false
-                    _uiState.value = PlayerUiState.Error(PlayTubeError.Unknown("No playable streams found"))
+                    _playbackConnectionState.value = PlaybackConnectionState.FAILED
+                    if (_uiState.value !is PlayerUiState.Success) {
+                        _uiState.value = PlayerUiState.Error(
+                            PlayTubeError.ContentUnavailable("No playable streams were found for this video.")
+                        )
+                    }
                 }
 
                 launch {
@@ -944,9 +1113,26 @@ class PlayerViewModel @Inject constructor(
                         currentBundle = activeBundle
                     }
                 }
-            }.onFailure {
-                _uiState.value = PlayerUiState.Error(PlayTubeError.Unknown("Failed to recover stream"))
-                _isRecovering.value = false
+            }.onFailure { err ->
+                if (currentVideoId != videoId) return@onFailure
+                val mappedError = PlayTubeError.fromThrowable(err)
+                if (!connectivityObserver.isConnectedNow() || mappedError is PlayTubeError.Network) {
+                    isStalledDueToNetwork = true
+                    if (_uiState.value is PlayerUiState.Success) {
+                        _playbackConnectionState.value = PlaybackConnectionState.WAITING_FOR_NETWORK
+                        _isRecovering.value = true
+                    } else {
+                        _isRecovering.value = false
+                        _uiState.value = PlayerUiState.Error(mappedError)
+                    }
+                } else {
+                    _isRecovering.value = false
+                    if (_uiState.value is PlayerUiState.Success) {
+                        _playbackConnectionState.value = PlaybackConnectionState.FAILED
+                    } else {
+                        _uiState.value = PlayerUiState.Error(mappedError)
+                    }
+                }
             }
         }
     }
@@ -1002,7 +1188,7 @@ class PlayerViewModel @Inject constructor(
         }
         lastSavedPosition = pos
         val ratio = (pos.toFloat() / dur).coerceIn(0f, 1f)
-        val shouldRecordInterests = !hasUpdatedInterestsForCurrentVideo && (pos >= 10_000L || ratio >= 0.15f)
+        val shouldRecordInterests = !hasUpdatedInterestsForCurrentVideo && bundle != null && (pos >= 10_000L || ratio >= 0.15f)
         if (shouldRecordInterests) {
             hasUpdatedInterestsForCurrentVideo = true
         }
@@ -1012,9 +1198,23 @@ class PlayerViewModel @Inject constructor(
             
             if (preferencesManager.isHistoryEnabled.first()) {
                 updateWatchProgressUseCase(videoId, pos, dur)
-                if (shouldRecordInterests && bundle != null) {
-                    updateUserInterestsUseCase(bundle.title, 0.5f, ratio.coerceAtLeast(0.5f))
-                    updateUserInterestsUseCase(bundle.uploaderName, 1.0f, ratio.coerceAtLeast(0.5f))
+                if (shouldRecordInterests) {
+                    updateUserInterestsUseCase.recordVideoEngagement(
+                        com.arslandaim.playtube.domain.usecase.VideoEngagementSignal(
+                            videoId = videoId,
+                            title = bundle.title,
+                            category = bundle.category,
+                            tags = bundle.tags,
+                            description = bundle.description,
+                            uploaderName = bundle.uploaderName,
+                            uploaderUrl = bundle.uploaderUrl,
+                            uploaderThumbnailUrl = bundle.uploaderThumbnailUrl,
+                            durationMs = dur,
+                            watchRatio = ratio.coerceAtLeast(0.35f),
+                            relatedVideos = bundle.relatedVideos,
+                            isFavoriteBoost = false
+                        )
+                    )
                 }
             }
         }
@@ -1064,7 +1264,7 @@ class PlayerViewModel @Inject constructor(
                 val autoStream = selectAutoQuality(bundle.videoStreams)
                 autoStream?.let { 
                     playbackManager.switchQualitySeamlessly(videoId, bundle, it)
-                    _currentQuality.value = it.quality
+                    _currentQuality.value = playbackManager.activeStreamQuality.value ?: it.quality
                 }
             } else {
                 playbackManager.setAutoQualityEnabled(false)
@@ -1596,8 +1796,11 @@ class PlayerViewModel @Inject constructor(
         currentVideoId = null
         currentBundle = null
         isStalledDueToNetwork = false
+        wasPlayingBeforeNetworkLoss = false
+        lastFailedPosition = 0L
         _isLoadingVideo.value = false
         _isRecovering.value = false
+        _playbackConnectionState.value = PlaybackConnectionState.CONNECTED
         _uiState.value = PlayerUiState.Loading
         _comments.value = emptyList()
         nextCommentsPage = null
@@ -1759,6 +1962,13 @@ class PlayerViewModel @Inject constructor(
         _activeReplyParent.value = null
         super.onCleared()
     }
+}
+
+enum class PlaybackConnectionState {
+    CONNECTED,
+    WAITING_FOR_NETWORK,
+    RECONNECTING,
+    FAILED
 }
 
 enum class RepeatMode {

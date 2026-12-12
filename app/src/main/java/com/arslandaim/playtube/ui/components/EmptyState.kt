@@ -31,6 +31,8 @@ fun EmptyState(
     description: String,
     actionText: String? = null,
     onActionClick: (() -> Unit)? = null,
+    secondaryActionText: String? = null,
+    onSecondaryActionClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -91,19 +93,40 @@ fun EmptyState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        if (actionText != null && onActionClick != null) {
-            Spacer(modifier = Modifier.height(28.dp))
-            Button(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onActionClick()
-                },
-                shape = RoundedCornerShape(2.dp)
+        if ((actionText != null && onActionClick != null) || (secondaryActionText != null && onSecondaryActionClick != null)) {
+            Spacer(modifier = Modifier.height(24.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = actionText,
-                    fontWeight = FontWeight.SemiBold
-                )
+                if (actionText != null && onActionClick != null) {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onActionClick()
+                        },
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(
+                            text = actionText,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (secondaryActionText != null && onSecondaryActionClick != null) {
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onSecondaryActionClick()
+                        },
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(
+                            text = secondaryActionText,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
     }

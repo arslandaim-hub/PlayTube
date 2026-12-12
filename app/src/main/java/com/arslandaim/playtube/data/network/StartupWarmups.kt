@@ -24,21 +24,30 @@ import javax.inject.Singleton
 class StartupWarmups @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val newPipeInitializer: NewPipeInitializer,
-    private val poTokenProvider: PoTokenProvider
+    private val poTokenProvider: PoTokenProvider,
+    private val homeFeedPreloader: HomeFeedPreloader,
+    private val networkUtils: com.arslandaim.playtube.utils.NetworkUtils
 ) {
 
     fun initiate(scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
             PTLog.d("StartupWarmups", "Initiating Application Cold-Start Warmups...")
 
-            // 1. HTTP / TLS Pre-warming
+            // 1. HTTP / TLS Pre-warming (non-blocking enqueue)
             prewarmNetwork()
 
             // 2. Extractor / Cipher Pre-warming
             prewarmExtractor()
 
-            // 3. MediaCodec Hardware Decoder Warmup
-            prewarmCodecs()
+            // 3. Kick off fresh Home feed & Shorts shelf preload immediately when online
+            if (networkUtils.isNetworkAvailable()) {
+                homeFeedPreloader.startPreload(scope)
+            }
+
+            // 4. MediaCodec Hardware Decoder Warmup (in parallel so it never delays feed fetch)
+            launch(Dispatchers.IO) {
+                prewarmCodecs()
+            }
 
             PTLog.d("StartupWarmups", "Application Cold-Start Warmups initiated successfully")
         }

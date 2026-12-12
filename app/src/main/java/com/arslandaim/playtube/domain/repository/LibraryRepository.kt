@@ -54,13 +54,37 @@ interface LibraryRepository {
     suspend fun deleteSearchQuery(query: String)
     suspend fun clearSearchHistory()
 
-    // User Interests
+    // User Interests (Canonical Topics)
     fun getInterestsFlow(): Flow<List<UserInterestEntity>> = kotlinx.coroutines.flow.flowOf(emptyList())
     suspend fun getTopInterests(limit: Int): List<UserInterestEntity>
     suspend fun updateInterest(keyword: String, weightDelta: Float)
+    suspend fun setInterestWeight(keyword: String, weight: Float) {}
+    suspend fun removeInterest(keyword: String) {}
+    suspend fun normalizeLegacyInterestsIfNeeded() {}
     suspend fun applyInterestDecay(decayFactor: Float)
     suspend fun clearAllInterests()
     suspend fun hasInterests(): Boolean
+
+    // Co-Watch Related Graph
+    suspend fun saveRelatedGraphEdges(edges: List<com.arslandaim.playtube.data.local.RelatedGraphEntity>) {}
+    suspend fun getRecentRelatedGraphEdges(limit: Int = 300): List<com.arslandaim.playtube.data.local.RelatedGraphEntity> = emptyList()
+    fun getRelatedGraphCandidateCountFlow(): Flow<Int> = kotlinx.coroutines.flow.flowOf(0)
+    suspend fun removeRelatedEdgesForVideo(videoId: String) {}
+    suspend fun removeRelatedEdgesForChannel(uploaderName: String, uploaderUrl: String?) {}
+
+    // Behavioral Channel Affinity
+    fun getChannelAffinitiesFlow(): Flow<List<com.arslandaim.playtube.data.local.ChannelAffinityEntity>> = kotlinx.coroutines.flow.flowOf(emptyList())
+    suspend fun getTopChannelAffinities(limit: Int = 25): List<com.arslandaim.playtube.data.local.ChannelAffinityEntity> = emptyList()
+    suspend fun getAllChannelAffinitiesStatic(): List<com.arslandaim.playtube.data.local.ChannelAffinityEntity> = emptyList()
+    suspend fun recordChannelEngagement(
+        channelId: String?,
+        channelName: String,
+        thumbnailUrl: String? = null,
+        affinityDelta: Float,
+        completionRatio: Float? = null,
+        dominantTopic: String? = null
+    ) {}
+    suspend fun recordChannelDismissal(channelId: String?, channelName: String, penalty: Float = 2.0f) {}
 
     // Blacklist
     fun getBlacklist(): Flow<List<com.arslandaim.playtube.data.local.BlacklistEntity>>

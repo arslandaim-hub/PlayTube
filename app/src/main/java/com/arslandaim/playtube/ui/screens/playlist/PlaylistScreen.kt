@@ -426,15 +426,16 @@ private fun PlaylistContent(
                     }
                 }
                 is PlaylistUiState.Error -> {
-                    val isNetworkError = uiState.error is PlayTubeError.Network
+                    val isOfflineError = uiState.error is PlayTubeError.Network
+                    val isNetworkError = uiState.error.isNetworkRelated
                     EmptyState(
                         icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
-                        title = if (isNetworkError) stringResource(R.string.no_internet) else "Something went wrong",
-                        description = if (isNetworkError) "Your downloads are still available offline." else uiState.error.getMessage(),
-                        actionText = if (isNetworkError) "Go to Offline Hub" else stringResource(R.string.retry),
-                        onActionClick = { 
-                            if (isNetworkError) onNavigateToDownloads() else onLoadPlaylist(playlistId)
-                        },
+                        title = uiState.error.getTitle(),
+                        description = if (isOfflineError) "Check your connection and try again, or watch your saved downloads." else uiState.error.getMessage(),
+                        actionText = if (uiState.error.isRetryable) stringResource(R.string.retry) else null,
+                        onActionClick = if (uiState.error.isRetryable) ({ onLoadPlaylist(playlistId) }) else null,
+                        secondaryActionText = if (isOfflineError) "Downloads" else null,
+                        onSecondaryActionClick = if (isOfflineError) onNavigateToDownloads else null,
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }

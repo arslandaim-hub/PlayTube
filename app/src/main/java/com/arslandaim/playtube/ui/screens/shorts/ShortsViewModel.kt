@@ -28,7 +28,9 @@ import com.arslandaim.playtube.domain.usecase.GetVideoStreamsUseCase
 import com.arslandaim.playtube.domain.usecase.ToggleFavoriteUseCase
 import com.arslandaim.playtube.domain.usecase.ToggleSubscriptionUseCase
 import com.arslandaim.playtube.ui.components.DownloadDialogState
+import com.arslandaim.playtube.utils.ConnectivityObserver
 import com.arslandaim.playtube.utils.PTLog
+import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.VideoUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -65,6 +67,7 @@ class ShortsViewModel @Inject constructor(
     private val getVideoStreamsUseCase: GetVideoStreamsUseCase,
     private val downloadVideoUseCase: DownloadVideoUseCase,
     private val imageLoader: ImageLoader,
+    private val connectivityObserver: ConnectivityObserver,
     val playerPool: ShortsPlayerPool
 ) : ViewModel() {
 
@@ -168,10 +171,40 @@ class ShortsViewModel @Inject constructor(
     private var handledStaleSinceResume: Boolean = false
     private var commentsJob: Job? = null
     private var repliesJob: Job? = null
+    private var stalledShortVideoId: String? = null
+    private var feedStalledOffline: Boolean = false
 
     init {
         observePlayerErrors()
         observeActivePlaybackTime()
+        observeConnectivity()
+    }
+
+    private fun observeConnectivity() {
+        viewModelScope.launch {
+            connectivityObserver.observe().collect { status ->
+                if (status != ConnectivityObserver.Status.Available) return@collect
+
+                if (feedStalledOffline && _shorts.value.isEmpty() && initialLoadJob?.isActive != true) {
+                    feedStalledOffline = false
+                    loadInitialFeed(lastHandledInitialVideoId)
+                    return@collect
+                }
+
+                val pendingVideoId = stalledShortVideoId ?: return@collect
+                stalledShortVideoId = null
+                val activeShort = _shorts.value.getOrNull(_activeIndex.value)
+                val targetVideo = if (activeShort?.id == pendingVideoId) {
+                    activeShort
+                } else {
+                    _shorts.value.firstOrNull { it.id == pendingVideoId }
+                } ?: return@collect
+
+                recoveryCounts[targetVideo.id] = 0
+                val isActive = activeShort?.id == targetVideo.id
+                resolveAndPrepareShort(targetVideo, isActive = isActive, forceRefresh = true)
+            }
+        }
     }
 
     private fun observeActivePlaybackTime() {
@@ -359,7 +392,7 @@ class ShortsViewModel @Inject constructor(
                 try {
                     val fresh = when {
                         shouldResetStaleSession -> {
-                            shortsRepository.resetSession(preserveHistoryAvoidance = true)
+                            shortsRepository.resetSession()
                             shortsRepository.markVideoSeen(anchor.id)
                             shortsRepository.loadInitialShorts(null)
                         }
@@ -443,7 +476,11 @@ class ShortsViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 PTLog.e(TAG, "Failed to load initial Shorts feed", e)
-                _feedError.value = e.message ?: "Unable to load Shorts"
+                val mapped = PlayTubeError.fromThrowable(e)
+                if (mapped.isNetworkRelated || !connectivityObserver.isConnectedNow()) {
+                    feedStalledOffline = true
+                }
+                _feedError.value = mapped.getMessage()
             } finally {
                 _isInitialLoading.value = false
             }
@@ -467,7 +504,7 @@ class ShortsViewModel @Inject constructor(
             _feedError.value = null
             _paginationError.value = false
             try {
-                shortsRepository.resetSession(preserveHistoryAvoidance = true)
+                shortsRepository.resetSession()
                 val fresh = shortsRepository.loadInitialShorts(null)
                 if (fresh.isEmpty()) {
                     if (hadExistingFeed) {
@@ -491,10 +528,14 @@ class ShortsViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 PTLog.e(TAG, "Failed to refresh Shorts feed", e)
+                val mapped = PlayTubeError.fromThrowable(e)
                 if (hadExistingFeed) {
-                    _snackbarMessage.tryEmit("Unable to refresh Shorts. Check your connection.")
+                    _snackbarMessage.tryEmit(mapped.getMessage())
                 } else {
-                    _feedError.value = e.message ?: "Unable to refresh Shorts"
+                    if (mapped.isNetworkRelated || !connectivityObserver.isConnectedNow()) {
+                        feedStalledOffline = true
+                    }
+                    _feedError.value = mapped.getMessage()
                 }
             } finally {
                 _isRefreshing.value = false
@@ -663,12 +704,17 @@ class ShortsViewModel @Inject constructor(
                 }
             } catch (e: Exception) {
                 PTLog.w(TAG, "Failed to resolve Short ${video.id}: ${e.message}")
+                val mapped = PlayTubeError.fromThrowable(e)
+                val waitingForInternet = mapped.isNetworkRelated && !connectivityObserver.isConnectedNow()
+                if (waitingForInternet && isActive) {
+                    stalledShortVideoId = video.id
+                }
                 _metadataMap.update { map ->
                     val prev = map[video.id] ?: ShortMetadata(videoId = video.id)
                     map + (video.id to prev.copy(
                         isLoading = false,
                         isStreamReady = false,
-                        errorMessage = e.message ?: "Failed to load Short"
+                        errorMessage = if (waitingForInternet) "Waiting for internet connection…" else mapped.getMessage()
                     ))
                 }
             }
@@ -726,18 +772,29 @@ class ShortsViewModel @Inject constructor(
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
 
-                if (isRecoverable && attempts < MAX_RECOVERY_ATTEMPTS) {
-                    recoveryCounts[videoId] = attempts + 1
-                    PTLog.d(TAG, "Hot-swap recovery attempt ${attempts + 1} for Short $videoId")
-                    resolvedBundles.remove(videoId)
-                    resolveAndPrepareShort(video, isActive = true, forceRefresh = true)
-                } else {
+                if (isRecoverable && !connectivityObserver.isConnectedNow()) {
+                    stalledShortVideoId = videoId
                     _metadataMap.update { map ->
                         val prev = map[videoId] ?: ShortMetadata(videoId = videoId)
                         map + (videoId to prev.copy(
                             isLoading = false,
                             isStreamReady = false,
-                            errorMessage = "Video unavailable"
+                            errorMessage = "Waiting for internet connection…"
+                        ))
+                    }
+                } else if (isRecoverable && attempts < MAX_RECOVERY_ATTEMPTS) {
+                    recoveryCounts[videoId] = attempts + 1
+                    PTLog.d(TAG, "Hot-swap recovery attempt ${attempts + 1} for Short $videoId")
+                    resolvedBundles.remove(videoId)
+                    resolveAndPrepareShort(video, isActive = true, forceRefresh = true)
+                } else {
+                    val mapped = PlayTubeError.fromThrowable(error)
+                    _metadataMap.update { map ->
+                        val prev = map[videoId] ?: ShortMetadata(videoId = videoId)
+                        map + (videoId to prev.copy(
+                            isLoading = false,
+                            isStreamReady = false,
+                            errorMessage = mapped.getMessage()
                         ))
                     }
                 }
@@ -858,12 +915,13 @@ class ShortsViewModel @Inject constructor(
 
         viewModelScope.launch(Dispatchers.IO) {
             toggleFavoriteUseCase(
-                FavoriteEntity(
+                favorite = FavoriteEntity(
                     videoId = video.id,
                     title = enriched.title,
                     thumbnailUrl = enriched.thumbnailUrl,
                     uploaderName = enriched.uploaderName
-                )
+                ),
+                recordForRecommendations = false
             )
             // Feed the Shorts-isolated learning algorithm & immediately queue related Shorts
             shortsRepository.onShortLiked(

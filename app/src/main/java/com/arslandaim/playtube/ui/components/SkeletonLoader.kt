@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
+import com.arslandaim.playtube.domain.model.SearchTypeFilter
 
 /**
  * Shared infinite transition for all shimmer effects to ensure synchronization
@@ -77,7 +78,7 @@ fun VideoCardSkeleton(transition: InfiniteTransition? = null) {
             .fillMaxWidth()
             .padding(horizontal = 6.dp, vertical = 8.dp)
     ) {
-        // Thumbnail placeholder
+        // Thumbnail placeholder (matches VideoItemRow 16:9, 14.dp corners)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -89,9 +90,10 @@ fun VideoCardSkeleton(transition: InfiniteTransition? = null) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp)
+                .padding(top = 12.dp),
+            verticalAlignment = Alignment.Top
         ) {
-            // Avatar placeholder
+            // Avatar placeholder (matches VideoItemRow 40.dp CircleShape)
             Box(
                 modifier = Modifier
                     .size(40.dp)
@@ -102,20 +104,54 @@ fun VideoCardSkeleton(transition: InfiniteTransition? = null) {
             Spacer(modifier = Modifier.width(14.dp))
             
             Column(modifier = Modifier.weight(1f)) {
-                // Title placeholder
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        // Title line 1 (matches VideoItemRow titleMedium, 22.sp lineHeight)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.95f)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .shimmerEffect(transition)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        // Title line 2
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.68f)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .shimmerEffect(transition)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    // Trailing overflow menu slot (matches 24.dp MoreVert button)
+                    Box(
+                        modifier = Modifier.size(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 4.dp, height = 18.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .shimmerEffect(transition)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Metadata placeholder (Channel • Views • Date)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.9f)
-                        .height(20.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .shimmerEffect(transition)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                // Metadata placeholder
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.5f)
-                        .height(14.dp)
+                        .fillMaxWidth(0.55f)
+                        .height(13.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .shimmerEffect(transition)
                 )
@@ -467,7 +503,10 @@ fun PlaylistMetadataSkeleton(transition: InfiniteTransition? = null) {
 }
 
 @Composable
-fun VideoRowSkeleton(transition: InfiniteTransition? = null) {
+fun VideoRowSkeleton(
+    transition: InfiniteTransition? = null,
+    showTrailingAction: Boolean = true
+) {
     val actualTransition = transition ?: rememberSyncShimmerTransition()
     Row(
         modifier = Modifier
@@ -475,7 +514,7 @@ fun VideoRowSkeleton(transition: InfiniteTransition? = null) {
             .padding(vertical = 10.dp, horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Thumbnail Placeholder (150.dp x 84.dp)
+        // Thumbnail Placeholder (matches VideoRow 150.dp x 84.dp, 14.dp corners)
         Box(
             modifier = Modifier
                 .size(width = 150.dp, height = 84.dp)
@@ -483,26 +522,133 @@ fun VideoRowSkeleton(transition: InfiniteTransition? = null) {
                 .shimmerEffect(actualTransition)
         )
         
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
         
         Column(modifier = Modifier.weight(1f)) {
-            // Title Placeholder
+            // Title line 1 (matches VideoRow titleSmall, maxLines = 2)
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.9f)
-                    .height(18.dp)
+                    .fillMaxWidth(0.95f)
+                    .height(15.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .shimmerEffect(actualTransition)
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            // Uploader Placeholder
+            Spacer(modifier = Modifier.height(6.dp))
+            // Title line 2
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.5f)
-                    .height(14.dp)
+                    .fillMaxWidth(0.72f)
+                    .height(15.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .shimmerEffect(actualTransition)
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            // Metadata placeholder (Uploader • Views • Date)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.55f)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .shimmerEffect(actualTransition)
+            )
+        }
+
+        if (showTrailingAction) {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 4.dp, height = 18.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .shimmerEffect(actualTransition)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ChannelRowSkeleton(transition: InfiniteTransition? = null) {
+    val actualTransition = transition ?: rememberSyncShimmerTransition()
+    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp, horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .shimmerEffect(actualTransition)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.65f)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .shimmerEffect(actualTransition)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.42f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .shimmerEffect(actualTransition)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Box(
+                modifier = Modifier
+                    .width(92.dp)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .shimmerEffect(actualTransition)
+            )
+        }
+    }
+}
+
+@Composable
+fun PlaylistRowSkeleton(transition: InfiniteTransition? = null) {
+    val actualTransition = transition ?: rememberSyncShimmerTransition()
+    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp, horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 130.dp, height = 74.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .shimmerEffect(actualTransition)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.85f)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .shimmerEffect(actualTransition)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.55f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .shimmerEffect(actualTransition)
+                )
+            }
         }
     }
 }
@@ -616,30 +762,65 @@ fun LibraryDashboardSkeleton() {
 fun SearchSkeleton(
     isGridView: Boolean,
     modifier: Modifier = Modifier,
-    gridColumns: Int = 2
+    gridColumns: Int = 1,
+    searchTypeFilter: SearchTypeFilter = SearchTypeFilter.ALL,
+    contentPadding: PaddingValues = PaddingValues(bottom = 100.dp)
 ) {
     val transition = rememberSyncShimmerTransition()
-    if (isGridView) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(gridColumns),
-            modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 100.dp, start = 8.dp, end = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            userScrollEnabled = false
-        ) {
-            items(6) {
-                VideoCardSkeleton(transition)
+
+    when (searchTypeFilter) {
+        SearchTypeFilter.CHANNELS -> {
+            LazyColumn(
+                modifier = modifier.fillMaxSize(),
+                contentPadding = contentPadding,
+                userScrollEnabled = false
+            ) {
+                items(8) {
+                    ChannelRowSkeleton(transition)
+                }
             }
         }
-    } else {
-        LazyColumn(
-            modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 100.dp),
-            userScrollEnabled = false
-        ) {
-            items(8) {
-                VideoRowSkeleton(transition)
+        SearchTypeFilter.PLAYLISTS -> {
+            LazyColumn(
+                modifier = modifier.fillMaxSize(),
+                contentPadding = contentPadding,
+                userScrollEnabled = false
+            ) {
+                items(8) {
+                    PlaylistRowSkeleton(transition)
+                }
+            }
+        }
+        SearchTypeFilter.ALL, SearchTypeFilter.VIDEOS -> {
+            val finalColumns = if (isGridView) gridColumns else 1
+            if (finalColumns > 1) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(finalColumns),
+                    modifier = modifier.fillMaxSize(),
+                    contentPadding = contentPadding,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    userScrollEnabled = false
+                ) {
+                    items(finalColumns * 4) {
+                        VideoCardSkeleton(transition)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = modifier.fillMaxSize(),
+                    contentPadding = contentPadding,
+                    userScrollEnabled = false
+                ) {
+                    if (isGridView) {
+                        items(4) {
+                            VideoCardSkeleton(transition)
+                        }
+                    } else {
+                        items(8) {
+                            VideoRowSkeleton(transition)
+                        }
+                    }
+                }
             }
         }
     }

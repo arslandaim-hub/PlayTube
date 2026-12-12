@@ -15,6 +15,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.StreamItem
@@ -127,6 +128,13 @@ class PlaybackManager internal constructor(
     private var currentStream: StreamItem? = null
     private var isAutoQualityEnabled = true
     private var hasCustomAudioSelection = false
+    private var isActiveDashAbr = false
+    private var activeDashVideoStreams: List<StreamItem> = emptyList()
+    private var pendingManualDashHeight: Int? = null
+    private var pendingManualDashHighFps: Boolean = false
+    private var queuedNextDashVideoId: String? = null
+    private var queuedNextDashVideoStreams: List<StreamItem> = emptyList()
+    private val dashDisabledVideoIds = mutableSetOf<String>()
     private var lastQualitySwitchTime = 0L
     private var lastPlaybackDisruptionTime = 0L
     private var lastSwitchWasDowngrade = false
@@ -138,6 +146,9 @@ class PlaybackManager internal constructor(
 
     private val _activeStreamQuality = MutableStateFlow<String?>(null)
     val activeStreamQuality: StateFlow<String?> = _activeStreamQuality.asStateFlow()
+
+    val isUsingNativeDashAbr: Boolean
+        get() = isActiveDashAbr
 
     private val _renderedVideoId = MutableStateFlow<String?>(null)
     val renderedVideoId: StateFlow<String?> = _renderedVideoId.asStateFlow()
@@ -209,7 +220,10 @@ class PlaybackManager internal constructor(
 
         override fun onPlayerError(error: PlaybackException) {
             val cause = error.cause
-            val invalidResp = cause as? HttpDataSource.InvalidResponseCodeException
+            val invalidResp = generateSequence<Throwable>(error) { it.cause }
+                .take(8)
+                .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()
             val failedUri = invalidResp?.dataSpec?.uri?.toString() ?: ""
             val causeMsg = cause?.message ?: ""
             val causeClass = cause?.javaClass?.name ?: ""
@@ -268,15 +282,41 @@ class PlaybackManager internal constructor(
                                 error.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE ||
                                 error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
 
-            if (isNetworkError && (invalidResp != null && invalidResp.responseCode == 403)) {
-                PTLog.w("PlaybackManager", "403 Forbidden on primary stream detected. Triggering immediate recovery.")
-                val pos = player.currentPosition
+            if (isNetworkError && invalidResp != null && (invalidResp.responseCode == 403 || invalidResp.responseCode == 410)) {
+                PTLog.w("PlaybackManager", "HTTP ${invalidResp.responseCode} on primary stream detected. Triggering stream URL recovery.")
+                val pos = player.currentPosition.coerceAtLeast(0L)
                 managerScope.launch { _recoveryRequired.emit(pos) }
-            } else if (isNetworkError) {
-                PTLog.w("PlaybackManager", "Transient network error on primary stream (${error.errorCode}). Attempting hot-swap recovery.")
-                val pos = player.currentPosition
-                managerScope.launch { _recoveryRequired.emit(pos) }
+            } else if (isActiveDashAbr && !isNetworkError) {
+                val failedVideoId = player.currentMediaItem?.mediaId
+                val bundle = currentBundle
+                val fallbackStream = currentStream
+                    ?: bundle?.videoStreams?.let { selectAutoQualityStream(it) ?: it.firstOrNull() }
+                if (failedVideoId != null && bundle != null && fallbackStream != null) {
+                    PTLog.w(
+                        "PlaybackManager",
+                        "Synthetic DASH playback error (${error.errorCode}) for $failedVideoId. Falling back to single-stream source."
+                    )
+                    dashDisabledVideoIds.add(failedVideoId)
+                    isActiveDashAbr = false
+                    activeDashVideoStreams = emptyList()
+                    pendingManualDashHeight = null
+                    trackManager.clearVideoTrackConstraints(player)
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val wasPlaying = player.playWhenReady
+                    val isManifest = fallbackStream.format == "m3u8" || fallbackStream.format == "mpd"
+                    val mediaSourceFactory = createMediaSourceFactory(isManifest)
+                    val fallbackSource = buildSingleStreamMediaSource(failedVideoId, bundle, fallbackStream, mediaSourceFactory)
+                    player.setMediaSource(fallbackSource, pos)
+                    player.prepare()
+                    player.playWhenReady = wasPlaying
+                    val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
+                    trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+                    return
+                }
+                managerScope.launch { _playbackError.emit(error) }
             } else {
+                // Route offline/timeout/transient IO errors and non-recoverable errors to PlayerViewModel
+                // so it can wait for connectivity and perform 2-stage auto-resume without blind offline re-extraction.
                 managerScope.launch { _playbackError.emit(error) }
             }
         }
@@ -339,6 +379,15 @@ class PlaybackManager internal constructor(
                 clearExternalSubtitleCues()
             }
             if (mediaItem != null) {
+                if (newMediaId != null && newMediaId == queuedNextDashVideoId) {
+                    isActiveDashAbr = queuedNextDashVideoStreams.isNotEmpty()
+                    activeDashVideoStreams = queuedNextDashVideoStreams
+                    queuedNextDashVideoId = null
+                    queuedNextDashVideoStreams = emptyList()
+                    if (isActiveDashAbr && isAutoQualityEnabled) {
+                        trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
+                    }
+                }
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 _currentPosition.value = pos
                 val rawDuration = player.duration
@@ -352,6 +401,9 @@ class PlaybackManager internal constructor(
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             _playbackStats.update { it.copy(width = videoSize.width, height = videoSize.height) }
+            if (isActiveDashAbr && videoSize.height > 0) {
+                syncActiveDashQualityFromPlayer(videoSize.height)
+            }
         }
 
         override fun onRenderedFirstFrame() {
@@ -370,6 +422,24 @@ class PlaybackManager internal constructor(
         override fun onTracksChanged(tracks: Tracks) {
             val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
             trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+            if (isActiveDashAbr) {
+                val pendingHeight = pendingManualDashHeight
+                if (!isAutoQualityEnabled && pendingHeight != null && pendingHeight > 0) {
+                    val matched = trackManager.applyManualVideoSelection(
+                        player = player,
+                        targetHeight = pendingHeight,
+                        preferHighFps = pendingManualDashHighFps
+                    )
+                    if (matched) {
+                        pendingManualDashHeight = null
+                    }
+                }
+                val activeHeight = player.videoFormat?.height?.takeIf { it > 0 }
+                    ?: findSelectedVideoTrackHeight(tracks)
+                if (activeHeight != null) {
+                    syncActiveDashQualityFromPlayer(activeHeight)
+                }
+            }
             PTLog.d("PlaybackManager", "onTracksChanged: updated CC state (native=$useNativeTracks, enabled=$currentCcEnabled, lang=$currentPreferredLang)")
         }
 
@@ -428,7 +498,142 @@ class PlaybackManager internal constructor(
         return incomingBundle.copy(subtitles = merged)
     }
 
-    private fun buildCompositeMediaSource(
+    private data class BuiltMediaSourceResult(
+        val mediaSource: androidx.media3.exoplayer.source.MediaSource,
+        val isDashAbr: Boolean,
+        val dashVideoStreams: List<StreamItem> = emptyList()
+    )
+
+    private fun findSelectedVideoTrackHeight(tracks: Tracks): Int? {
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO || !group.isSelected) continue
+            for (i in 0 until group.length) {
+                if (group.isTrackSelected(i)) {
+                    val h = group.getTrackFormat(i).height
+                    if (h > 0) return h
+                }
+            }
+        }
+        return null
+    }
+
+    private fun syncActiveDashQualityFromPlayer(renderedHeight: Int) {
+        if (renderedHeight <= 0) return
+        val renderedFps = player.videoFormat?.frameRate ?: 0f
+        val isHighFps = renderedFps >= 48f
+        val matchedStream = activeDashVideoStreams
+            .filter {
+                val h = if (it.height > 0) it.height else VideoUtils.parseResolutionHeight(it.quality)
+                h == renderedHeight
+            }
+            .minByOrNull { stream ->
+                val streamHighFps = stream.fps >= 48 || VideoUtils.isHighFrameRate(stream.quality)
+                if (streamHighFps == isHighFps) 0 else 1
+            }
+
+        if (matchedStream != null) {
+            currentStream = matchedStream
+            _activeStreamQuality.value = matchedStream.quality
+        } else {
+            val label = if (isHighFps) "${renderedHeight}p60" else "${renderedHeight}p"
+            _activeStreamQuality.value = label
+        }
+    }
+
+    private fun dashStreamsContainTarget(streams: List<StreamItem>, target: StreamItem): Boolean {
+        val targetHeight = if (target.height > 0) target.height else VideoUtils.parseResolutionHeight(target.quality)
+        if (targetHeight <= 0) return false
+        return streams.any { candidate ->
+            val h = if (candidate.height > 0) candidate.height else VideoUtils.parseResolutionHeight(candidate.quality)
+            h == targetHeight
+        }
+    }
+
+    private fun resolveEffectiveAudioUrl(bundle: StreamBundle, stream: StreamItem): String? {
+        val streamHeight = VideoUtils.parseResolutionHeight(stream.quality)
+        val bwEstimate = bandwidthSampleTracker.bitrateEstimate
+        val preferLowBitrateAudio = !hasCustomAudioSelection &&
+            isAutoQualityEnabled &&
+            ((streamHeight in 1..360) || (bandwidthSampleTracker.hasMeasuredBandwidth && bwEstimate in 1 until 1_200_000L))
+        return if (preferLowBitrateAudio) {
+            bundle.lowBitrateAudioStreamUrl ?: bundle.bestAudioStreamUrl
+        } else {
+            bundle.bestAudioStreamUrl ?: bundle.lowBitrateAudioStreamUrl
+        }
+    }
+
+    private fun buildPlaybackSource(
+        videoId: String,
+        bundle: StreamBundle,
+        stream: StreamItem,
+        mediaSourceFactory: androidx.media3.exoplayer.source.DefaultMediaSourceFactory,
+        allowDashAbr: Boolean = true
+    ): BuiltMediaSourceResult {
+        val isManifest = stream.format == "m3u8" || stream.format == "mpd"
+        val canTryDash = allowDashAbr &&
+            !_isAudioOnlyMode.value &&
+            !bundle.isLive &&
+            !bundle.isUpcoming &&
+            !isManifest &&
+            videoId !in dashDisabledVideoIds &&
+            dashManifestGenerator.canGenerateDashManifest(bundle)
+
+        if (canTryDash) {
+            val candidateDashStreams = dashManifestGenerator.selectDashVideoStreams(bundle)
+            val supportsRequestedTier = isAutoQualityEnabled || dashStreamsContainTarget(candidateDashStreams, stream)
+            if (supportsRequestedTier) {
+                val preferredAudioUrl = if (hasCustomAudioSelection) {
+                    bundle.bestAudioStreamUrl
+                } else {
+                    bundle.bestAudioStreamUrl ?: bundle.lowBitrateAudioStreamUrl
+                }
+                val builtDash = dashManifestGenerator.buildDashManifest(
+                    bundle = bundle,
+                    preferredAudioUrl = preferredAudioUrl
+                )
+                if (builtDash != null) {
+                    val metadata = MediaMetadata.Builder()
+                        .setTitle(bundle.title)
+                        .setArtist(bundle.uploaderName)
+                        .setArtworkUri(bundle.thumbnailUrl?.let { Uri.parse(it) })
+                        .build()
+                    val dashMediaItem = MediaItem.Builder()
+                        .setUri(Uri.EMPTY)
+                        .setMediaId(videoId)
+                        .setMimeType(MimeTypes.APPLICATION_MPD)
+                        .setMediaMetadata(metadata)
+                        .build()
+                    val dashSource = DashMediaSource.Factory(dataSourceFactory)
+                        .createMediaSource(builtDash.manifest, dashMediaItem)
+
+                    val finalSource = if (builtDash.includesAudio) {
+                        dashSource
+                    } else {
+                        val audioUrl = preferredAudioUrl ?: resolveEffectiveAudioUrl(bundle, stream)
+                        if (!audioUrl.isNullOrBlank()) {
+                            val audioSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(audioUrl))
+                            MergingMediaSource(/* adjustPeriodTimeOffsets= */ true, /* clipDurations= */ true, dashSource, audioSource)
+                        } else {
+                            dashSource
+                        }
+                    }
+
+                    return BuiltMediaSourceResult(
+                        mediaSource = finalSource,
+                        isDashAbr = true,
+                        dashVideoStreams = builtDash.videoStreams
+                    )
+                }
+            }
+        }
+
+        return BuiltMediaSourceResult(
+            mediaSource = buildSingleStreamMediaSource(videoId, bundle, stream, mediaSourceFactory),
+            isDashAbr = false
+        )
+    }
+
+    private fun buildSingleStreamMediaSource(
         videoId: String,
         bundle: StreamBundle,
         stream: StreamItem,
@@ -471,17 +676,7 @@ class PlaybackManager internal constructor(
         }
 
         val videoSource = mediaSourceFactory.createMediaSource(videoMediaItemBuilder.build())
-
-        val streamHeight = VideoUtils.parseResolutionHeight(stream.quality)
-        val bwEstimate = bandwidthSampleTracker.bitrateEstimate
-        val preferLowBitrateAudio = !hasCustomAudioSelection &&
-            isAutoQualityEnabled &&
-            ((streamHeight in 1..360) || (bandwidthSampleTracker.hasMeasuredBandwidth && bwEstimate in 1 until 1_200_000L))
-        val effectiveAudioUrl = if (preferLowBitrateAudio) {
-            bundle.lowBitrateAudioStreamUrl ?: bundle.bestAudioStreamUrl
-        } else {
-            bundle.bestAudioStreamUrl ?: bundle.lowBitrateAudioStreamUrl
-        }
+        val effectiveAudioUrl = resolveEffectiveAudioUrl(bundle, stream)
 
         val audioSource = if (stream.isAdaptive) {
             effectiveAudioUrl?.let { audioUrl ->
@@ -502,6 +697,37 @@ class PlaybackManager internal constructor(
         }
     }
 
+    private fun buildCompositeMediaSource(
+        videoId: String,
+        bundle: StreamBundle,
+        stream: StreamItem,
+        mediaSourceFactory: androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+    ): androidx.media3.exoplayer.source.MediaSource {
+        return buildSingleStreamMediaSource(videoId, bundle, stream, mediaSourceFactory)
+    }
+
+    private fun applyTrackParametersForCurrentSource(targetStream: StreamItem) {
+        if (isActiveDashAbr) {
+            if (isAutoQualityEnabled) {
+                pendingManualDashHeight = null
+                trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
+            } else {
+                val targetHeight = if (targetStream.height > 0) {
+                    targetStream.height
+                } else {
+                    VideoUtils.parseResolutionHeight(targetStream.quality)
+                }
+                val preferHighFps = targetStream.fps >= 48 || VideoUtils.isHighFrameRate(targetStream.quality)
+                val matched = trackManager.applyManualVideoSelection(player, targetHeight, preferHighFps)
+                pendingManualDashHeight = if (matched) null else targetHeight
+                pendingManualDashHighFps = preferHighFps
+            }
+        } else {
+            pendingManualDashHeight = null
+            trackManager.clearVideoTrackConstraints(player)
+        }
+    }
+
     fun play(videoId: String, bundle: StreamBundle, stream: StreamItem, startPosition: Long = 0) {
         val now = System.currentTimeMillis()
         val effectiveStartMs = if (!bundle.isLive && startPosition > 0L) startPosition else 0L
@@ -515,6 +741,8 @@ class PlaybackManager internal constructor(
         lastSwitchWasDowngrade = false
         autoUpgradesForCurrentVideo = 0
         consecutiveLowBufferTicks = 0
+        queuedNextDashVideoId = null
+        queuedNextDashVideoStreams = emptyList()
         
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
@@ -534,8 +762,11 @@ class PlaybackManager internal constructor(
         _bufferedPosition.value = effectiveStartMs
         _currentCues.value = emptyList()
         
-        val compositeSource = buildCompositeMediaSource(videoId, bundle, stream, mediaSourceFactory)
-        player.setMediaSource(compositeSource, effectiveStartMs)
+        val builtSource = buildPlaybackSource(videoId, bundle, stream, mediaSourceFactory)
+        isActiveDashAbr = builtSource.isDashAbr
+        activeDashVideoStreams = builtSource.dashVideoStreams
+        applyTrackParametersForCurrentSource(stream)
+        player.setMediaSource(builtSource.mediaSource, effectiveStartMs)
         
         player.prepare()
         player.playWhenReady = true
@@ -547,16 +778,46 @@ class PlaybackManager internal constructor(
 
     /**
      * Switches the video quality without stopping the player or resetting position.
+     * When playing via native DASH ABR, switches track selection parameters in-place with zero buffering.
      */
     fun switchQualitySeamlessly(videoId: String, bundle: StreamBundle, stream: StreamItem) {
-        if (currentStream?.url == stream.url &&
-            currentStream?.quality == stream.quality &&
-            player.currentMediaItem?.mediaId == videoId &&
+        val isSameActiveVideo = player.currentMediaItem?.mediaId == videoId &&
             player.playbackState != Player.STATE_IDLE
+
+        // Fast path: DASH is already active on this video -> switch via TrackSelectionParameters (zero reload/loading)
+        if (isActiveDashAbr && isSameActiveVideo) {
+            if (isAutoQualityEnabled) {
+                pendingManualDashHeight = null
+                trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
+                return
+            }
+            if (dashStreamsContainTarget(activeDashVideoStreams, stream)) {
+                val targetHeight = if (stream.height > 0) {
+                    stream.height
+                } else {
+                    VideoUtils.parseResolutionHeight(stream.quality)
+                }
+                val preferHighFps = stream.fps >= 48 || VideoUtils.isHighFrameRate(stream.quality)
+                val matched = trackManager.applyManualVideoSelection(player, targetHeight, preferHighFps)
+                pendingManualDashHeight = if (matched) null else targetHeight
+                pendingManualDashHighFps = preferHighFps
+                currentStream = stream
+                _activeStreamQuality.value = stream.quality
+                lastQualitySwitchTime = System.currentTimeMillis()
+                PTLog.d("PlaybackManager", "Switched DASH quality in-place via TrackSelectionParameters to ${stream.quality}")
+                return
+            }
+        }
+
+        if (!isAutoQualityEnabled &&
+            currentStream?.url == stream.url &&
+            currentStream?.quality == stream.quality &&
+            isSameActiveVideo
         ) {
             _activeStreamQuality.value = stream.quality
             return
         }
+
         val now = System.currentTimeMillis()
         val mergedBundle = mergeCachedSubtitles(bundle)
         currentBundle = mergedBundle
@@ -569,9 +830,12 @@ class PlaybackManager internal constructor(
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
 
-        val compositeSource = buildCompositeMediaSource(videoId, mergedBundle, stream, mediaSourceFactory)
+        val builtSource = buildPlaybackSource(videoId, mergedBundle, stream, mediaSourceFactory)
+        isActiveDashAbr = builtSource.isDashAbr
+        activeDashVideoStreams = builtSource.dashVideoStreams
+        applyTrackParametersForCurrentSource(stream)
 
-        player.setMediaSource(compositeSource, currentPosition)
+        player.setMediaSource(builtSource.mediaSource, currentPosition)
         player.prepare()
         val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
         trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
@@ -590,6 +854,12 @@ class PlaybackManager internal constructor(
         val effectiveStartMs = startPosition.coerceAtLeast(0L)
         currentBundle = bundle
         currentStream = null
+        isActiveDashAbr = false
+        activeDashVideoStreams = emptyList()
+        pendingManualDashHeight = null
+        queuedNextDashVideoId = null
+        queuedNextDashVideoStreams = emptyList()
+        trackManager.clearVideoTrackConstraints(player)
         _activeStreamQuality.value = null
         val metadata = MediaMetadata.Builder()
             .setTitle(title)
@@ -643,6 +913,11 @@ class PlaybackManager internal constructor(
         currentStream = null
         currentExtractedAt = 0L
         hasCustomAudioSelection = false
+        isActiveDashAbr = false
+        activeDashVideoStreams = emptyList()
+        pendingManualDashHeight = null
+        queuedNextDashVideoId = null
+        queuedNextDashVideoStreams = emptyList()
         lastSwitchWasDowngrade = false
         autoUpgradesForCurrentVideo = 0
         consecutiveLowBufferTicks = 0
@@ -700,10 +975,13 @@ class PlaybackManager internal constructor(
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
 
-        val compositeSource = buildCompositeMediaSource(videoId, mergedBundle, stream, mediaSourceFactory)
+        val builtSource = buildPlaybackSource(videoId, mergedBundle, stream, mediaSourceFactory)
+        isActiveDashAbr = builtSource.isDashAbr
+        activeDashVideoStreams = builtSource.dashVideoStreams
+        applyTrackParametersForCurrentSource(stream)
 
-        PTLog.d("PlaybackManager", "Performing hot-swap for $videoId at position $position")
-        player.setMediaSource(compositeSource, position.coerceAtLeast(0L))
+        PTLog.d("PlaybackManager", "Performing hot-swap for $videoId at position $position (dashAbr=$isActiveDashAbr)")
+        player.setMediaSource(builtSource.mediaSource, position.coerceAtLeast(0L))
         player.prepare()
         player.play()
         val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
@@ -739,10 +1017,13 @@ class PlaybackManager internal constructor(
         currentBundle = customBundle
         val isManifest = videoStream.format == "m3u8" || videoStream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
-        val compositeSource = buildCompositeMediaSource(videoId, customBundle, videoStream, mediaSourceFactory)
+        val builtSource = buildPlaybackSource(videoId, customBundle, videoStream, mediaSourceFactory)
+        isActiveDashAbr = builtSource.isDashAbr
+        activeDashVideoStreams = builtSource.dashVideoStreams
+        applyTrackParametersForCurrentSource(videoStream)
 
         PTLog.d("PlaybackManager", "Switching audio track for $videoId to ${audioStream.quality}")
-        player.setMediaSource(compositeSource, false)
+        player.setMediaSource(builtSource.mediaSource, false)
         player.prepare()
         if (position > 0) {
             player.seekTo(position)
@@ -866,39 +1147,19 @@ class PlaybackManager internal constructor(
         
         val stream = selectAutoQualityStream(bundle.videoStreams)
             ?: bundle.videoStreams.firstOrNull() ?: return
-            
-        val metadata = MediaMetadata.Builder()
-            .setTitle(bundle.title)
-            .setArtist(bundle.uploaderName)
-            .setArtworkUri(bundle.thumbnailUrl?.let { Uri.parse(it) })
-            .build()
 
-        val mediaItemBuilder = MediaItem.Builder()
-            .setUri(stream.url)
-            .setMediaId(video.id)
-            .setMediaMetadata(metadata)
-
-        if (stream.format == "m3u8" || stream.format == "mpd") {
-            val mimeType = if (stream.format == "mpd") MimeTypes.APPLICATION_MPD else MimeTypes.APPLICATION_M3U8
-            mediaItemBuilder.setMimeType(mimeType)
-        }
-
-        val mediaItem = mediaItemBuilder.build()
-        val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
-        val finalSource = if (stream.isAdaptive) {
-            val audioUrl = bundle.bestAudioStreamUrl
-            if (audioUrl != null) {
-                val videoSource = mediaSourceFactory.createMediaSource(mediaItem)
-                val audioSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(audioUrl))
-                MergingMediaSource(videoSource, audioSource)
-            } else {
-                mediaSourceFactory.createMediaSource(mediaItem)
-            }
+        val isManifest = stream.format == "m3u8" || stream.format == "mpd"
+        val mediaSourceFactory = createMediaSourceFactory(isManifest)
+        val builtSource = buildPlaybackSource(video.id, bundle, stream, mediaSourceFactory)
+        if (builtSource.isDashAbr) {
+            queuedNextDashVideoId = video.id
+            queuedNextDashVideoStreams = builtSource.dashVideoStreams
         } else {
-            mediaSourceFactory.createMediaSource(mediaItem)
+            queuedNextDashVideoId = null
+            queuedNextDashVideoStreams = emptyList()
         }
 
-        player.addMediaSource(1, finalSource)
+        player.addMediaSource(1, builtSource.mediaSource)
     }
 
     fun prepareNextLocalSource(video: com.arslandaim.playtube.domain.model.VideoItem, file: java.io.File) {
@@ -924,6 +1185,9 @@ class PlaybackManager internal constructor(
         consecutiveLowBufferTicks = 0
         if (!enabled) {
             stopBufferingWatchdog()
+        } else if (isActiveDashAbr) {
+            pendingManualDashHeight = null
+            trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
         }
     }
 
@@ -947,11 +1211,14 @@ class PlaybackManager internal constructor(
         val wasPlaying = player.isPlaying
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
-        val compositeSource = buildCompositeMediaSource(videoId, bundle, stream, mediaSourceFactory)
+        val builtSource = buildPlaybackSource(videoId, bundle, stream, mediaSourceFactory)
+        isActiveDashAbr = builtSource.isDashAbr
+        activeDashVideoStreams = builtSource.dashVideoStreams
+        applyTrackParametersForCurrentSource(stream)
 
         lastPlaybackDisruptionTime = System.currentTimeMillis()
         consecutiveLowBufferTicks = 0
-        player.setMediaSource(compositeSource, pos)
+        player.setMediaSource(builtSource.mediaSource, pos)
         player.prepare()
         if (wasPlaying) player.play()
         val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
@@ -991,7 +1258,7 @@ class PlaybackManager internal constructor(
 
     private fun startBufferingWatchdog() {
         bufferingWatchdogJob?.cancel()
-        if (!isAutoQualityEnabled || _isAudioOnlyMode.value) return
+        if (!isAutoQualityEnabled || isActiveDashAbr || _isAudioOnlyMode.value) return
         bufferingWatchdogJob = managerScope.launch {
             while (isActive && player.playbackState == Player.STATE_BUFFERING) {
                 delay(AutoQualityPolicy.BUFFERING_WATCHDOG_STALL_MS)
@@ -1002,7 +1269,9 @@ class PlaybackManager internal constructor(
                 val isNearEnd = AutoQualityPolicy.isNearEndOfVideo(pos, bufPos, dur)
                 if (player.playbackState == Player.STATE_BUFFERING &&
                     player.playWhenReady &&
+                    networkUtils.isNetworkAvailable() &&
                     isAutoQualityEnabled &&
+                    !isActiveDashAbr &&
                     !_isAudioOnlyMode.value &&
                     !player.isCurrentMediaItemLive &&
                     !isNearEnd &&
@@ -1040,9 +1309,9 @@ class PlaybackManager internal constructor(
                 _duration.value = dur
                 _bufferedPosition.value = bufPos
 
-                // Dynamic ABR: guarded buffer-depletion downgrade & direct-jump hysteresis upgrade
+                // Dynamic ABR fallback for non-DASH streams (native DashMediaSource handles ABR silently at segment boundaries)
                 val now = System.currentTimeMillis()
-                if (isAutoQualityEnabled && !_isAudioOnlyMode.value && !player.isCurrentMediaItemLive && player.playWhenReady) {
+                if (isAutoQualityEnabled && !isActiveDashAbr && !_isAudioOnlyMode.value && !player.isCurrentMediaItemLive && player.playWhenReady) {
                     val estimate = bandwidthSampleTracker.bitrateEstimate
                     val hasMeasured = bandwidthSampleTracker.hasMeasuredBandwidth
                     val bufferedAheadMs = (bufPos - currentPos).coerceAtLeast(0L)

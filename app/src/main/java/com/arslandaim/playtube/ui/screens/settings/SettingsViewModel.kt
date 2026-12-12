@@ -11,16 +11,18 @@ import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arslandaim.playtube.data.local.PreferencesManager
+import com.arslandaim.playtube.domain.recommendation.CanonicalTopic
+import com.arslandaim.playtube.domain.recommendation.TopicClassifier
 import com.arslandaim.playtube.domain.repository.DownloadRepository
 import com.arslandaim.playtube.domain.repository.LibraryRepository
+import com.arslandaim.playtube.domain.usecase.GetRecommendationsUseCase
+import com.arslandaim.playtube.domain.usecase.UpdateUserInterestsUseCase
 import com.arslandaim.playtube.utils.LocaleUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -30,7 +32,8 @@ import javax.inject.Inject
 data class ChannelStat(
     val channelName: String,
     val count: Int,
-    val percentage: Float
+    val percentage: Float,
+    val avgCompletionPercent: Int? = null
 )
 
 @HiltViewModel
@@ -39,16 +42,21 @@ class SettingsViewModel @Inject constructor(
     private val preferencesManager: PreferencesManager,
     private val downloadRepository: DownloadRepository,
     private val libraryRepository: LibraryRepository,
-    private val notificationWorkScheduler: com.arslandaim.playtube.workers.NotificationWorkScheduler
+    private val notificationWorkScheduler: com.arslandaim.playtube.workers.NotificationWorkScheduler,
+    private val updateUserInterestsUseCase: UpdateUserInterestsUseCase,
+    private val getRecommendationsUseCase: GetRecommendationsUseCase
 ) : ViewModel() {
+
+    init {
+        viewModelScope.launch {
+            runCatching { libraryRepository.normalizeLegacyInterestsIfNeeded() }
+        }
+    }
 
     val isHistoryEnabled: StateFlow<Boolean> = preferencesManager.isHistoryEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val isSearchHistoryPaused: StateFlow<Boolean> = preferencesManager.isSearchHistoryPaused
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
-
-    val isShortsHistoryPaused: StateFlow<Boolean> = preferencesManager.isShortsHistoryPaused
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val isPipEnabled: StateFlow<Boolean> = preferencesManager.isPipEnabled
@@ -106,8 +114,18 @@ class SettingsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val userInterests: StateFlow<List<com.arslandaim.playtube.data.local.UserInterestEntity>> = libraryRepository.getInterestsFlow()
-        .map { list -> list.sortedByDescending { it.weight } }
+        .map { list ->
+            list.filter { TopicClassifier.isCanonicalTopicName(it.keyword) }
+                .sortedByDescending { it.weight }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val relatedGraphCandidateCount: StateFlow<Int> = libraryRepository.getRelatedGraphCandidateCountFlow()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val modeledCreatorsCount: StateFlow<Int> = libraryRepository.getChannelAffinitiesFlow()
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val totalWatchTimeFormatted: StateFlow<String> = libraryRepository.getHistory()
         .map { history ->
@@ -123,17 +141,36 @@ class SettingsViewModel @Inject constructor(
         .map { it.size }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val topWatchedChannel: StateFlow<String?> = libraryRepository.getHistory()
-        .map { history ->
-            history.groupingBy { it.uploaderName }
+    val topWatchedChannel: StateFlow<String?> = combine(
+        libraryRepository.getChannelAffinitiesFlow(),
+        libraryRepository.getHistory()
+    ) { affinities, history ->
+        affinities.firstOrNull()?.channelName
+            ?: history.groupingBy { it.uploaderName }
                 .eachCount()
                 .maxByOrNull { it.value }
                 ?.key
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val topChannelsList: StateFlow<List<ChannelStat>> = libraryRepository.getHistory()
-        .map { history ->
+    val topChannelsList: StateFlow<List<ChannelStat>> = combine(
+        libraryRepository.getChannelAffinitiesFlow(),
+        libraryRepository.getHistory()
+    ) { affinities, history ->
+        if (affinities.isNotEmpty()) {
+            val top = affinities.take(6)
+            val maxScore = (top.maxOfOrNull { it.affinityScore } ?: 1f).coerceAtLeast(1f)
+            top.map { entity ->
+                val completionPct = if (entity.watchCount > 0 && entity.avgCompletionRatio > 0f) {
+                    (entity.avgCompletionRatio * 100f).toInt().coerceIn(1, 100)
+                } else null
+                ChannelStat(
+                    channelName = entity.channelName,
+                    count = entity.watchCount,
+                    percentage = (entity.affinityScore / maxScore).coerceIn(0.05f, 1f),
+                    avgCompletionPercent = completionPct
+                )
+            }
+        } else {
             val total = history.size
             if (total == 0) emptyList()
             else {
@@ -151,7 +188,7 @@ class SettingsViewModel @Inject constructor(
                     }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val subtitleFontSize: StateFlow<Float> = preferencesManager.subtitleFontSize
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 16f)
@@ -173,12 +210,6 @@ class SettingsViewModel @Inject constructor(
     fun setSearchHistoryPaused(paused: Boolean) {
         viewModelScope.launch {
             preferencesManager.setSearchHistoryPaused(paused)
-        }
-    }
-
-    fun setShortsHistoryPaused(paused: Boolean) {
-        viewModelScope.launch {
-            preferencesManager.setShortsHistoryPaused(paused)
         }
     }
 
@@ -290,9 +321,28 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun toggleManagedTopic(topic: CanonicalTopic, isSelected: Boolean) {
+        viewModelScope.launch {
+            if (isSelected) {
+                updateUserInterestsUseCase.addExplicitTopic(topic, weight = 8.0f)
+            } else {
+                updateUserInterestsUseCase.removeTopic(topic.displayName)
+            }
+            getRecommendationsUseCase.invalidateCache()
+        }
+    }
+
+    fun removeLearnedTopic(topicName: String) {
+        viewModelScope.launch {
+            updateUserInterestsUseCase.removeTopic(topicName)
+            getRecommendationsUseCase.invalidateCache()
+        }
+    }
+
     fun clearLearnedInterests() {
         viewModelScope.launch {
             libraryRepository.clearAllInterests()
+            getRecommendationsUseCase.invalidateCache()
         }
     }
 

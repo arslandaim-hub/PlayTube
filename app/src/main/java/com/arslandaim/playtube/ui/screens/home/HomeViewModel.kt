@@ -54,6 +54,8 @@ class HomeViewModel @Inject constructor(
     private val markNotInterestedUseCase: com.arslandaim.playtube.domain.usecase.MarkNotInterestedUseCase,
     private val getTrendingVideosUseCase: com.arslandaim.playtube.domain.usecase.GetTrendingVideosUseCase,
     private val playbackPrefetcher: com.arslandaim.playtube.data.network.PlaybackPrefetcher,
+    private val homeFeedPreloader: com.arslandaim.playtube.data.network.HomeFeedPreloader,
+    private val networkUtils: com.arslandaim.playtube.utils.NetworkUtils,
     val inlineFeedPlayerManager: InlineFeedPlayerManager,
     miniPlayerManager: com.arslandaim.playtube.ui.screens.player.MiniPlayerManager
 ) : ViewModel() {
@@ -101,6 +103,7 @@ class HomeViewModel @Inject constructor(
 
     private var trendingFetchJob: Job? = null
     private var shortsShelfJob: Job? = null
+    private val sessionCategoryFeeds = mutableMapOf<String, Pair<List<VideoItem>, Page?>>()
 
     private fun getCategorySearchQuery(category: String): String {
         return when (category.lowercase()) {
@@ -122,48 +125,50 @@ class HomeViewModel @Inject constructor(
     }
 
     init {
-        // Phase 1: Load cached feed immediately if "All" is selected
-        viewModelScope.launch {
-            libraryRepository.getCachedFeed("home_all").collect { cache ->
-                val currentCategory = _internalState.value.selectedCategory
-                if (cache != null && _internalState.value.trendingVideos.isEmpty() && currentCategory.equals("All", ignoreCase = true)) {
-                    val cleanCached = cache.videos.filter { !VideoUtils.isShort(it) }
-                    _internalState.update { it.copy(trendingVideos = cleanCached, isTrendingLoading = false) }
-                    playbackPrefetcher.prefetchViewport(cleanCached.map { it.id })
-                }
-            }
-        }
-        // Hydrate cached Home Shorts shelf once on cold start to avoid layout jump
-        viewModelScope.launch {
-            val cache = libraryRepository.getCachedFeed(HOME_SHORTS_CACHE_KEY).firstOrNull()
-            if (cache != null && _internalState.value.shortsShelfVideos.isEmpty()) {
-                val cachedShorts = cache.videos.distinctBy { it.id }.take(HOME_SHORTS_SHELF_COUNT)
-                if (cachedShorts.isNotEmpty()) {
-                    _internalState.update {
-                        it.copy(shortsShelfVideos = cachedShorts, isShortsShelfLoading = false)
-                    }
-                }
-            }
-        }
+        // Fresh-first startup: keep shimmer loading skeleton visible until the preloaded fresh
+        // Home feed & Shorts shelf arrive (no stale cross-session Room cache flash when online).
         loadTrending()
         loadHomeShortsShelf()
     }
 
-    fun loadHomeShortsShelf() {
+    private suspend fun loadOfflineCachedFeed(cacheKey: String): List<VideoItem> {
+        val cached = libraryRepository.getCachedFeed(cacheKey).firstOrNull()?.videos.orEmpty()
+        return cached.filter { !VideoUtils.isShort(it) }
+    }
+
+    fun loadHomeShortsShelf(forceRefresh: Boolean = false) {
         shortsShelfJob?.cancel()
         shortsShelfJob = viewModelScope.launch {
-            fetchHomeShortsShelf()
+            fetchHomeShortsShelf(forceRefresh = forceRefresh)
         }
     }
 
-    private suspend fun fetchHomeShortsShelf() {
+    private suspend fun fetchHomeShortsShelf(forceRefresh: Boolean = false) {
         val hadExisting = _internalState.value.shortsShelfVideos.isNotEmpty()
         if (!hadExisting) {
             _internalState.update { it.copy(isShortsShelfLoading = true) }
         }
         try {
-            val freshShorts = shortsRepository.loadHomeShortsShelf(HOME_SHORTS_SHELF_COUNT)
-                .distinctBy { it.id }
+            if (!networkUtils.isNetworkAvailable()) {
+                val cachedShorts = libraryRepository.getCachedFeed(HOME_SHORTS_CACHE_KEY)
+                    .firstOrNull()?.videos
+                    ?.distinctBy { it.id }
+                    ?.take(HOME_SHORTS_SHELF_COUNT)
+                    .orEmpty()
+                _internalState.update {
+                    it.copy(
+                        shortsShelfVideos = if (cachedShorts.isNotEmpty()) cachedShorts else it.shortsShelfVideos,
+                        isShortsShelfLoading = false
+                    )
+                }
+                return
+            }
+
+            val freshShorts = homeFeedPreloader.consumeOrFetchShortsShelf(
+                count = HOME_SHORTS_SHELF_COUNT,
+                forceRefresh = forceRefresh
+            ).distinctBy { it.id }
+
             if (freshShorts.isNotEmpty()) {
                 _internalState.update {
                     it.copy(
@@ -173,13 +178,44 @@ class HomeViewModel @Inject constructor(
                 }
                 libraryRepository.updateCachedFeed(HOME_SHORTS_CACHE_KEY, freshShorts)
             } else {
-                _internalState.update { it.copy(isShortsShelfLoading = false) }
+                // Graceful fallback to cached shorts only if fresh fetch returned empty
+                val fallbackShorts = if (!hadExisting) {
+                    libraryRepository.getCachedFeed(HOME_SHORTS_CACHE_KEY)
+                        .firstOrNull()?.videos
+                        ?.distinctBy { it.id }
+                        ?.take(HOME_SHORTS_SHELF_COUNT)
+                        .orEmpty()
+                } else {
+                    emptyList()
+                }
+                _internalState.update {
+                    it.copy(
+                        shortsShelfVideos = if (fallbackShorts.isNotEmpty()) fallbackShorts else it.shortsShelfVideos,
+                        isShortsShelfLoading = false
+                    )
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
             // Never disrupt the Home video feed if the Shorts shelf fails to load
-            _internalState.update { it.copy(isShortsShelfLoading = false) }
+            val fallbackShorts = if (!hadExisting) {
+                runCatching {
+                    libraryRepository.getCachedFeed(HOME_SHORTS_CACHE_KEY)
+                        .firstOrNull()?.videos
+                        ?.distinctBy { it.id }
+                        ?.take(HOME_SHORTS_SHELF_COUNT)
+                        .orEmpty()
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            _internalState.update {
+                it.copy(
+                    shortsShelfVideos = if (fallbackShorts.isNotEmpty()) fallbackShorts else it.shortsShelfVideos,
+                    isShortsShelfLoading = false
+                )
+            }
         }
     }
 
@@ -192,7 +228,7 @@ class HomeViewModel @Inject constructor(
                 when {
                     category.equals("All", ignoreCase = true) -> coroutineScope {
                         val trendingDeferred = async { fetchTrending(isRefresh = true) }
-                        val shortsDeferred = async { fetchHomeShortsShelf() }
+                        val shortsDeferred = async { fetchHomeShortsShelf(forceRefresh = true) }
                         trendingDeferred.await()
                         shortsDeferred.await()
                     }
@@ -211,20 +247,29 @@ class HomeViewModel @Inject constructor(
         trendingFetchJob?.cancel()
         trendingFetchJob = viewModelScope.launch {
             val cacheKey = getCategoryCacheKey(category)
-            val cachedFeed = libraryRepository.getCachedFeed(cacheKey).firstOrNull()
-            val cachedVideos = cachedFeed?.videos ?: emptyList()
-
-            _internalState.update { 
-                it.copy(
-                    selectedCategory = category,
-                    isTrendingLoading = cachedVideos.isEmpty(),
-                    trendingVideos = cachedVideos,
-                    error = null
-                )
+            val sessionCached = sessionCategoryFeeds[cacheKey]
+            if (sessionCached != null && sessionCached.first.isNotEmpty()) {
+                _internalState.update {
+                    it.copy(
+                        selectedCategory = category,
+                        isTrendingLoading = false,
+                        trendingVideos = sessionCached.first,
+                        nextTrendingPage = sessionCached.second,
+                        error = null
+                    )
+                }
+                return@launch
             }
 
-            if (cachedVideos.isNotEmpty()) {
-                playbackPrefetcher.prefetchViewport(cachedVideos.map { it.id })
+            // Show shimmer skeleton while fetching fresh category videos (no stale cross-session cache flash)
+            _internalState.update {
+                it.copy(
+                    selectedCategory = category,
+                    isTrendingLoading = true,
+                    trendingVideos = emptyList(),
+                    nextTrendingPage = null,
+                    error = null
+                )
             }
 
             try {
@@ -240,13 +285,31 @@ class HomeViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 if (coroutineContext.isActive) {
-                    _internalState.update { it.copy(error = PlayTubeError.fromThrowable(e), isTrendingLoading = false) }
+                    val fallback = loadOfflineCachedFeed(cacheKey)
+                    if (fallback.isNotEmpty()) {
+                        _internalState.update { it.copy(trendingVideos = fallback, error = null, isTrendingLoading = false) }
+                    } else {
+                        _internalState.update { it.copy(error = PlayTubeError.fromThrowable(e), isTrendingLoading = false) }
+                    }
                 }
             }
         }
     }
 
     private suspend fun fetchPureTrending() {
+        val cacheKey = getCategoryCacheKey("Trending")
+        if (!networkUtils.isNetworkAvailable()) {
+            val fallback = loadOfflineCachedFeed(cacheKey)
+            _internalState.update {
+                if (fallback.isNotEmpty()) {
+                    it.copy(trendingVideos = fallback, nextTrendingPage = null, isPersonalized = false, error = null)
+                } else {
+                    it.copy(error = PlayTubeError.Network)
+                }
+            }
+            return
+        }
+
         try {
             val trendingResult = getTrendingVideosUseCase().getOrNull()
             val trendingVideos = trendingResult?.items ?: emptyList()
@@ -263,23 +326,51 @@ class HomeViewModel @Inject constructor(
                 !isBlacklisted && !isAi && !isShort
             }
 
-            _internalState.update { 
-                it.copy(
-                    trendingVideos = cleanVideos,
-                    nextTrendingPage = trendingResult?.nextPage,
-                    isPersonalized = false
-                )
+            if (cleanVideos.isNotEmpty()) {
+                sessionCategoryFeeds[cacheKey] = cleanVideos to trendingResult?.nextPage
+                _internalState.update {
+                    it.copy(
+                        trendingVideos = cleanVideos,
+                        nextTrendingPage = trendingResult?.nextPage,
+                        isPersonalized = false,
+                        error = null
+                    )
+                }
+                playbackPrefetcher.prefetchViewport(cleanVideos.map { it.id })
+                libraryRepository.updateCachedFeed(cacheKey, cleanVideos)
+            } else if (_internalState.value.trendingVideos.isEmpty()) {
+                val fallback = loadOfflineCachedFeed(cacheKey)
+                if (fallback.isNotEmpty()) {
+                    _internalState.update { it.copy(trendingVideos = fallback, nextTrendingPage = null, isPersonalized = false) }
+                }
             }
-
-            playbackPrefetcher.prefetchViewport(cleanVideos.map { it.id })
-            libraryRepository.updateCachedFeed(getCategoryCacheKey("Trending"), cleanVideos)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            _internalState.update { it.copy(error = PlayTubeError.fromThrowable(e)) }
+            val fallback = if (_internalState.value.trendingVideos.isEmpty()) loadOfflineCachedFeed(cacheKey) else emptyList()
+            _internalState.update {
+                if (fallback.isNotEmpty()) {
+                    it.copy(trendingVideos = fallback, error = null)
+                } else {
+                    it.copy(error = PlayTubeError.fromThrowable(e))
+                }
+            }
         }
     }
 
     private suspend fun fetchCategoryVideos(category: String) {
+        val cacheKey = getCategoryCacheKey(category)
+        if (!networkUtils.isNetworkAvailable()) {
+            val fallback = loadOfflineCachedFeed(cacheKey)
+            _internalState.update {
+                if (fallback.isNotEmpty()) {
+                    it.copy(trendingVideos = fallback, nextTrendingPage = null, error = null)
+                } else {
+                    it.copy(error = PlayTubeError.Network)
+                }
+            }
+            return
+        }
+
         try {
             val query = getCategorySearchQuery(category)
             val searchResult = searchRepository.search(query)
@@ -299,21 +390,33 @@ class HomeViewModel @Inject constructor(
                 !isBlacklisted && !isAi && !isShort
             }
 
-            _internalState.update { 
-                it.copy(
-                    trendingVideos = cleanVideos,
-                    nextTrendingPage = searchResult.nextPage
-                )
+            if (cleanVideos.isNotEmpty()) {
+                sessionCategoryFeeds[cacheKey] = cleanVideos to searchResult.nextPage
+                _internalState.update {
+                    it.copy(
+                        trendingVideos = cleanVideos,
+                        nextTrendingPage = searchResult.nextPage,
+                        error = null
+                    )
+                }
+                playbackPrefetcher.prefetchViewport(cleanVideos.map { it.id })
+                libraryRepository.updateCachedFeed(cacheKey, cleanVideos)
+            } else if (_internalState.value.trendingVideos.isEmpty()) {
+                val fallback = loadOfflineCachedFeed(cacheKey)
+                if (fallback.isNotEmpty()) {
+                    _internalState.update { it.copy(trendingVideos = fallback, nextTrendingPage = null) }
+                }
             }
-
-            // Phase 3: Proactive Top-Items Viewport Prefetching for Category
-            playbackPrefetcher.prefetchViewport(cleanVideos.map { it.id })
-
-            // Phase 1: Silent Cache Update for Category
-            libraryRepository.updateCachedFeed(getCategoryCacheKey(category), cleanVideos)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            _internalState.update { it.copy(error = PlayTubeError.fromThrowable(e)) }
+            val fallback = if (_internalState.value.trendingVideos.isEmpty()) loadOfflineCachedFeed(cacheKey) else emptyList()
+            _internalState.update {
+                if (fallback.isNotEmpty()) {
+                    it.copy(trendingVideos = fallback, error = null)
+                } else {
+                    it.copy(error = PlayTubeError.fromThrowable(e))
+                }
+            }
         }
     }
 
@@ -330,60 +433,76 @@ class HomeViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 if (coroutineContext.isActive) {
-                    _internalState.update { it.copy(error = PlayTubeError.fromThrowable(e), isTrendingLoading = false) }
+                    val fallback = loadOfflineCachedFeed(getCategoryCacheKey("All"))
+                    if (fallback.isNotEmpty()) {
+                        _internalState.update { it.copy(trendingVideos = fallback, error = null, isTrendingLoading = false) }
+                    } else {
+                        _internalState.update { it.copy(error = PlayTubeError.fromThrowable(e), isTrendingLoading = false) }
+                    }
                 }
             }
         }
     }
 
     private suspend fun fetchTrending(isRefresh: Boolean) {
+        val cacheKey = getCategoryCacheKey("All")
+        if (!networkUtils.isNetworkAvailable()) {
+            val fallback = loadOfflineCachedFeed(cacheKey)
+            _internalState.update {
+                if (fallback.isNotEmpty()) {
+                    it.copy(
+                        trendingVideos = fallback,
+                        nextTrendingPage = null,
+                        isPersonalized = false,
+                        error = null
+                    )
+                } else {
+                    it.copy(error = PlayTubeError.Network)
+                }
+            }
+            return
+        }
+
         try {
-            // First, try to get personalized recommendations
-            val recommendations = getRecommendationsUseCase(forceRefresh = isRefresh).getOrDefault(emptyList())
-            
-            // Second, fetch actual trending from YouTube with pagination support
-            val trendingResult = getTrendingVideosUseCase().getOrNull()
-            val trendingVideos = trendingResult?.items ?: emptyList()
-            
-            // Strict deduplication: Remove trending videos that are already in recommendations
-            // This ensures the "Personalized" notification feels truly unique.
-            val filteredTrending = trendingVideos.filter { tv -> recommendations.none { it.id == tv.id } }
+            val freshFeed = homeFeedPreloader.consumeOrFetchHomeFeed(forceRefresh = isRefresh)
+            if (freshFeed.videos.isNotEmpty()) {
+                sessionCategoryFeeds[cacheKey] = freshFeed.videos to freshFeed.nextTrendingPage
+                _internalState.update {
+                    it.copy(
+                        trendingVideos = freshFeed.videos,
+                        nextTrendingPage = freshFeed.nextTrendingPage,
+                        isPersonalized = isRefresh && freshFeed.hasRecommendations,
+                        error = null
+                    )
+                }
 
-            val combinedVideos = if (recommendations.isNotEmpty()) {
-                (recommendations + filteredTrending).distinctBy { it.id }
-            } else {
-                trendingVideos
+                // Proactively prefetch top visible fresh videos for instant tap-to-play
+                playbackPrefetcher.prefetchViewport(freshFeed.videos.map { it.id })
+
+                // Persist fresh feed silently for offline fallback only
+                libraryRepository.updateCachedFeed(cacheKey, freshFeed.videos)
+            } else if (_internalState.value.trendingVideos.isEmpty()) {
+                val fallback = loadOfflineCachedFeed(cacheKey)
+                if (fallback.isNotEmpty()) {
+                    _internalState.update {
+                        it.copy(
+                            trendingVideos = fallback,
+                            nextTrendingPage = null,
+                            isPersonalized = false
+                        )
+                    }
+                }
             }
-
-            val blacklistedIds = libraryRepository.getBlacklistStatic().map { it.id }.toSet()
-            val isBlockAiEnabled = preferencesManager.isBlockAiContentEnabled.first()
-
-            val cleanVideos = combinedVideos.filter { video ->
-                val isBlacklisted = video.id in blacklistedIds || 
-                                    video.uploaderName in blacklistedIds || 
-                                    (video.uploaderUrl != null && video.uploaderUrl in blacklistedIds)
-                val isAi = isBlockAiEnabled && AiContentDetector.isAiContent(video)
-                val isShort = VideoUtils.isShort(video)
-                !isBlacklisted && !isAi && !isShort
-            }
-
-            _internalState.update { 
-                it.copy(
-                    trendingVideos = cleanVideos,
-                    nextTrendingPage = trendingResult?.nextPage,
-                    isPersonalized = isRefresh && recommendations.isNotEmpty()
-                )
-            }
-
-            // Phase 3: Proactive Top-Items Viewport Prefetching
-            playbackPrefetcher.prefetchViewport(cleanVideos.map { it.id })
-
-            // Phase 1: Silent Cache Update
-            libraryRepository.updateCachedFeed(getCategoryCacheKey("All"), cleanVideos)
-            
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            _internalState.update { it.copy(error = PlayTubeError.fromThrowable(e)) }
+            val fallback = if (_internalState.value.trendingVideos.isEmpty()) loadOfflineCachedFeed(cacheKey) else emptyList()
+            _internalState.update {
+                if (fallback.isNotEmpty()) {
+                    it.copy(trendingVideos = fallback, error = null)
+                } else {
+                    it.copy(error = PlayTubeError.fromThrowable(e))
+                }
+            }
         }
     }
 
@@ -412,16 +531,19 @@ class HomeViewModel @Inject constructor(
                                     val isShort = VideoUtils.isShort(video)
                                     !isBlacklisted && !isAi && !isShort
                                 }
+                                val updatedVideos = (_internalState.value.trendingVideos + cleanItems).distinctBy { it.id }
+                                val cacheKey = getCategoryCacheKey(category)
+                                sessionCategoryFeeds[cacheKey] = updatedVideos to result.nextPage
                                 _internalState.update { state ->
                                     state.copy(
-                                        trendingVideos = (state.trendingVideos + cleanItems).distinctBy { it.id },
+                                        trendingVideos = updatedVideos,
                                         nextTrendingPage = result.nextPage,
                                         isLoadingMore = false
                                     )
                                 }
                                 playbackPrefetcher.prefetchViewport(cleanItems.map { it.id })
-                                // Phase 1: Silent Cache Update
-                                libraryRepository.updateCachedFeed(getCategoryCacheKey(category), _internalState.value.trendingVideos)
+                                // Silent offline cache update
+                                libraryRepository.updateCachedFeed(cacheKey, updatedVideos)
                             }
                             .onFailure {
                                 _internalState.update { it.copy(isLoadingMore = false) }
@@ -430,10 +552,13 @@ class HomeViewModel @Inject constructor(
                         // Fallback to recommendations only on "All" tab if no trending page is available
                         val result = getRecommendationsUseCase()
                         val newVideos = result.getOrDefault(emptyList())
-                        
+                        val updatedVideos = (_internalState.value.trendingVideos + newVideos).distinctBy { it.id }
+                        val cacheKey = getCategoryCacheKey(category)
+                        sessionCategoryFeeds[cacheKey] = updatedVideos to _internalState.value.nextTrendingPage
+
                         _internalState.update { state ->
                             state.copy(
-                                trendingVideos = (state.trendingVideos + newVideos).distinctBy { it.id },
+                                trendingVideos = updatedVideos,
                                 isLoadingMore = false
                             )
                         }
@@ -462,15 +587,19 @@ class HomeViewModel @Inject constructor(
                             !isBlacklisted && !isAi && !isShort
                         }
 
+                        val updatedVideos = (_internalState.value.trendingVideos + cleanItems).distinctBy { it.id }
+                        val cacheKey = getCategoryCacheKey(category)
+                        sessionCategoryFeeds[cacheKey] = updatedVideos to searchResult.nextPage
+
                         _internalState.update { state ->
                             state.copy(
-                                trendingVideos = (state.trendingVideos + cleanItems).distinctBy { it.id },
+                                trendingVideos = updatedVideos,
                                 nextTrendingPage = searchResult.nextPage,
                                 isLoadingMore = false
                             )
                         }
                         playbackPrefetcher.prefetchViewport(cleanItems.map { it.id })
-                        libraryRepository.updateCachedFeed(getCategoryCacheKey(category), _internalState.value.trendingVideos)
+                        libraryRepository.updateCachedFeed(cacheKey, updatedVideos)
                     } else {
                         _internalState.update { it.copy(isLoadingMore = false) }
                     }
@@ -485,12 +614,13 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             val isFavorite = libraryRepository.isFavorite(video.id).first()
             toggleFavoriteUseCase(
-                FavoriteEntity(
+                favorite = FavoriteEntity(
                     videoId = video.id,
                     title = video.title,
                     thumbnailUrl = video.thumbnailUrl,
                     uploaderName = video.uploaderName
-                )
+                ),
+                uploaderUrl = video.uploaderUrl
             )
             _snackbarMessage.emit(if (isFavorite) "Removed from Liked Videos" else "Added to Liked Videos")
         }
@@ -606,8 +736,16 @@ class HomeViewModel @Inject constructor(
     fun markNotInterested(video: VideoItem) {
         viewModelScope.launch {
             markNotInterestedUseCase(video)
+            getRecommendationsUseCase.invalidateCache()
             _snackbarMessage.emit("Video hidden from recommendations")
             
+            // Prune from in-memory session caches so tab switching doesn't resurrect hidden videos
+            sessionCategoryFeeds.keys.toList().forEach { key ->
+                sessionCategoryFeeds[key]?.let { (videos, page) ->
+                    sessionCategoryFeeds[key] = videos.filter { it.id != video.id } to page
+                }
+            }
+
             // Immediately remove from current UI state to feel responsive
             _internalState.update { state ->
                 state.copy(
@@ -624,11 +762,23 @@ class HomeViewModel @Inject constructor(
             if (video.uploaderName != channelKey) {
                 libraryRepository.addToBlacklist(video.uploaderName, BlacklistType.CHANNEL)
             }
+            libraryRepository.removeRelatedEdgesForChannel(video.uploaderName, video.uploaderUrl)
+            libraryRepository.recordChannelDismissal(
+                channelId = video.uploaderUrl,
+                channelName = video.uploaderName,
+                penalty = 10.0f
+            )
+            getRecommendationsUseCase.invalidateCache()
             _snackbarMessage.emit("Channel '${video.uploaderName}' blocked")
 
             val matchesBlockedChannel: (VideoItem) -> Boolean = { candidate ->
                 (video.uploaderName.isNotBlank() && candidate.uploaderName == video.uploaderName) ||
                     (!video.uploaderUrl.isNullOrBlank() && candidate.uploaderUrl == video.uploaderUrl)
+            }
+            sessionCategoryFeeds.keys.toList().forEach { key ->
+                sessionCategoryFeeds[key]?.let { (videos, page) ->
+                    sessionCategoryFeeds[key] = videos.filterNot(matchesBlockedChannel) to page
+                }
             }
             val remainingShorts = _internalState.value.shortsShelfVideos.filterNot(matchesBlockedChannel)
             _internalState.update { state ->

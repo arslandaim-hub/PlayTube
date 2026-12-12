@@ -283,9 +283,6 @@
     <string name="next_short">Następny</string>
     <string name="loading_shorts">Ładowanie Shorts...</string>
     <string name="refresh_shorts">Odśwież Shorts</string>
-    <string name="settings_pause_shorts_history">Wstrzymaj historię Shorts</string>
-    <string name="settings_pause_shorts_history_desc">Przestań zapisywać obejrzane Shorts w historii Shorts</string>
-    <string name="settings_resume_shorts_history_desc">Historia Shorts jest wstrzymana — wyłącz, aby wznowić</string>
 
     <!-- Distraction-Free / Visual Metrics -->
     <string name="distraction_free">Tryb bez rozpraszaczy</string>

@@ -11,17 +11,23 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.Data
+import androidx.work.workDataOf
 import com.arslandaim.playtube.data.local.HistoryEntity
 import com.arslandaim.playtube.data.local.PlayTubeDatabase
 import com.arslandaim.playtube.data.local.SubscriptionEntity
-import com.arslandaim.playtube.domain.repository.VideoRepository
-import com.arslandaim.playtube.domain.usecase.UpdateUserInterestsUseCase
+import com.arslandaim.playtube.domain.usecase.SyncSubscriptionMetadataUseCase
 import com.arslandaim.playtube.R
 import com.arslandaim.playtube.utils.PTLog
+import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.VideoUtils
 import com.google.gson.Gson
 import com.google.gson.Strictness
@@ -31,7 +37,6 @@ import dagger.assisted.AssistedInject
 import kotlinx.coroutines.*
 import java.io.InputStream
 import java.io.InputStreamReader
-import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
 @HiltWorker
@@ -39,8 +44,7 @@ class ImportWorker @AssistedInject constructor(
     @Assisted private val context: Context,
     @Assisted params: WorkerParameters,
     private val database: PlayTubeDatabase,
-    private val videoRepository: VideoRepository,
-    private val updateUserInterestsUseCase: UpdateUserInterestsUseCase,
+    private val syncSubscriptionMetadataUseCase: SyncSubscriptionMetadataUseCase,
     private val gson: Gson
 ) : CoroutineWorker(context, params) {
 
@@ -49,6 +53,9 @@ class ImportWorker @AssistedInject constructor(
         const val KEY_TYPE = "type"
         const val TYPE_HISTORY = "history"
         const val TYPE_SUBSCRIPTIONS = "subscriptions"
+        const val TYPE_SYNC_SUBSCRIPTION_METADATA = "sync_subscription_metadata"
+        const val UNIQUE_SUBSCRIPTION_METADATA_SYNC = "playtube_subscription_metadata_sync"
+        private const val SUBSCRIPTION_DB_BATCH_SIZE = 500
         
         const val PROGRESS_KEY = "progress"
         const val STATUS_KEY = "status"
@@ -56,19 +63,27 @@ class ImportWorker @AssistedInject constructor(
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val uriString = inputData.getString(KEY_URI) ?: return@withContext Result.failure()
         val type = inputData.getString(KEY_TYPE) ?: return@withContext Result.failure()
-        val uri = Uri.parse(uriString)
 
         try {
+            if (type == TYPE_SYNC_SUBSCRIPTION_METADATA) {
+                syncSubscriptionMetadataUseCase()
+                return@withContext Result.success()
+            }
+
+            val uriString = inputData.getString(KEY_URI) ?: return@withContext Result.failure()
+            val uri = Uri.parse(uriString)
+
             when (type) {
                 TYPE_HISTORY -> importHistory(uri)
                 TYPE_SUBSCRIPTIONS -> importSubscriptions(uri)
                 else -> Result.failure()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             PTLog.e("ImportWorker", "Import failed", e)
-            Result.failure(Data.Builder().putString("error", e.message).build())
+            Result.failure(Data.Builder().putString("error", PlayTubeError.fromThrowable(e).getMessage()).build())
         }
     }
 
@@ -145,108 +160,144 @@ class ImportWorker @AssistedInject constructor(
     }
 
     private suspend fun importSubscriptions(uri: Uri): Result {
-        updateProgress(0f, context.getString(R.string.loading))
+        updateProgress(0.05f, context.getString(R.string.loading))
         
-        val channelIds = mutableListOf<String>()
-        val inputStream = getSubscriptionsStream(uri) 
+        val inputStream = getSubscriptionsStream(uri)
             ?: return Result.failure(Data.Builder().putString("error", context.getString(R.string.error_subscriptions_not_found)).build())
 
-        inputStream.use { stream ->
-            val reader = stream.bufferedReader()
-            try {
-                reader.readLine() // Skip header
-                
-                reader.forEachLine { line ->
-                    try {
-                        val parts = line.split(",")
-                        if (parts.size >= 2) {
-                            val channelId = parts[0].trim().removePrefix("\"").removeSuffix("\"")
-                            if (channelId.startsWith("UC")) {
-                                channelIds.add(channelId)
-                            }
-                        }
-                    } catch (e: Exception) {
-                    }
-                }
-            } catch (e: Exception) {
-                return Result.failure(Data.Builder().putString("error", context.getString(R.string.error_malformed_csv)).build())
+        val parsedChannels = try {
+            inputStream.use { stream ->
+                SubscriptionCsvParser.parse(stream)
             }
+        } catch (e: Exception) {
+            PTLog.e("ImportWorker", "Failed to parse subscriptions CSV", e)
+            return Result.failure(Data.Builder().putString("error", context.getString(R.string.error_malformed_csv)).build())
         }
 
-        if (channelIds.isEmpty()) return Result.success(Data.Builder().putInt(COUNT_KEY, 0).build())
+        if (parsedChannels.isEmpty()) {
+            return Result.success(Data.Builder().putInt(COUNT_KEY, 0).build())
+        }
 
-        var importedCount = 0
-        val totalCount = channelIds.size
+        val totalCount = parsedChannels.size
+        updateProgress(0.5f, "Saving $totalCount channels...")
 
-        channelIds.chunked(5).forEachIndexed { chunkIndex, chunk ->
-            if (isStopped) return@forEachIndexed
-            
-            val startIndex = chunkIndex * 5
-            updateProgress(
-                startIndex.toFloat() / totalCount,
-                "Importing channels ${startIndex + 1} to ${minOf(startIndex + 5, totalCount)} of $totalCount..."
-            )
+        val existingById = database.subscriptionDao()
+            .getAllSubscriptionsStatic()
+            .associateBy { it.channelId }
 
-            val results = chunk.map { channelId ->
-                try {
-                    val details = videoRepository.getChannelInfo(channelId)
+        val newEntities = ArrayList<SubscriptionEntity>(totalCount)
+        val nameRepairs = ArrayList<Pair<String, String>>()
+
+        for (item in parsedChannels) {
+            if (isStopped) return Result.retry()
+
+            val existing = existingById[item.channelId]
+            if (existing == null) {
+                newEntities.add(
                     SubscriptionEntity(
-                        channelId = channelId,
-                        name = details.name,
-                        thumbnailUrl = details.avatarUrl,
-                        subscriberCount = details.subscriberCount
+                        channelId = item.channelId,
+                        name = item.title.ifBlank { "Unknown Channel" },
+                        thumbnailUrl = null,
+                        subscriberCount = null,
+                        notificationsEnabled = true
                     )
-                } catch (e: Exception) {
-                    SubscriptionEntity(channelId = channelId, name = "Unknown Channel")
-                }
+                )
+            } else if (
+                item.title.isNotBlank() &&
+                (existing.name.isBlank() || existing.name == "Unknown Channel" || existing.name.startsWith("UC"))
+            ) {
+                nameRepairs.add(item.channelId to item.title)
             }
-            
-            results.forEach { database.subscriptionDao().insertSubscription(it) }
-            importedCount += results.size
-            delay(300L) // Prevent throttling
         }
 
-        return Result.success(Data.Builder().putInt(COUNT_KEY, importedCount).build())
+        // Fast single-transaction bulk insert (preserves existing notificationsEnabled & cached metadata)
+        database.runInTransaction {
+            val dao = database.subscriptionDao()
+            newEntities.chunked(SUBSCRIPTION_DB_BATCH_SIZE).forEach { batch ->
+                dao.insertAllIgnoreSync(batch)
+            }
+            nameRepairs.forEach { (channelId, title) ->
+                dao.updateNameSync(channelId, title)
+            }
+        }
+
+        updateProgress(1f, "Imported $totalCount channels")
+
+        // Enqueue lightweight background metadata enrichment (avatars & subscriber counts)
+        // so large imports finish instantly while channel visuals populate silently in the background.
+        enqueueBackgroundMetadataSync()
+
+        return Result.success(Data.Builder().putInt(COUNT_KEY, totalCount).build())
+    }
+
+    private fun enqueueBackgroundMetadataSync() {
+        runCatching {
+            val syncRequest = OneTimeWorkRequestBuilder<ImportWorker>()
+                .setInputData(workDataOf(KEY_TYPE to TYPE_SYNC_SUBSCRIPTION_METADATA))
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_SUBSCRIPTION_METADATA_SYNC,
+                ExistingWorkPolicy.REPLACE,
+                syncRequest
+            )
+        }.onFailure { e ->
+            PTLog.w("ImportWorker", "Could not enqueue background subscription metadata sync: ${e.message}")
+        }
     }
     
     private fun getSubscriptionsStream(uri: Uri): InputStream? {
         val cr = context.contentResolver
         val type = cr.getType(uri)
+        val fileName = getFileName(uri) ?: ""
         val isZip = type == "application/zip" ||
+            type == "application/x-zip-compressed" ||
             uri.path?.endsWith(".zip", ignoreCase = true) == true ||
-            type == "application/x-zip-compressed"
+            fileName.endsWith(".zip", ignoreCase = true)
 
         if (!isZip) {
-            val fileName = getFileName(uri) ?: ""
-            return if (fileName.endsWith("csv", ignoreCase = true)) {
+            val isCsvMime = type == "text/csv" ||
+                type == "text/comma-separated-values" ||
+                type == "application/csv" ||
+                type == "text/plain"
+            return if (fileName.endsWith("csv", ignoreCase = true) || isCsvMime) {
                 cr.openInputStream(uri)
             } else {
                 null
             }
         }
 
+        // Single-pass ZIP scan: return immediately as soon as we hit Takeout's *subscriptions*.csv
+        // instead of scanning a multi-gigabyte Takeout archive twice.
+        var zip: ZipInputStream? = null
         return try {
             val rawStream = cr.openInputStream(uri) ?: return null
-            val byName = mutableListOf<String>()
-            val fallback = mutableListOf<String>()
-            ZipInputStream(rawStream).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    val name = entry.name
-                    if (name.endsWith(".csv", ignoreCase = true)) {
-                        fallback.add(name)
-                        if (name.lowercase().contains("subscriptions")) {
-                            byName.add(name)
-                        }
+            zip = ZipInputStream(rawStream)
+            var fallbackEntryName: String? = null
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val name = entry.name
+                if (!entry.isDirectory && !name.contains("__MACOSX") && name.endsWith(".csv", ignoreCase = true)) {
+                    if (name.lowercase().contains("subscriptions")) {
+                        return zip // Caller closes this stream via inputStream.use { ... }
                     }
-                    zip.closeEntry()
-                    entry = zip.nextEntry
+                    if (fallbackEntryName == null) {
+                        fallbackEntryName = name
+                    }
                 }
+                zip.closeEntry()
+                entry = zip.nextEntry
             }
+            zip.close()
+            zip = null
 
-            val chosen = byName.firstOrNull() ?: fallback.firstOrNull() ?: return null
-            openZipEntry(uri, chosen)
+            fallbackEntryName?.let { openZipEntry(uri, it) }
         } catch (e: Exception) {
+            runCatching { zip?.close() }
             null
         }
     }
@@ -409,7 +460,11 @@ class ImportWorker @AssistedInject constructor(
             .putString(STATUS_KEY, status)
             .build()
         setProgress(data)
-        setForeground(createForegroundInfo(status, (progress * 100).toInt()))
+        runCatching {
+            setForeground(createForegroundInfo(status, (progress * 100).toInt()))
+        }.onFailure { e ->
+            PTLog.w("ImportWorker", "Could not promote import worker to foreground: ${e.message}")
+        }
     }
 
     private fun createForegroundInfo(status: String, progress: Int): ForegroundInfo {

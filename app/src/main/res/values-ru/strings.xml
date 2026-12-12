@@ -283,9 +283,6 @@
     <string name="next_short">Далее</string>
     <string name="loading_shorts">Загрузка Shorts...</string>
     <string name="refresh_shorts">Обновить Shorts</string>
-    <string name="settings_pause_shorts_history">Приостановить историю Shorts</string>
-    <string name="settings_pause_shorts_history_desc">Не сохранять просмотренные Shorts в истории Shorts</string>
-    <string name="settings_resume_shorts_history_desc">История Shorts приостановлена — отключите, чтобы возобновить</string>
 
     <!-- Distraction-Free / Visual Metrics -->
     <string name="distraction_free">Режим без отвлечений</string>

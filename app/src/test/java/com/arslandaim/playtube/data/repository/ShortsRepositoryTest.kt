@@ -6,8 +6,6 @@
 package com.arslandaim.playtube.data.repository
 
 import com.arslandaim.playtube.data.local.PreferencesManager
-import com.arslandaim.playtube.data.local.ShortsHistoryDao
-import com.arslandaim.playtube.data.local.ShortsHistoryEntity
 import com.arslandaim.playtube.data.local.ShortsInterestDao
 import com.arslandaim.playtube.data.local.ShortsInterestEntity
 import com.arslandaim.playtube.data.local.SubscriptionEntity
@@ -51,34 +49,12 @@ class ShortsRepositoryTest {
     private lateinit var searchRepository: SearchRepository
     private lateinit var videoRepository: VideoRepository
     private lateinit var libraryRepository: LibraryRepository
-    private lateinit var shortsHistoryDao: FakeShortsHistoryDao
     private lateinit var shortsInterestDao: FakeShortsInterestDao
     private lateinit var preferencesManager: PreferencesManager
     private lateinit var repository: TestableShortsRepository
 
     private var channelShortsProvider: (String, Page?) -> PaginatedList<VideoItem> = { _, _ ->
         PaginatedList(emptyList(), null)
-    }
-
-    private class FakeShortsHistoryDao : ShortsHistoryDao {
-        val entries = LinkedHashMap<String, ShortsHistoryEntity>()
-        override fun getAllShortsHistory(): Flow<List<ShortsHistoryEntity>> =
-            MutableStateFlow(entries.values.sortedByDescending { it.timestamp })
-
-        override suspend fun getRecentShortsHistory(limit: Int): List<ShortsHistoryEntity> =
-            entries.values.sortedByDescending { it.timestamp }.take(limit)
-
-        override suspend fun insertShortsHistory(entry: ShortsHistoryEntity) {
-            entries[entry.videoId] = entry
-        }
-
-        override suspend fun deleteShortsHistory(videoId: String) {
-            entries.remove(videoId)
-        }
-
-        override suspend fun clearShortsHistory() {
-            entries.clear()
-        }
     }
 
     private class FakeShortsInterestDao : ShortsInterestDao {
@@ -117,7 +93,6 @@ class ShortsRepositoryTest {
         searchRepository = searchRepository,
         videoRepository = videoRepository,
         libraryRepository = libraryRepository,
-        shortsHistoryDao = shortsHistoryDao,
         shortsInterestDao = shortsInterestDao,
         preferencesManager = preferencesManager
     ) {
@@ -163,7 +138,6 @@ class ShortsRepositoryTest {
         searchRepository = mockk(relaxed = true)
         videoRepository = mockk(relaxed = true)
         libraryRepository = mockk(relaxed = true)
-        shortsHistoryDao = FakeShortsHistoryDao()
         shortsInterestDao = FakeShortsInterestDao()
         preferencesManager = mockk(relaxed = true)
 
@@ -175,7 +149,6 @@ class ShortsRepositoryTest {
         every { preferencesManager.isBlockAiContentEnabled } returns flowOf(false)
         every { preferencesManager.isIncognitoMode } returns flowOf(false)
         every { preferencesManager.isRecommendationsPaused } returns flowOf(false)
-        every { preferencesManager.isShortsHistoryPaused } returns flowOf(false)
 
         repository = TestableShortsRepository()
     }
@@ -369,8 +342,8 @@ class ShortsRepositoryTest {
     }
 
     @Test
-    fun `pausing shorts watch history stops saving shorts history and watch learning`() = runBlocking {
-        every { preferencesManager.isShortsHistoryPaused } returns flowOf(true)
+    fun `watching a short in incognito or with paused recommendations does not update shorts interests or normal history`() = runBlocking {
+        every { preferencesManager.isIncognitoMode } returns flowOf(true)
 
         val watchedShort = fakeShort(
             suffix = 800,
@@ -380,16 +353,22 @@ class ShortsRepositoryTest {
 
         repository.onShortWatched(watchedShort, watchTimeMs = 28_000L, durationMs = 30_000L)
 
-        assertTrue("Shorts history must stay empty when paused", shortsHistoryDao.entries.isEmpty())
-        assertTrue("Shorts interests must not update from watch when paused", shortsInterestDao.interests.isEmpty())
+        assertTrue("Shorts interests must not update in incognito mode", shortsInterestDao.interests.isEmpty())
+        coVerify(exactly = 0) { libraryRepository.addToHistory(any()) }
+        coVerify(exactly = 0) { libraryRepository.updateInterest(any(), any()) }
+
+        every { preferencesManager.isIncognitoMode } returns flowOf(false)
+        every { preferencesManager.isRecommendationsPaused } returns flowOf(true)
+
+        repository.onShortWatched(watchedShort, watchTimeMs = 28_000L, durationMs = 30_000L)
+
+        assertTrue("Shorts interests must not update when recommendations are paused", shortsInterestDao.interests.isEmpty())
         coVerify(exactly = 0) { libraryRepository.addToHistory(any()) }
         coVerify(exactly = 0) { libraryRepository.updateInterest(any(), any()) }
     }
 
     @Test
-    fun `resumed shorts watch history writes only to isolated shorts table and never normal history`() = runBlocking {
-        every { preferencesManager.isShortsHistoryPaused } returns flowOf(false)
-
+    fun `watching a short reinforces isolated shorts interests and never writes to normal watch history`() = runBlocking {
         val watchedShort = fakeShort(
             suffix = 810,
             creator = "AstronomyDaily",
@@ -398,27 +377,16 @@ class ShortsRepositoryTest {
 
         repository.onShortWatched(watchedShort, watchTimeMs = 29_000L, durationMs = 30_000L)
 
-        // Saved to isolated shorts_history + reinforced shorts_interests
-        assertTrue("Watched Short should be saved in shorts_history", shortsHistoryDao.entries.containsKey(watchedShort.id))
-        assertTrue("Completed watch should mark completed=true", shortsHistoryDao.entries[watchedShort.id]?.completed == true)
+        // Reinforced isolated shorts_interests
         assertTrue("Completed watch should update shorts_interests", shortsInterestDao.interests.isNotEmpty())
+        assertTrue(
+            "Creator interest should be reinforced in shorts_interests",
+            (shortsInterestDao.getInterest("AstronomyDaily")?.weight ?: 0f) > 0f
+        )
 
         // Normal video history & interests must remain completely untouched
         coVerify(exactly = 0) { libraryRepository.addToHistory(any()) }
         coVerify(exactly = 0) { libraryRepository.updateInterest(any(), any()) }
-
-        // Next session avoids repeating the watched Short from shorts_history
-        repository.resetSession(preserveHistoryAvoidance = true)
-        val freshShorts = (1..14).map { fakeShort(it, creator = "Fresh$it") }
-        coEvery {
-            searchRepository.search(any(), any(), any(), any())
-        } returns PaginatedList((listOf(watchedShort) + freshShorts).map { SearchItem.Video(it) }, null)
-
-        val nextSessionBatch = repository.loadInitialShorts()
-        assertFalse(
-            "Previously watched Short in shorts_history should be avoided in next session",
-            nextSessionBatch.any { it.id == watchedShort.id }
-        )
     }
 
     @Test
@@ -491,27 +459,31 @@ class ShortsRepositoryTest {
     }
 
     @Test
-    fun `markSessionStale triggers fresh session reset on next loadInitialShorts while preserving history avoidance`() = runBlocking {
-        val firstWatched = fakeShort(401, creator = "CreatorA")
-        val freshPool = (402..420).map { fakeShort(it, creator = "FreshCreator$it") }
+    fun `markSessionStale triggers fresh session reset on next loadInitialShorts`() = runBlocking {
+        val firstBatchPool = (401..412).map { fakeShort(it, creator = "FirstCreator$it") }
+        val freshPool = (420..435).map { fakeShort(it, creator = "FreshCreator$it") }
 
         coEvery {
             searchRepository.search(any(), any(), any(), any())
-        } returns PaginatedList((listOf(firstWatched) + freshPool).map { SearchItem.Video(it) }, null)
+        } returns PaginatedList(firstBatchPool.map { SearchItem.Video(it) }, null)
 
-        repository.loadInitialShorts()
-        repository.onShortWatched(firstWatched, watchTimeMs = 15_000L, durationMs = 20_000L)
+        val initial = repository.loadInitialShorts()
+        assertTrue("Initial feed should be non-empty", initial.isNotEmpty())
 
-        // Simulate app close & reopen
+        // Simulate app close & reopen with a new pool
+        coEvery {
+            searchRepository.search(any(), any(), any(), any())
+        } returns PaginatedList(freshPool.map { SearchItem.Video(it) }, null)
+
         repository.markSessionStale()
         assertTrue("Repository should report session stale before reload", repository.isSessionStale())
 
         val reloaded = repository.loadInitialShorts()
         assertFalse("Session stale flag should clear after reload", repository.isSessionStale())
         assertTrue("Reloaded feed should be non-empty", reloaded.isNotEmpty())
-        assertFalse(
-            "Previously watched Short should still be avoided after reopen",
-            reloaded.any { it.id == firstWatched.id }
+        assertTrue(
+            "Reloaded feed should come from the fresh session pool",
+            reloaded.all { item -> freshPool.any { it.id == item.id } }
         )
     }
 

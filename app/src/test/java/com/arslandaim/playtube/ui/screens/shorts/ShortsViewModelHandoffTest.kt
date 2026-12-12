@@ -103,6 +103,10 @@ class ShortsViewModelHandoffTest {
             getVideoStreamsUseCase = mockk<GetVideoStreamsUseCase>(relaxed = true),
             downloadVideoUseCase = mockk<DownloadVideoUseCase>(relaxed = true),
             imageLoader = mockk<ImageLoader>(relaxed = true),
+            connectivityObserver = mockk<com.arslandaim.playtube.utils.ConnectivityObserver>(relaxed = true).apply {
+                every { observe() } returns MutableStateFlow(com.arslandaim.playtube.utils.ConnectivityObserver.Status.Available)
+                every { isConnectedNow() } returns true
+            },
             playerPool = playerPool
         )
     }
@@ -166,7 +170,7 @@ class ShortsViewModelHandoffTest {
         val request = viewModel.pendingScrollRequest.value
         assertEquals("Pager scroll request must target the tapped Short", target.id, request?.videoId)
         assertEquals("Pager scroll request must target page 0", 0, request?.page)
-        coVerify(exactly = 0) { shortsRepository.resetSession(any()) }
+        coVerify(exactly = 0) { shortsRepository.resetSession() }
     }
 
     @Test
@@ -306,7 +310,7 @@ class ShortsViewModelHandoffTest {
         verify { shortsRepository.markVideoSeen(homeTapped.id) }
         verify { shortsRepository.markVideoSeen(watchedFeed.first().id) }
         verify { shortsRepository.markVideoSeen(watchedFeed.last().id) }
-        coVerify(exactly = 0) { shortsRepository.resetSession(any()) }
+        coVerify(exactly = 0) { shortsRepository.resetSession() }
     }
 
     @Test
@@ -331,7 +335,7 @@ class ShortsViewModelHandoffTest {
         assertEquals(deepLinkId, resultIds.first())
         assertEquals(freshBatch.map { it.id }, resultIds.drop(1))
         assertTrue("Old warm feed must not replay behind deep-linked Short", oldFeed.none { it.id in resultIds })
-        coVerify(exactly = 0) { shortsRepository.resetSession(any()) }
+        coVerify(exactly = 0) { shortsRepository.resetSession() }
     }
 
     @Test

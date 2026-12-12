@@ -6,8 +6,12 @@
 package com.arslandaim.playtube.data.repository
 
 import com.arslandaim.playtube.data.local.*
+import com.arslandaim.playtube.domain.recommendation.CanonicalTopic
+import com.arslandaim.playtube.domain.recommendation.TopicClassifier
 import com.arslandaim.playtube.domain.repository.LibraryRepository
+import com.arslandaim.playtube.utils.VideoUtils
 import kotlinx.coroutines.flow.Flow
+import java.util.Locale
 import javax.inject.Inject
 
 class LibraryRepositoryImpl @Inject constructor(
@@ -20,7 +24,9 @@ class LibraryRepositoryImpl @Inject constructor(
     private val blacklistDao: BlacklistDao,
     private val localPlaylistDao: LocalPlaylistDao,
     private val feedCacheDao: FeedCacheDao,
-    private val notificationStateDao: NotificationStateDao
+    private val notificationStateDao: NotificationStateDao,
+    private val relatedGraphDao: RelatedGraphDao,
+    private val channelAffinityDao: ChannelAffinityDao
 ) : LibraryRepository {
 
     override fun getHistory(): Flow<List<HistoryEntity>> = historyDao.getAllHistory()
@@ -151,21 +157,166 @@ class LibraryRepositoryImpl @Inject constructor(
         userInterestDao.getTopInterests(limit)
 
     override suspend fun updateInterest(keyword: String, weightDelta: Float) {
-        val existing = userInterestDao.getInterest(keyword)
-        val newWeight = (existing?.weight ?: 0f) + weightDelta
-        userInterestDao.insertOrUpdate(UserInterestEntity(keyword, newWeight))
+        val canonical = CanonicalTopic.fromDisplayName(keyword)?.displayName ?: return
+        val existing = userInterestDao.getInterest(canonical)
+        val newWeight = ((existing?.weight ?: 0f) + weightDelta).coerceIn(0f, 50f)
+        if (newWeight < 0.05f) {
+            userInterestDao.deleteInterest(canonical)
+        } else {
+            userInterestDao.insertOrUpdate(UserInterestEntity(canonical, newWeight))
+        }
+    }
+
+    override suspend fun setInterestWeight(keyword: String, weight: Float) {
+        val canonical = CanonicalTopic.fromDisplayName(keyword)?.displayName ?: return
+        val clamped = weight.coerceIn(0f, 50f)
+        if (clamped < 0.05f) {
+            userInterestDao.deleteInterest(canonical)
+        } else {
+            userInterestDao.insertOrUpdate(UserInterestEntity(canonical, clamped))
+        }
+    }
+
+    override suspend fun removeInterest(keyword: String) {
+        userInterestDao.deleteInterest(keyword)
+    }
+
+    override suspend fun normalizeLegacyInterestsIfNeeded() {
+        val existing = userInterestDao.getAllInterestsStatic()
+        if (existing.isEmpty()) return
+        val hasDirtyEntries = existing.any { !TopicClassifier.isCanonicalTopicName(it.keyword) }
+        if (!hasDirtyEntries) return
+
+        val normalized = TopicClassifier.normalizeLegacyInterests(existing)
+        userInterestDao.replaceAllInterests(normalized)
     }
 
     override suspend fun applyInterestDecay(decayFactor: Float) {
         userInterestDao.applyDecay(decayFactor)
         userInterestDao.purgeLowInterests()
+        channelAffinityDao.applyDecay(decayFactor)
     }
 
     override suspend fun clearAllInterests() {
         userInterestDao.clearInterests()
+        channelAffinityDao.clearAll()
+        relatedGraphDao.clearAll()
     }
 
     override suspend fun hasInterests(): Boolean = userInterestDao.getInterestsCount() > 0
+
+    // Co-Watch Related Graph
+    override suspend fun saveRelatedGraphEdges(edges: List<RelatedGraphEntity>) {
+        if (edges.isEmpty()) return
+        relatedGraphDao.insertEdges(edges)
+        relatedGraphDao.pruneToLimit(320)
+    }
+
+    override suspend fun getRecentRelatedGraphEdges(limit: Int): List<RelatedGraphEntity> =
+        relatedGraphDao.getRecentEdges(limit)
+
+    override fun getRelatedGraphCandidateCountFlow(): Flow<Int> =
+        relatedGraphDao.getDistinctCandidateCountFlow()
+
+    override suspend fun removeRelatedEdgesForVideo(videoId: String) {
+        relatedGraphDao.deleteByVideoId(videoId)
+    }
+
+    override suspend fun removeRelatedEdgesForChannel(uploaderName: String, uploaderUrl: String?) {
+        relatedGraphDao.deleteByUploader(uploaderName, uploaderUrl)
+    }
+
+    // Behavioral Channel Affinity
+    override fun getChannelAffinitiesFlow(): Flow<List<ChannelAffinityEntity>> =
+        channelAffinityDao.getAllPositiveChannelsFlow()
+
+    override suspend fun getTopChannelAffinities(limit: Int): List<ChannelAffinityEntity> =
+        channelAffinityDao.getTopChannels(limit)
+
+    override suspend fun getAllChannelAffinitiesStatic(): List<ChannelAffinityEntity> =
+        channelAffinityDao.getAllStatic()
+
+    override suspend fun recordChannelEngagement(
+        channelId: String?,
+        channelName: String,
+        thumbnailUrl: String?,
+        affinityDelta: Float,
+        completionRatio: Float?,
+        dominantTopic: String?
+    ) {
+        val cleanName = channelName.trim()
+        if (cleanName.isBlank()) return
+        val normalizedId = extractNormalizedChannelId(channelId)
+        val key = normalizedId ?: "name:${cleanName.lowercase(Locale.ROOT)}"
+        val existing = channelAffinityDao.getByKey(key) ?: channelAffinityDao.getByName(cleanName)
+
+        val now = System.currentTimeMillis()
+        val prevScore = existing?.affinityScore ?: 0f
+        val newScore = (prevScore + affinityDelta).coerceIn(-10f, 60f)
+        val newWatchCount = if (completionRatio != null) (existing?.watchCount ?: 0) + 1 else (existing?.watchCount ?: 0)
+        val newAvgCompletion = if (completionRatio != null) {
+            val prevCount = existing?.watchCount ?: 0
+            val prevAvg = existing?.avgCompletionRatio ?: completionRatio
+            ((prevAvg * prevCount) + completionRatio.coerceIn(0f, 1f)) / (prevCount + 1)
+        } else {
+            existing?.avgCompletionRatio ?: 0.5f
+        }
+
+        val resolvedChannelId = normalizedId ?: existing?.channelId
+        val targetKey = resolvedChannelId ?: existing?.channelKey ?: key
+        if (existing != null && existing.channelKey != targetKey) {
+            channelAffinityDao.deleteByKey(existing.channelKey)
+        }
+        channelAffinityDao.upsert(
+            ChannelAffinityEntity(
+                channelKey = targetKey,
+                channelId = resolvedChannelId,
+                channelName = cleanName,
+                thumbnailUrl = thumbnailUrl?.takeIf { it.isNotBlank() } ?: existing?.thumbnailUrl,
+                affinityScore = newScore,
+                watchCount = newWatchCount,
+                avgCompletionRatio = newAvgCompletion,
+                dominantTopic = dominantTopic ?: existing?.dominantTopic,
+                dismissCount = existing?.dismissCount ?: 0,
+                lastWatchedAt = now
+            )
+        )
+    }
+
+    override suspend fun recordChannelDismissal(channelId: String?, channelName: String, penalty: Float) {
+        val cleanName = channelName.trim()
+        if (cleanName.isBlank()) return
+        val normalizedId = extractNormalizedChannelId(channelId)
+        val key = normalizedId ?: "name:${cleanName.lowercase(Locale.ROOT)}"
+        val existing = channelAffinityDao.getByKey(key) ?: channelAffinityDao.getByName(cleanName)
+        val resolvedId = normalizedId ?: existing?.channelId
+        val targetKey = resolvedId ?: existing?.channelKey ?: key
+        if (existing != null && existing.channelKey != targetKey) {
+            channelAffinityDao.deleteByKey(existing.channelKey)
+        }
+
+        channelAffinityDao.upsert(
+            ChannelAffinityEntity(
+                channelKey = targetKey,
+                channelId = resolvedId,
+                channelName = existing?.channelName ?: cleanName,
+                thumbnailUrl = existing?.thumbnailUrl,
+                affinityScore = ((existing?.affinityScore ?: 0f) - penalty).coerceAtLeast(-15f),
+                watchCount = existing?.watchCount ?: 0,
+                avgCompletionRatio = existing?.avgCompletionRatio ?: 0f,
+                dominantTopic = existing?.dominantTopic,
+                dismissCount = (existing?.dismissCount ?: 0) + 1,
+                lastWatchedAt = existing?.lastWatchedAt ?: System.currentTimeMillis()
+            )
+        )
+    }
+
+    private fun extractNormalizedChannelId(rawChannelIdOrUrl: String?): String? {
+        if (rawChannelIdOrUrl.isNullOrBlank()) return null
+        val trimmed = rawChannelIdOrUrl.trim()
+        if (trimmed.startsWith("UC") && !trimmed.contains("/")) return trimmed
+        return VideoUtils.extractChannelId(trimmed)?.takeIf { it.startsWith("UC") }
+    }
 
     override fun getBlacklist(): Flow<List<BlacklistEntity>> = blacklistDao.getAllBlacklisted()
 

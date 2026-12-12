@@ -118,6 +118,83 @@ class PlayerTrackManager @Inject constructor() {
         updateCcState(player = player, enabled = enabled, selectedSubtitle = null, preferredLang = preferredLang)
     }
 
+    /**
+     * Configures ExoPlayer's TrackSelector for native seamless DASH Auto ABR:
+     * clears manual video overrides and caps adaptive video selection at [maxHeight].
+     */
+    fun applyAutoVideoSelection(player: Player, maxHeight: Int = AutoQualityPolicy.AUTO_MAX_HEIGHT) {
+        val parametersBuilder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .setMinVideoSize(0, 0)
+            .setMaxVideoSize(Int.MAX_VALUE, maxHeight)
+            .setForceHighestSupportedBitrate(false)
+        player.trackSelectionParameters = parametersBuilder.build()
+    }
+
+    /**
+     * Configures ExoPlayer's TrackSelector to lock onto a specific video resolution (and optional
+     * high-FPS variant) within the active DASH manifest without rebuilding the MediaSource.
+     *
+     * Returns true if an exact track override was applied from currentTracks, or false if
+     * constraints were applied ahead of track discovery.
+     */
+    fun applyManualVideoSelection(
+        player: Player,
+        targetHeight: Int,
+        preferHighFps: Boolean
+    ): Boolean {
+        val parametersBuilder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .clearVideoSizeConstraints()
+
+        val videoGroups = player.currentTracks.groups.filter {
+            it.type == C.TRACK_TYPE_VIDEO && it.isSupported
+        }
+
+        var bestMatch: Pair<TrackSelectionOverride, Int>? = null
+        for (group in videoGroups) {
+            for (i in 0 until group.length) {
+                val format = group.getTrackFormat(i)
+                if (format.height != targetHeight) continue
+                val isHighFps = format.frameRate >= 48f
+                val score = when {
+                    isHighFps == preferHighFps -> 2
+                    else -> 1
+                }
+                if (bestMatch == null || score > bestMatch.second) {
+                    bestMatch = TrackSelectionOverride(group.mediaTrackGroup, i) to score
+                }
+            }
+        }
+
+        if (bestMatch != null) {
+            parametersBuilder.addOverride(bestMatch.first)
+            player.trackSelectionParameters = parametersBuilder.build()
+            return true
+        }
+
+        // Before tracks are parsed, constrain min/max height so ExoPlayer starts on the requested tier
+        if (targetHeight > 0) {
+            parametersBuilder
+                .setMinVideoSize(0, targetHeight)
+                .setMaxVideoSize(Int.MAX_VALUE, targetHeight)
+        }
+        player.trackSelectionParameters = parametersBuilder.build()
+        return false
+    }
+
+    /**
+     * Clears any manual video overrides or height caps (used when falling back to single-stream
+     * or local file playback).
+     */
+    fun clearVideoTrackConstraints(player: Player) {
+        val parametersBuilder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .clearVideoSizeConstraints()
+            .setForceHighestSupportedBitrate(false)
+        player.trackSelectionParameters = parametersBuilder.build()
+    }
+
     fun createSubtitleConfigs(
         bundle: StreamBundle,
         selectedSubtitle: SubtitleItem? = null,

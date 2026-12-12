@@ -81,7 +81,8 @@ object PlayerModule {
         @ApplicationContext context: Context,
         @Named("HttpDataSourceFactory") httpDataSourceFactory: DataSource.Factory,
         bandwidthMeter: BandwidthMeter,
-        cacheProvider: javax.inject.Provider<SimpleCache>
+        cacheProvider: javax.inject.Provider<SimpleCache>,
+        networkUtils: com.arslandaim.playtube.utils.NetworkUtils
     ): DataSource.Factory {
         return DataSource.Factory {
             val cache = cacheProvider.get()
@@ -89,7 +90,8 @@ object PlayerModule {
             
             val sabrFactory = com.arslandaim.playtube.ui.screens.player.SABRDataSourceFactory(
                 defaultDataSourceFactory,
-                bandwidthMeter
+                bandwidthMeter,
+                networkUtils::isNetworkAvailable
             )
             
             CacheDataSource.Factory()
@@ -124,9 +126,23 @@ object PlayerModule {
             .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .forceEnableMediaCodecAsynchronousQueueing()
 
+        val adaptiveTrackSelectionFactory = androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(
+            /* minDurationForQualityIncreaseMs = */ 5_000,
+            /* maxDurationForQualityDecreaseMs = */ 20_000,
+            /* minDurationToRetainAfterDiscardMs = */ 10_000,
+            /* maxWidthToDiscard = */ 1920,
+            /* maxHeightToDiscard = */ 1080,
+            /* bandwidthFraction = */ 0.75f
+        )
+        val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(
+            context,
+            adaptiveTrackSelectionFactory
+        )
+
         return ExoPlayer.Builder(context, renderersFactory)
             .setLooper(android.os.Looper.getMainLooper())
             .setBandwidthMeter(bandwidthMeter)
+            .setTrackSelector(trackSelector)
             .setAudioAttributes(
                 androidx.media3.common.AudioAttributes.Builder()
                     .setUsage(androidx.media3.common.C.USAGE_MEDIA)

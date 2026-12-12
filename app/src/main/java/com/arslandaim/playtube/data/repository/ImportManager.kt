@@ -8,6 +8,8 @@ package com.arslandaim.playtube.data.repository
 import android.net.Uri
 import com.arslandaim.playtube.domain.repository.DataManagerRepository
 import com.arslandaim.playtube.domain.repository.ImportProgress
+import com.arslandaim.playtube.utils.PTLog
+import com.arslandaim.playtube.utils.PlayTubeError
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,9 +58,10 @@ class ImportManager internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = e.message ?: "Unknown error"
+                runCatching { PTLog.w("ImportManager", "History import failed: ${e.message}") }
+                val msg = PlayTubeError.fromThrowable(e).getMessage()
                 _importProgress.value = ImportProgress.Error(msg)
-                _snackbarMessage.tryEmit("Error: $msg")
+                _snackbarMessage.tryEmit(msg)
             } finally {
                 _isProcessing.value = false
             }
@@ -73,17 +76,18 @@ class ImportManager internal constructor(
                 dataManagerRepository.importTakeoutSubscriptions(uri).collectLatest { progress ->
                     _importProgress.value = progress
                     if (progress is ImportProgress.Success) {
-                        _snackbarMessage.tryEmit("Successfully imported ${progress.importedCount} channels with metadata")
+                        _snackbarMessage.tryEmit("Successfully imported ${progress.importedCount} channels")
                     } else if (progress is ImportProgress.Error) {
-                        _snackbarMessage.tryEmit("Error: ${progress.message}")
+                        _snackbarMessage.tryEmit(progress.message)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = e.message ?: "Unknown error"
+                runCatching { PTLog.w("ImportManager", "Subscriptions import failed: ${e.message}") }
+                val msg = PlayTubeError.fromThrowable(e).getMessage()
                 _importProgress.value = ImportProgress.Error(msg)
-                _snackbarMessage.tryEmit("Error: $msg")
+                _snackbarMessage.tryEmit(msg)
             } finally {
                 _isProcessing.value = false
             }

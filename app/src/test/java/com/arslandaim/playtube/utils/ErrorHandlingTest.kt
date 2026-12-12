@@ -5,28 +5,150 @@
 */
 package com.arslandaim.playtube.utils
 
-import org.junit.Assert.*
+import android.net.Uri
+import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
+import org.schabi.newpipe.extractor.exceptions.ExtractionException
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
+import org.schabi.newpipe.extractor.exceptions.PrivateContentException
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import java.io.FileNotFoundException
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
+@OptIn(UnstableApi::class)
 class ErrorHandlingTest {
 
+    @Before
+    fun setUp() {
+        mockkStatic(SystemClock::class)
+        every { SystemClock.elapsedRealtime() } returns 1_000L
+        mockkStatic(Uri::class)
+        every { Uri.parse(any()) } returns mockk(relaxed = true)
+    }
+
+    @After
+    fun tearDown() {
+        unmockkStatic(Uri::class)
+        unmockkStatic(SystemClock::class)
+    }
+
     @Test
-    fun `fromThrowable maps Network errors correctly`() {
+    fun `fromThrowable maps Network errors correctly including nested causes`() {
         assertTrue(PlayTubeError.fromThrowable(UnknownHostException()) is PlayTubeError.Network)
         assertTrue(PlayTubeError.fromThrowable(IOException()) is PlayTubeError.Network)
+
+        // NewPipe wraps network failures inside ExtractionException
+        val nested = ExtractionException(
+            "Could not get JSON response",
+            UnknownHostException("Unable to resolve host www.youtube.com")
+        )
+        val mapped = PlayTubeError.fromThrowable(nested)
+        assertTrue(mapped is PlayTubeError.Network)
+        assertTrue(mapped.isNetworkRelated)
+        assertTrue(mapped.isRetryable)
+        assertFalse(mapped.getMessage().contains("Unable to resolve host"))
     }
 
     @Test
-    fun `fromThrowable maps AuthError correctly`() {
+    fun `fromThrowable maps SocketTimeoutException to Timeout distinct from Network`() {
+        val nestedTimeout = ExtractionException("Failed", SocketTimeoutException("Read timed out"))
+        val mapped = PlayTubeError.fromThrowable(nestedTimeout)
+        assertTrue(mapped is PlayTubeError.Timeout)
+        assertTrue(mapped.isNetworkRelated)
+        assertTrue(mapped.isRetryable)
+        assertEquals("Connection timed out", mapped.getTitle())
+    }
+
+    @Test
+    fun `fromThrowable maps local file and storage errors separately from Network`() {
+        val storageFull = PlayTubeError.fromThrowable(IOException("write failed: ENOSPC (No space left on device)"))
+        assertTrue(storageFull is PlayTubeError.StorageFull)
+        assertFalse(storageFull.isNetworkRelated)
+
+        val missingFile = PlayTubeError.fromThrowable(FileNotFoundException("/data/user/0/missing.mp4"))
+        assertTrue(missingFile is PlayTubeError.LocalIo)
+        assertFalse(missingFile.isNetworkRelated)
+        assertFalse(missingFile.getMessage().contains("/data/user/0"))
+    }
+
+    @Test
+    fun `fromThrowable maps NewPipe content restriction and captcha exceptions cleanly`() {
+        val geo = PlayTubeError.fromThrowable(GeographicRestrictionException("raw geo msg"))
+        assertTrue(geo is PlayTubeError.ContentUnavailable)
+        assertFalse(geo.isRetryable)
+        assertTrue(geo.getMessage().contains("region", ignoreCase = true))
+
+        val priv = PlayTubeError.fromThrowable(PrivateContentException("raw private msg"))
+        assertTrue(priv is PlayTubeError.ContentUnavailable)
+        assertFalse(priv.isRetryable)
+        assertTrue(priv.getMessage().contains("private", ignoreCase = true))
+
+        val age = PlayTubeError.fromThrowable(AgeRestrictedContentException("raw age msg"))
+        assertTrue(age is PlayTubeError.ContentUnavailable)
+        assertFalse(age.isRetryable)
+
+        val captcha = PlayTubeError.fromThrowable(ReCaptchaException("captcha", "https://youtube.com"))
+        assertTrue(captcha is PlayTubeError.ApiThrottled)
+        assertTrue(captcha.isRetryable)
+    }
+
+    @Test
+    fun `fromThrowable maps Media3 PlaybackException HTTP status and network error codes`() {
+        val timeoutPlayback = PlaybackException(
+            "Source error",
+            SocketTimeoutException("timeout"),
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        )
+        assertTrue(PlayTubeError.fromThrowable(timeoutPlayback) is PlayTubeError.Timeout)
+
+        val invalid410 = HttpDataSource.InvalidResponseCodeException(
+            410,
+            "Gone",
+            null,
+            emptyMap(),
+            DataSpec.Builder().setUri("https://rr1.googlevideo.com/v").build(),
+            ByteArray(0)
+        )
+        val gonePlayback = PlaybackException(
+            "Source error",
+            invalid410,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+        )
+        assertTrue(PlayTubeError.fromThrowable(gonePlayback) is PlayTubeError.ContentUnavailable)
+    }
+
+    @Test
+    fun `fromThrowable maps AuthError and ApiThrottled correctly`() {
         assertTrue(PlayTubeError.fromThrowable(SecurityException()) is PlayTubeError.AuthError)
-    }
 
-    @Test
-    fun `fromThrowable maps ApiThrottled correctly`() {
         val throttledException = Exception("HTTP 429 Too Many Requests")
         assertTrue(PlayTubeError.fromThrowable(throttledException) is PlayTubeError.ApiThrottled)
+    }
+
+    @Test
+    fun `fromThrowable never leaks raw internal exception strings to users`() {
+        val raw = RuntimeException("java.lang.IllegalStateException: token=0xdeadbeef at parser:42")
+        val mapped = PlayTubeError.fromThrowable(raw)
+        assertTrue(mapped is PlayTubeError.Unknown)
+        assertEquals("Something went wrong. Please try again.", mapped.getMessage())
+        assertEquals(raw.message, (mapped as PlayTubeError.Unknown).debugMessage)
     }
 
     @Test

@@ -285,9 +285,6 @@
     <string name="next_short">Sonraki</string>
     <string name="loading_shorts">Shorts yükleniyor...</string>
     <string name="refresh_shorts">Shorts akışını yenile</string>
-    <string name="settings_pause_shorts_history">Shorts izleme geçmişini duraklat</string>
-    <string name="settings_pause_shorts_history_desc">İzlenen Shorts videolarını Shorts geçmişine kaydetmeyi durdur</string>
-    <string name="settings_resume_shorts_history_desc">Shorts izleme geçmişi duraklatıldı — devam etmek için kapatın</string>
 
     <!-- Distraction-Free / Visual Metrics -->
     <string name="distraction_free">Dikkat Dağıtmayan Mod</string>

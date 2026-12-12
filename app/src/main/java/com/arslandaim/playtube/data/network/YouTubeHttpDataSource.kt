@@ -18,7 +18,14 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLException
 
 /**
  * Adaptive Chunk-Recovery DataSource for High-Resilience Streaming.
@@ -120,10 +127,31 @@ class YouTubeHttpDataSource(
                 e.message ?: "Open failed",
                 e as? IOException ?: IOException(e),
                 dataSpec,
-                PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                classifyIoErrorCode(e),
                 type
             )
         }
+    }
+
+    private fun classifyIoErrorCode(e: Throwable): Int {
+        var current: Throwable? = e
+        while (current != null) {
+            when (current) {
+                is SocketTimeoutException -> return PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                is InterruptedIOException -> {
+                    if (current.message?.contains("timeout", ignoreCase = true) == true) {
+                        return PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                    }
+                }
+                is UnknownHostException,
+                is ConnectException,
+                is NoRouteToHostException,
+                is SocketException,
+                is SSLException -> return PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+            }
+            current = current.cause
+        }
+        return PlaybackException.ERROR_CODE_IO_UNSPECIFIED
     }
 
     private fun buildRangeHeader(position: Long, length: Long): String? {
@@ -158,11 +186,12 @@ class YouTubeHttpDataSource(
             return read
         } catch (e: Exception) {
             if (e is HttpDataSource.HttpDataSourceException) throw e
+            val spec = dataSpec ?: DataSpec(Uri.EMPTY)
             throw HttpDataSource.HttpDataSourceException(
                 e.message ?: "Read failed",
                 e as? IOException ?: IOException(e),
-                dataSpec!!,
-                PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                spec,
+                classifyIoErrorCode(e),
                 HttpDataSource.HttpDataSourceException.TYPE_READ
             )
         }

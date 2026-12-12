@@ -43,6 +43,9 @@ interface SubscriptionDao {
     @Query("UPDATE subscriptions SET name = :name, thumbnailUrl = :thumbnailUrl, subscriberCount = :subscriberCount WHERE channelId = :channelId")
     suspend fun updateMetadata(channelId: String, name: String, thumbnailUrl: String?, subscriberCount: Long?)
 
+    @Query("UPDATE subscriptions SET name = :name WHERE channelId = :channelId")
+    fun updateNameSync(channelId: String, name: String)
+
     @Query("DELETE FROM subscriptions")
     fun clearSubscriptions()
 

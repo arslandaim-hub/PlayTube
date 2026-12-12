@@ -39,13 +39,9 @@ fun InterestsSelectionScreen(
     }
 
     val interests = remember {
-        mapOf(
-            "Technology" to listOf("Technology", "Programming", "Coding", "AI", "Machine Learning", "Linux", "Software", "Cybersecurity", "Android", "App development"),
-            "Education" to listOf("English", "Spanish", "Study tips", "College", "Tutorials", "Philosophy", "University", "Finance", "Economics", "Marketing", "Business", "History"),
-            "Health" to listOf("Mental Health", "Meditation", "Self Improvement", "Productivity", "Motivation", "Sports", "Football", "Soccer", "Fitness", "Gym"),
-            "Science & Nature" to listOf("Animals", "Astronomy", "Nature", "Climate", "Geology", "Engineering", "Inventions"),
-            "News" to listOf("World News", "Tech news", "Sports News", "Entertainment News", "Current events", "Debates", "Politics News")
-        )
+        com.arslandaim.playtube.domain.recommendation.CanonicalTopic.grouped()
+            .mapKeys { (group, _) -> group.displayName }
+            .mapValues { (_, topics) -> topics.map { it.displayName } }
     }
 
     val selectedInterests = remember { mutableStateListOf<String>() }

@@ -7,8 +7,6 @@ package com.arslandaim.playtube.data.repository
 
 import com.arslandaim.playtube.data.local.BlacklistType
 import com.arslandaim.playtube.data.local.PreferencesManager
-import com.arslandaim.playtube.data.local.ShortsHistoryDao
-import com.arslandaim.playtube.data.local.ShortsHistoryEntity
 import com.arslandaim.playtube.data.local.ShortsInterestDao
 import com.arslandaim.playtube.data.local.ShortsInterestEntity
 import com.arslandaim.playtube.data.network.NewPipeInitializer
@@ -55,15 +53,13 @@ import kotlin.random.Random
  * Multi-source, strictly non-repeating Shorts discovery & smooth isolated learning engine.
  *
  * Isolation, Smoothness & Anti-Loop Guarantees:
- * 1. Dedicated `shorts_history` and `shorts_interests` Room tables: Shorts watch history and
- *    Shorts learning NEVER write to normal video `history` or `user_interests`, ensuring normal
+ * 1. Dedicated `shorts_interests` Room table: Shorts activity is never saved to watch history and
+ *    Shorts learning NEVER writes to normal video `history` or `user_interests`, ensuring normal
  *    video recommendations are completely unaffected by Shorts activity.
- * 2. Respects `isShortsHistoryPaused` (pauses Shorts history persistence & watch-based learning
- *    while preserving in-session anti-loop deduplication).
- * 3. Smooth YouTube-style personalization: likes, completions, and rewatches nudge `shorts_interests`
+ * 2. Smooth YouTube-style personalization: likes, completions, and rewatches nudge `shorts_interests`
  *    gradually with diminishing returns, time decay, and weighted sampling — never hijacking the
  *    entire feed into a narrow rabbit hole.
- * 4. Permanent session `seenVideoIds` ledger + advancing per-source pagination cursors +
+ * 3. Permanent session `seenVideoIds` ledger + advancing per-source pagination cursors +
  *    creator cap & topic-spacing diversity guard prevent repeat loops and monotonous runs.
  */
 @Singleton
@@ -73,7 +69,6 @@ open class ShortsRepositoryImpl @Inject constructor(
     private val searchRepository: SearchRepository,
     private val videoRepository: VideoRepository,
     private val libraryRepository: LibraryRepository,
-    private val shortsHistoryDao: ShortsHistoryDao,
     private val shortsInterestDao: ShortsInterestDao,
     private val preferencesManager: PreferencesManager
 ) : ShortsRepository {
@@ -93,7 +88,6 @@ open class ShortsRepositoryImpl @Inject constructor(
         private const val MAX_INTEREST_WEIGHT = 20f
         private const val INTEREST_HALF_LIFE_DAYS = 14f
         private const val SESSION_DECAY_FACTOR = 0.95f
-        private const val MIN_HISTORY_WATCH_MS = 1500L
 
         private val SHORTS_NOISE_TOKENS = setOf(
             "shorts", "short", "ytshorts", "youtubeshorts", "fyp", "foryou", "foryoupage",
@@ -168,7 +162,6 @@ open class ShortsRepositoryImpl @Inject constructor(
 
     // Permanent session deduplication ledger: once an ID is emitted or skipped, it never re-enters.
     private val seenVideoIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val recentShortsHistoryIds = HashSet<String>()
     private val sessionCreatorCounts = mutableMapOf<String, Int>()
     private val sessionDislikedCreators = HashSet<String>()
 
@@ -223,9 +216,9 @@ open class ShortsRepositoryImpl @Inject constructor(
         return withContext(Dispatchers.IO) {
             feedMutex.withLock {
                 if (sessionStale) {
-                    resetSessionLocked(preserveHistoryAvoidance = true)
+                    resetSessionLocked()
                 } else if (!isInitializedForSession) {
-                    initializeSessionLocked(preserveHistoryAvoidance = true)
+                    initializeSessionLocked()
                 }
 
                 val result = mutableListOf<VideoItem>()
@@ -252,9 +245,9 @@ open class ShortsRepositoryImpl @Inject constructor(
         return withContext(Dispatchers.IO) {
             feedMutex.withLock {
                 if (sessionStale) {
-                    resetSessionLocked(preserveHistoryAvoidance = true)
+                    resetSessionLocked()
                 } else if (!isInitializedForSession) {
-                    initializeSessionLocked(preserveHistoryAvoidance = true)
+                    initializeSessionLocked()
                 }
                 fetchFreshBatchLocked(
                     targetCount = TARGET_BATCH_SIZE,
@@ -270,7 +263,7 @@ open class ShortsRepositoryImpl @Inject constructor(
      * Isolation guarantees:
      * - Does NOT mutate [sessionStale] (preserves close-and-reopen auto-refresh on the Shorts tab).
      * - Does NOT mutate [seenVideoIds] or Shorts tab session cursors.
-     * - Uses isolated `shorts_history` and `shorts_interests` signals without writing back to
+     * - Uses isolated `shorts_interests` signals without writing back to
      *   normal video recommendation tables.
      */
     override suspend fun loadHomeShortsShelf(count: Int): List<VideoItem> {
@@ -285,11 +278,6 @@ open class ShortsRepositoryImpl @Inject constructor(
                 preferencesManager.isBlockAiContentEnabled.first()
             } catch (_: Exception) {
                 false
-            }
-            val recentWatchedIds = try {
-                shortsHistoryDao.getRecentShortsHistory(120).mapTo(HashSet()) { it.videoId }
-            } catch (_: Exception) {
-                emptySet()
             }
             val shortsProfile = loadShortsInterestProfile()
             val subscriptions = try {
@@ -366,7 +354,6 @@ open class ShortsRepositoryImpl @Inject constructor(
             val collectedIds = HashSet<String>()
             val shortDurationFallback = mutableListOf<VideoItem>()
             val previouslyShownFallback = mutableListOf<VideoItem>()
-            val watchedFallback = mutableListOf<VideoItem>()
 
             fun acceptShelfCandidates(candidates: List<VideoItem>, strictShortCheck: Boolean) {
                 for (raw in candidates) {
@@ -379,8 +366,7 @@ open class ShortsRepositoryImpl @Inject constructor(
                     if (!isValidShortCandidate(raw, strict = strictShortCheck)) {
                         if (strictShortCheck && isShortDurationFallback(raw)) {
                             val normalized = raw.copy(isShort = true)
-                            if (id !in recentWatchedIds &&
-                                id !in seenShelfSnapshot &&
+                            if (id !in seenShelfSnapshot &&
                                 shortDurationFallback.size < count &&
                                 shortDurationFallback.none { it.id == id }
                             ) {
@@ -391,12 +377,6 @@ open class ShortsRepositoryImpl @Inject constructor(
                     }
 
                     val normalized = raw.copy(isShort = true)
-                    if (id in recentWatchedIds) {
-                        if (watchedFallback.size < count && watchedFallback.none { it.id == id }) {
-                            watchedFallback.add(normalized)
-                        }
-                        continue
-                    }
                     if (id in seenShelfSnapshot) {
                         if (previouslyShownFallback.size < count && previouslyShownFallback.none { it.id == id }) {
                             previouslyShownFallback.add(normalized)
@@ -504,12 +484,6 @@ open class ShortsRepositoryImpl @Inject constructor(
                     if (collectedIds.add(item.id)) freshStrict.add(item)
                 }
             }
-            if (freshStrict.size < count && watchedFallback.isNotEmpty()) {
-                for (item in watchedFallback) {
-                    if (freshStrict.size >= count) break
-                    if (collectedIds.add(item.id)) freshStrict.add(item)
-                }
-            }
 
             val ranked = rankCandidatesForShorts(
                 priorityCandidates = emptyList(),
@@ -585,34 +559,10 @@ open class ShortsRepositoryImpl @Inject constructor(
         if (video.id.isBlank()) return
         withContext(Dispatchers.IO) {
             val isIncognito = runCatching { preferencesManager.isIncognitoMode.first() }.getOrDefault(false)
-            val isShortsHistoryPaused = runCatching { preferencesManager.isShortsHistoryPaused.first() }.getOrDefault(false)
-            if (isIncognito || isShortsHistoryPaused) return@withContext
+            if (isIncognito) return@withContext
 
             val safeDurationMs = durationMs.coerceAtLeast(0L)
             val safeWatchMs = watchTimeMs.coerceAtLeast(0L)
-            val completed = safeDurationMs > 0L && safeWatchMs >= (safeDurationMs * 0.75).toLong()
-
-            // Only persist to shorts_history once the user actually watched briefly (avoids 0.2s accidental swipes)
-            if (safeWatchMs >= MIN_HISTORY_WATCH_MS || completed) {
-                try {
-                    shortsHistoryDao.insertShortsHistory(
-                        ShortsHistoryEntity(
-                            videoId = video.id,
-                            title = video.title,
-                            thumbnailUrl = video.thumbnailUrl,
-                            uploaderName = video.uploaderName,
-                            uploaderUrl = video.uploaderUrl,
-                            timestamp = System.currentTimeMillis(),
-                            durationMs = safeDurationMs,
-                            watchTimeMs = safeWatchMs,
-                            completed = completed
-                        )
-                    )
-                    recentShortsHistoryIds.add(video.id)
-                } catch (e: Exception) {
-                    PTLog.w(TAG, "Failed to save Shorts history: ${e.message}")
-                }
-            }
 
             // Only apply watch-duration learning when we have an actual playback dwell measurement
             if (safeWatchMs <= 0L) return@withContext
@@ -684,15 +634,15 @@ open class ShortsRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun resetSession(preserveHistoryAvoidance: Boolean) {
+    override suspend fun resetSession() {
         withContext(Dispatchers.IO) {
             feedMutex.withLock {
-                resetSessionLocked(preserveHistoryAvoidance)
+                resetSessionLocked()
             }
         }
     }
 
-    private suspend fun resetSessionLocked(preserveHistoryAvoidance: Boolean) {
+    private suspend fun resetSessionLocked() {
         sessionStale = false
         seenVideoIds.clear()
         sessionCreatorCounts.clear()
@@ -712,7 +662,7 @@ open class ShortsRepositoryImpl @Inject constructor(
         lastEmittedUploaderKey = null
         dynamicExpansionCounter = 0
         isInitializedForSession = false
-        initializeSessionLocked(preserveHistoryAvoidance)
+        initializeSessionLocked()
     }
 
     internal fun sanitizeTextForShortsTopics(text: String): String {
@@ -808,18 +758,7 @@ open class ShortsRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun initializeSessionLocked(preserveHistoryAvoidance: Boolean) {
-        recentShortsHistoryIds.clear()
-        if (preserveHistoryAvoidance) {
-            try {
-                // Strictly read from isolated shorts_history (never normal video history)
-                val history = shortsHistoryDao.getRecentShortsHistory(300)
-                history.forEach { recentShortsHistoryIds.add(it.videoId) }
-            } catch (e: Exception) {
-                PTLog.w(TAG, "Failed to read Shorts history for repeat avoidance: ${e.message}")
-            }
-        }
-
+    private suspend fun initializeSessionLocked() {
         // Apply gentle session-start decay so older spikes fade naturally over time
         try {
             val isIncognito = runCatching { preferencesManager.isIncognitoMode.first() }.getOrDefault(false)
@@ -1016,7 +955,6 @@ open class ShortsRepositoryImpl @Inject constructor(
         val collectedFresh = mutableListOf<VideoItem>()
         val collectedIds = HashSet<String>()
         val softFallbackShortDuration = mutableListOf<VideoItem>()
-        val softFallbackWatched = mutableListOf<VideoItem>()
 
         fun acceptCandidates(
             candidates: List<VideoItem>,
@@ -1035,8 +973,7 @@ open class ShortsRepositoryImpl @Inject constructor(
                     // Keep short-duration (<= 65s) non-tagged clips only as a sparse-supply fallback
                     if (strictShortCheck && isShortDurationFallback(raw)) {
                         val normalized = raw.copy(isShort = true)
-                        if (id !in recentShortsHistoryIds &&
-                            softFallbackShortDuration.size < targetCount &&
+                        if (softFallbackShortDuration.size < targetCount &&
                             softFallbackShortDuration.none { it.id == id }
                         ) {
                             softFallbackShortDuration.add(normalized)
@@ -1046,13 +983,6 @@ open class ShortsRepositoryImpl @Inject constructor(
                 }
 
                 val normalized = raw.copy(isShort = true)
-                if (id in recentShortsHistoryIds) {
-                    if (softFallbackWatched.size < targetCount && softFallbackWatched.none { it.id == id }) {
-                        softFallbackWatched.add(normalized)
-                    }
-                    continue
-                }
-
                 collectedIds.add(id)
                 if (fromLikedPriority) {
                     priorityFresh.add(normalized)
@@ -1135,14 +1065,6 @@ open class ShortsRepositoryImpl @Inject constructor(
         if ((priorityFresh.size + collectedFresh.size) < minFastEmitCount && softFallbackShortDuration.isNotEmpty()) {
             for (item in softFallbackShortDuration) {
                 if ((priorityFresh.size + collectedFresh.size) >= targetCount) break
-                if (item.id !in seenVideoIds && item.id !in collectedIds) {
-                    collectedIds.add(item.id)
-                    collectedFresh.add(item)
-                }
-            }
-        }
-        if ((priorityFresh.size + collectedFresh.size) < 4 && softFallbackWatched.isNotEmpty()) {
-            for (item in softFallbackWatched) {
                 if (item.id !in seenVideoIds && item.id !in collectedIds) {
                     collectedIds.add(item.id)
                     collectedFresh.add(item)

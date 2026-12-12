@@ -166,6 +166,7 @@ fun PlayerScreen(
     val duration by viewModel.duration.collectAsStateWithLifecycle()
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
     val isRecovering by viewModel.isRecovering.collectAsStateWithLifecycle()
+    val playbackConnectionState by viewModel.playbackConnectionState.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val isIncognito by viewModel.isIncognitoMode.collectAsStateWithLifecycle()
     val repeatMode by viewModel.repeatMode.collectAsStateWithLifecycle()
@@ -218,6 +219,7 @@ fun PlayerScreen(
             isLoadingVideo = isLoadingVideo,
             renderedVideoId = renderedVideoId,
             isRecovering = isRecovering,
+            playbackConnectionState = playbackConnectionState,
             isPlaying = isPlaying,
             isIncognito = isIncognito,
             preferredQuality = preferredQuality,
@@ -264,7 +266,7 @@ fun PlayerScreen(
             onVideoClick = onVideoClick,
             onChannelClick = onChannelClick,
             onAddToPlaylistClick = onAddToPlaylistClick,
-            onRetry = { viewModel.currentVideoItem?.let { viewModel.loadVideo(it) } },
+            onRetry = viewModel::retryCurrentVideo,
             repeatMode = repeatMode,
             onRepeatClick = viewModel::cycleRepeatMode,
             sleepTimerRemainingTime = sleepTimerRemainingTime,
@@ -326,6 +328,7 @@ private fun PlayerContent(
     isLoadingVideo: Boolean,
     renderedVideoId: String?,
     isRecovering: Boolean,
+    playbackConnectionState: PlaybackConnectionState,
     isPlaying: Boolean,
     isIncognito: Boolean,
     preferredQuality: String,
@@ -995,19 +998,19 @@ private fun PlayerContent(
                                     }
                                 }
                             } else if (uiState is PlayerUiState.Error) {
-                                val isNetworkError = uiState.error is PlayTubeError.Network
+                                val isNetworkError = uiState.error.isNetworkRelated
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.6f)),
+                                        .background(Color.Black.copy(alpha = 0.72f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     EmptyState(
                                         icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
-                                        title = if (isNetworkError) stringResource(R.string.no_internet) else "Playback Error",
+                                        title = uiState.error.getTitle(),
                                         description = uiState.error.getMessage(),
-                                        actionText = stringResource(R.string.retry),
-                                        onActionClick = onRetry
+                                        actionText = if (uiState.error.isRetryable) stringResource(R.string.retry) else null,
+                                        onActionClick = if (uiState.error.isRetryable) onRetry else null
                                     )
                                 }
                             }
@@ -1300,30 +1303,106 @@ private fun PlayerContent(
                                 )
                             }
 
-                            // Consolidated Player Loading UI
-                            val showLoader = isLoadingVideo || isBuffering || isRecovering
+                            // Consolidated Player Loading & Connection State Overlay
+                            val isConnectionOverlay = playbackConnectionState != PlaybackConnectionState.CONNECTED
+                            val showLoader = isLoadingVideo || isBuffering || isRecovering || isConnectionOverlay
                             if (showLoader) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(if (isRecovering) Color.Black.copy(alpha = 0.5f) else Color.Transparent),
+                                        .background(
+                                            if (isConnectionOverlay || isRecovering) Color.Black.copy(alpha = 0.62f)
+                                            else Color.Transparent
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(52.dp),
-                                            color = Color.White,
-                                            strokeWidth = 3.dp
-                                        )
-                                        
-                                        if (isRecovering) {
-                                            Spacer(modifier = Modifier.height(16.dp))
-                                            Text(
-                                                text = stringResource(R.string.waiting_for_connection),
-                                                color = Color.White,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                    when (playbackConnectionState) {
+                                        PlaybackConnectionState.WAITING_FOR_NETWORK -> {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier.padding(horizontal = 24.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.WifiOff,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(34.dp)
+                                                )
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Text(
+                                                    text = stringResource(R.string.no_internet),
+                                                    color = Color.White,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = stringResource(R.string.connection_lost_waiting),
+                                                    color = Color.White.copy(alpha = 0.8f),
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                        }
+                                        PlaybackConnectionState.RECONNECTING -> {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(44.dp),
+                                                    color = Color.White,
+                                                    strokeWidth = 3.dp
+                                                )
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                                Text(
+                                                    text = stringResource(R.string.waiting_for_connection),
+                                                    color = Color.White,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                        PlaybackConnectionState.FAILED -> {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier.padding(horizontal = 24.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.WifiOff,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(34.dp)
+                                                )
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                Text(
+                                                    text = "Connection interrupted",
+                                                    color = Color.White,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                                Button(
+                                                    onClick = onRetry,
+                                                    shape = RoundedCornerShape(20.dp)
+                                                ) {
+                                                    Text(stringResource(R.string.retry))
+                                                }
+                                            }
+                                        }
+                                        PlaybackConnectionState.CONNECTED -> {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(52.dp),
+                                                    color = Color.White,
+                                                    strokeWidth = 3.dp
+                                                )
+                                                if (isRecovering) {
+                                                    Spacer(modifier = Modifier.height(16.dp))
+                                                    Text(
+                                                        text = stringResource(R.string.waiting_for_connection),
+                                                        color = Color.White,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

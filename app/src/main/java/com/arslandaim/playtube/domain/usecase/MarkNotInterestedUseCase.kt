@@ -7,6 +7,7 @@ package com.arslandaim.playtube.domain.usecase
 
 import com.arslandaim.playtube.data.local.BlacklistType
 import com.arslandaim.playtube.domain.model.VideoItem
+import com.arslandaim.playtube.domain.recommendation.TopicClassifier
 import com.arslandaim.playtube.domain.repository.LibraryRepository
 import javax.inject.Inject
 
@@ -14,32 +15,34 @@ class MarkNotInterestedUseCase @Inject constructor(
     private val libraryRepository: LibraryRepository
 ) {
     /**
-     * Marks a video as "Not Interested".
-     * 1. Adds the video ID to the blacklist.
-     * 2. Reduces the weight of keywords found in the title (negative feedback).
+     * Marks a video as "Not Interested":
+     * 1. Blacklists the video ID.
+     * 2. Removes cached co-watch graph edges for this video.
+     * 3. Applies negative creator affinity in `channel_affinity`.
+     * 4. Gently reduces the weight of the video's canonical topic (never raw title words).
      */
     suspend operator fun invoke(video: VideoItem) {
         // 1. Blacklist the video
         libraryRepository.addToBlacklist(video.id, BlacklistType.VIDEO)
-        
-        // 2. Apply negative weights to keywords in the title to "unteach" the engine
-        val keywords = extractKeywords(video.title)
-        keywords.forEach { kw ->
-            // Using a significant negative weight delta to suppress this topic
-            libraryRepository.updateInterest(kw, -2.0f)
-        }
-        
-        // Periodically purge low interests to keep the profile clean
-        libraryRepository.applyInterestDecay(1.0f) 
-    }
 
-    private fun extractKeywords(text: String): List<String> {
-        val stopWords = setOf(
-            "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "with", "is", "are", "was", "were", "of",
-            "video", "youtube", "play", "tube", "official", "latest", "best", "top"
-        )
-        return text.lowercase()
-            .split(Regex("[^a-zA-Z0-9]+"))
-            .filter { it.length > 3 && it !in stopWords }
+        // 2. Purge any cached co-watch edges pointing to this video
+        libraryRepository.removeRelatedEdgesForVideo(video.id)
+
+        // 3. Penalize creator affinity so repeated dismissals suppress the channel
+        if (video.uploaderName.isNotBlank()) {
+            libraryRepository.recordChannelDismissal(
+                channelId = video.uploaderUrl,
+                channelName = video.uploaderName,
+                penalty = 2.0f
+            )
+        }
+
+        // 4. Gently nudge down the canonical topic without nuking unrelated topics
+        val topics = TopicClassifier.classifyVideo(title = video.title, maxTopics = 1)
+        topics.forEach { (topic, _) ->
+            libraryRepository.updateInterest(topic.displayName, -1.2f)
+        }
+
+        libraryRepository.applyInterestDecay(1.0f)
     }
 }

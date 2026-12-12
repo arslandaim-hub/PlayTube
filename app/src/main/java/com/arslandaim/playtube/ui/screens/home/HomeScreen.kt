@@ -471,16 +471,17 @@ private fun HomeContent(
                     if (isLoading && videos.isEmpty()) {
                         VideoListSkeleton()
                     } else if (state.error != null && videos.isEmpty()) {
-                        val isNetworkError = state.error is PlayTubeError.Network
+                        val isOfflineError = state.error is PlayTubeError.Network
+                        val isNetworkError = state.error.isNetworkRelated
                         
                         EmptyState(
                             icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
-                            title = if (isNetworkError) stringResource(R.string.no_internet) else "Something went wrong",
-                            description = if (isNetworkError) "Your downloads are still available offline." else state.error.getMessage(),
-                            actionText = if (isNetworkError) "Checkout Downloads" else stringResource(R.string.retry),
-                            onActionClick = { 
-                                if (isNetworkError) onNavigateToDownloads() else onRefresh()
-                            }
+                            title = state.error.getTitle(),
+                            description = if (isOfflineError) "Check your connection and try again, or watch your saved downloads." else state.error.getMessage(),
+                            actionText = if (state.error.isRetryable) stringResource(R.string.retry) else null,
+                            onActionClick = if (state.error.isRetryable) onRefresh else null,
+                            secondaryActionText = if (isOfflineError) "Downloads" else null,
+                            onSecondaryActionClick = if (isOfflineError) onNavigateToDownloads else null
                         )
                     } else if (!isLoading && videos.isEmpty() && state.error == null) {
                         EmptyState(

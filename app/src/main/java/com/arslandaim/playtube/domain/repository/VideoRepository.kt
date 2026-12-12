@@ -21,6 +21,8 @@ interface VideoRepository {
     suspend fun fetchNextRelatedPage(videoId: String, page: Page): PaginatedList<VideoItem>
     suspend fun getChannelDetails(channelUrl: String): ChannelDetails
     suspend fun getChannelInfo(channelUrl: String): ChannelInfoBasic
+    suspend fun getChannelVideoDurations(channelId: String): Map<String, Long> = emptyMap()
+    fun getCachedVideoDuration(videoId: String): Long? = null
     suspend fun fetchNextChannelVideosPage(channelUrl: String, page: Page): PaginatedList<VideoItem>
     suspend fun getTrendingVideos(): PaginatedList<VideoItem>
     suspend fun fetchNextTrendingPage(page: Page): PaginatedList<VideoItem>

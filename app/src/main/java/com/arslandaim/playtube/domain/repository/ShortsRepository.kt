@@ -12,8 +12,8 @@ import com.arslandaim.playtube.domain.model.VideoItem
  *
  * Guarantees:
  * 1. The same video ID is never emitted twice in a session.
- * 2. Shorts watch history and Shorts interest learning are stored in dedicated tables
- *    (`shorts_history`, `shorts_interests`) and NEVER influence normal video recommendations.
+ * 2. Shorts interest learning is stored in a dedicated table (`shorts_interests`)
+ *    and NEVER influences normal video recommendations or watch history.
  * 3. Liking a Short immediately updates Shorts interests and prioritizes related Shorts.
  */
 interface ShortsRepository {
@@ -28,7 +28,7 @@ interface ShortsRepository {
     suspend fun onShortWatched(video: VideoItem, watchTimeMs: Long, durationMs: Long)
     suspend fun onShortDisliked(video: VideoItem)
     fun markSkippedOrDisliked(videoId: String)
-    suspend fun resetSession(preserveHistoryAvoidance: Boolean = true)
+    suspend fun resetSession()
     fun markSessionStale()
     fun isSessionStale(): Boolean
 }

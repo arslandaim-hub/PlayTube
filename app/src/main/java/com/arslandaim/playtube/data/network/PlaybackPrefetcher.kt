@@ -45,6 +45,7 @@ class PlaybackPrefetcher @Inject constructor(
     @Named("HttpDataSourceFactory") private val httpDataSourceFactory: DataSource.Factory,
     private val bandwidthSampleTracker: BandwidthSampleTracker,
     private val networkUtils: NetworkUtils,
+    private val dashManifestGenerator: AdaptiveDashManifestGenerator,
     @ApplicationScope private val externalScope: CoroutineScope
 ) {
     companion object {
@@ -135,7 +136,12 @@ class PlaybackPrefetcher @Inject constructor(
 
     private fun CoroutineScope.prewarmStreamBytesInternal(videoId: String, bundle: StreamBundle) {
         if (videoId in prewarmedVideoIds || bundle.isLive || bundle.isUpcoming) return
-        val videoStream = selectFastStartStream(bundle.videoStreams) ?: return
+        val dashVideoCandidates = if (dashManifestGenerator.canGenerateDashManifest(bundle)) {
+            dashManifestGenerator.selectDashVideoStreams(bundle)
+        } else {
+            emptyList()
+        }
+        val videoStream = selectFastStartStream(dashVideoCandidates.ifEmpty { bundle.videoStreams }) ?: return
         if (videoStream.format == "m3u8" || videoStream.format == "mpd") return
 
         val cache = cacheProvider.get()
@@ -145,12 +151,20 @@ class PlaybackPrefetcher @Inject constructor(
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .createDataSource()
 
+        val videoPrewarmBytes = maxOf(
+            PREWARM_VIDEO_BYTES,
+            (maxOf(videoStream.initEnd, videoStream.indexEnd).toLong() + 1L).coerceAtLeast(0L)
+        )
         ensureActive()
-        cacheInitialRange(cacheDataSource, videoStream.url, PREWARM_VIDEO_BYTES)
+        cacheInitialRange(cacheDataSource, videoStream.url, videoPrewarmBytes)
 
         if (videoStream.isAdaptive) {
             val estimate = bandwidthSampleTracker.bitrateEstimate
-            val audioUrl = if (bandwidthSampleTracker.hasMeasuredBandwidth && estimate in 1 until Constants.QualityThresholds.P480) {
+            val audioUrl = if (dashVideoCandidates.isNotEmpty()) {
+                dashManifestGenerator.selectDashAudioStream(bundle)?.url
+                    ?: bundle.bestAudioStreamUrl
+                    ?: bundle.lowBitrateAudioStreamUrl
+            } else if (bandwidthSampleTracker.hasMeasuredBandwidth && estimate in 1 until Constants.QualityThresholds.P480) {
                 bundle.lowBitrateAudioStreamUrl ?: bundle.bestAudioStreamUrl
             } else {
                 bundle.bestAudioStreamUrl ?: bundle.lowBitrateAudioStreamUrl

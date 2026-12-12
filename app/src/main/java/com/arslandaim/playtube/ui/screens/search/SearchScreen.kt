@@ -479,14 +479,12 @@ private fun SearchContent(
                                 val configuration = LocalConfiguration.current
                                 val screenWidth = configuration.screenWidthDp
                                 val gridColumns = Constants.calculateGridColumns(screenWidth)
-                                Box(
-                                    modifier = Modifier.fillMaxSize().padding(top = topPadding)
-                                ) {
-                                    SearchSkeleton(
-                                        isGridView = isGridView,
-                                        gridColumns = if (isGridView) gridColumns else 1
-                                    )
-                                }
+                                SearchSkeleton(
+                                    isGridView = isGridView,
+                                    gridColumns = if (isGridView) gridColumns else 1,
+                                    searchTypeFilter = searchTypeFilter,
+                                    contentPadding = PaddingValues(top = topPadding, bottom = 100.dp)
+                                )
                             }
                             is SearchUiState.Success -> {
                                 if (state.items.isEmpty() && !state.isLoadingMore && !isSortingNewest) {
@@ -616,16 +614,17 @@ private fun SearchContent(
                                 }
                             }
                             is SearchUiState.Error -> {
-                                val isNetworkError = state.error is PlayTubeError.Network
+                                val isOfflineError = state.error is PlayTubeError.Network
+                                val isNetworkError = state.error.isNetworkRelated
                                 Box(modifier = Modifier.fillMaxSize().padding(top = topPadding)) {
                                     EmptyState(
                                         icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
-                                        title = if (isNetworkError) stringResource(R.string.no_internet) else "Something went wrong",
-                                        description = if (isNetworkError) "Your downloads are still available offline." else state.error.getMessage(),
-                                        actionText = if (isNetworkError) "Go to Offline Hub" else stringResource(R.string.retry),
-                                        onActionClick = { 
-                                            if (isNetworkError) onNavigateToDownloads() else onSearch(searchQuery)
-                                        }
+                                        title = state.error.getTitle(),
+                                        description = if (isOfflineError) "Check your connection and try again, or watch your saved downloads." else state.error.getMessage(),
+                                        actionText = if (state.error.isRetryable) stringResource(R.string.retry) else null,
+                                        onActionClick = if (state.error.isRetryable) ({ onSearch(searchQuery) }) else null,
+                                        secondaryActionText = if (isOfflineError) "Downloads" else null,
+                                        onSecondaryActionClick = if (isOfflineError) onNavigateToDownloads else null
                                     )
                                 }
                             }

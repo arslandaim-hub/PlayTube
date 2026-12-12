@@ -21,23 +21,36 @@ object NeuroDiscovery {
     }
 
     /**
-     * Selects adjacent topics to explore based on current high-affinity nodes.
+     * Selects adjacent canonical topics to explore based on current high-affinity canonical topics.
      */
     fun getDiscoverySeeds(topTopics: List<String>): List<String> {
         if (topTopics.isEmpty()) {
-            return NeuroTopicCatalog.TOPICS.shuffled().take(3).map { it.name }
+            return CanonicalTopic.entries.shuffled().take(3).map { it.displayName }
         }
+        val topSet = topTopics.map { it.lowercase() }.toSet()
         val explorationSeeds = mutableListOf<String>()
         topTopics.forEach { topic ->
             explorationSeeds.addAll(NeuroTopicCatalog.getAdjacentTopics(topic))
         }
-        return explorationSeeds.distinct().shuffled().take(3)
+        return explorationSeeds
+            .distinct()
+            .filterNot { it.lowercase() in topSet }
+            .shuffled()
+            .take(3)
+    }
+
+    /**
+     * Returns curated non-keyword discovery query for a canonical topic.
+     */
+    fun getDiscoveryQueryForTopic(topicName: String): String? {
+        val canonical = CanonicalTopic.fromAliasOrName(topicName) ?: return null
+        return canonical.discoveryQueries.randomOrNull()
     }
 
     /**
      * Applies a serendipity boost to candidates that belong to discovery clusters.
      */
     fun applySerendipityBoost(score: Float, isDiscoveryCandidate: Boolean): Float {
-        return if (isDiscoveryCandidate) score * 1.15f else score
+        return if (isDiscoveryCandidate) score + 0.35f else score
     }
 }

@@ -46,17 +46,6 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
             preferences[SEARCH_HISTORY_PAUSED] ?: false
         }
 
-    open val isShortsHistoryPaused: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[SHORTS_HISTORY_PAUSED] ?: false
-        }
-
     open val isPipEnabled: Flow<Boolean> = dataStore.data
         .catch { exception ->
             if (exception is IOException) {
@@ -344,12 +333,6 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         }
     }
 
-    suspend fun setShortsHistoryPaused(paused: Boolean) {
-        dataStore.edit { preferences ->
-            preferences[SHORTS_HISTORY_PAUSED] = paused
-        }
-    }
-
     suspend fun setPipEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[PIP_ENABLED] = enabled
@@ -557,7 +540,6 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
     companion object {
         val HISTORY_ENABLED = booleanPreferencesKey("history_enabled")
         val SEARCH_HISTORY_PAUSED = booleanPreferencesKey("search_history_paused")
-        val SHORTS_HISTORY_PAUSED = booleanPreferencesKey("shorts_history_paused")
         val PIP_ENABLED = booleanPreferencesKey("pip_enabled")
         val BACKGROUND_PLAY_ENABLED = booleanPreferencesKey("background_play_enabled")
         val SUBTITLES_ENABLED = booleanPreferencesKey("subtitles_enabled")

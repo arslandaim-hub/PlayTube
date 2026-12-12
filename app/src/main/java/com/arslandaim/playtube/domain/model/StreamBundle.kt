@@ -31,7 +31,11 @@ data class StreamBundle(
     val lowBitrateAudioStreamUrl: String? = null,
     val subtitles: List<SubtitleItem> = emptyList(),
     val clientUserAgent: String? = null,
-    val extractedAt: Long = System.currentTimeMillis()
+    val extractedAt: Long = System.currentTimeMillis(),
+    val durationMs: Long = 0L,
+    val dashVideoStreams: List<StreamItem> = emptyList(),
+    val category: String? = null,
+    val tags: List<String> = emptyList()
 ) {
     fun isExpired(): Boolean {
         // YouTube stream URLs typically expire in 6 hours. We use 5.5 hours to be safe.

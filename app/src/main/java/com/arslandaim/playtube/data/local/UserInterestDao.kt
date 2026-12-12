@@ -40,6 +40,17 @@ interface UserInterestDao {
     @Query("SELECT * FROM user_interests WHERE keyword = :keyword")
     suspend fun getInterest(keyword: String): UserInterestEntity?
 
+    @Query("DELETE FROM user_interests WHERE keyword = :keyword")
+    suspend fun deleteInterest(keyword: String)
+
+    @Transaction
+    suspend fun replaceAllInterests(interests: List<UserInterestEntity>) {
+        clearInterests()
+        if (interests.isNotEmpty()) {
+            insertAllIgnore(interests)
+        }
+    }
+
     @Query("DELETE FROM user_interests WHERE weight < :threshold")
     suspend fun purgeLowInterests(threshold: Float = 0.1f)
     

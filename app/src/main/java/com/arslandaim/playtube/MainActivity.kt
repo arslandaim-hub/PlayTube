@@ -462,15 +462,13 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
 
-                // Global Offline Notification
-                var showBanner by remember { mutableStateOf(false) }
+                // Global Offline Notification (stays visible until reconnected or dismissed; hidden on Downloads & Player)
+                var offlineBannerDismissed by remember { mutableStateOf(false) }
                 LaunchedEffect(isOffline) {
-                    if (isOffline) {
-                        showBanner = true
-                        kotlinx.coroutines.delay(5000L)
-                        showBanner = false
-                    } else showBanner = false
+                    if (!isOffline) offlineBannerDismissed = false
                 }
+                val isPlayerExpanded = playerVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Expanded
+                val showOfflineBanner = isOffline && !offlineBannerDismissed && !isPlayerExpanded && currentScreen !is Destination.Downloads
 
                 val isMiniPlayerActive = playerVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Minimized
                 Box(modifier = Modifier.fillMaxSize().zIndex(200f)) {
@@ -482,9 +480,13 @@ class MainActivity : AppCompatActivity() {
                             .navigationBarsPadding(),
                         contentAlignment = Alignment.BottomCenter
                     ) {
-                        OfflineBottomBanner(visible = showBanner, onNavigateToDownloads = {
-                            navController.navigate(Destination.Downloads) { launchSingleTop = true }
-                        })
+                        OfflineBottomBanner(
+                            visible = showOfflineBanner,
+                            onNavigateToDownloads = {
+                                navController.navigate(Destination.Downloads) { launchSingleTop = true }
+                            },
+                            onDismiss = { offlineBannerDismissed = true }
+                        )
                     }
                 }
 

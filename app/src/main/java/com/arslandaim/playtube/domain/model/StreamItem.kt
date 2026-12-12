@@ -18,8 +18,25 @@ data class StreamItem(
     val isAdaptive: Boolean = false,
     val languageTag: String? = null,
     val trackType: String? = null,
-    val clientUserAgent: String? = null
-)
+    val clientUserAgent: String? = null,
+    val bitrate: Int = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Int = 0,
+    val codec: String? = null,
+    val mimeType: String? = null,
+    val itag: Int = -1,
+    val initStart: Int = -1,
+    val initEnd: Int = -1,
+    val indexStart: Int = -1,
+    val indexEnd: Int = -1
+) {
+    val hasDashByteRanges: Boolean
+        get() = url.isNotBlank() &&
+            !url.contains("source=yt_otf") &&
+            initStart >= 0 && initEnd > initStart &&
+            indexStart >= 0 && indexEnd > indexStart
+}
 
 @Keep
 @Immutable

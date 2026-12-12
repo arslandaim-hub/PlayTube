@@ -14,6 +14,7 @@ import com.arslandaim.playtube.utils.CaptionTrackResolver
 import com.arslandaim.playtube.utils.Constants
 import com.arslandaim.playtube.utils.PTLog
 import com.arslandaim.playtube.utils.VideoUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -40,6 +41,10 @@ class VideoRepositoryImpl @Inject constructor(
     private val inFlightRequestCoalescer: InFlightRequestCoalescer
 ) : VideoRepository {
     private val commentsCache = LruCache<String, CommentsInfoItem>(100)
+    private val videoDurationCache = LruCache<String, Long>(4000)
+
+    @Volatile
+    private var primaryTrendingUnavailable = false
 
     private suspend fun ensureInit() {
         initializer.ensureInitialized()
@@ -71,6 +76,7 @@ class VideoRepositoryImpl @Inject constructor(
                                  streamInfo.streamType.name == "LIVE"
 
                     val videoStreamsDeferred = async { extractVideoStreams(streamInfo, isLive) }
+                    val dashVideoStreamsDeferred = async { extractDashVideoStreams(streamInfo, isLive) }
                     val audioStreamsDeferred = async { extractAudioStreams(streamInfo) }
                     val subtitlesDeferred = async { extractSubtitles(streamInfo) }
 
@@ -78,6 +84,8 @@ class VideoRepositoryImpl @Inject constructor(
                     val lowBitrateAudioStream = selectLowBitrateAudioStream(streamInfo)
 
                     val videoStreams = videoStreamsDeferred.await()
+                    val dashVideoStreams = dashVideoStreamsDeferred.await()
+                    val durationMs = resolveDurationMs(streamInfo)
                     val isUpcoming = (isLive && videoStreams.isEmpty()) || streamInfo.viewCount == -1L
                     val scheduledStartTime = if (isUpcoming) {
                         streamInfo.uploadDate?.offsetDateTime()?.toString() ?: streamInfo.textualUploadDate
@@ -111,7 +119,11 @@ class VideoRepositoryImpl @Inject constructor(
                         nextRelatedVideosPage = nextRelatedPage,
                         bestAudioStreamUrl = bestAudioStream?.url,
                         lowBitrateAudioStreamUrl = lowBitrateAudioStream?.url ?: bestAudioStream?.url,
-                        subtitles = subtitlesDeferred.await()
+                        subtitles = subtitlesDeferred.await(),
+                        durationMs = durationMs,
+                        dashVideoStreams = dashVideoStreams,
+                        category = streamInfo.category?.trim()?.takeIf { it.isNotBlank() },
+                        tags = streamInfo.tags?.map { it.trim() }?.filter { it.isNotBlank() }?.take(25) ?: emptyList()
                     )
                     
                     if (!isIncognito) resolvedStreamCache.put(videoId, bundle)
@@ -122,6 +134,62 @@ class VideoRepositoryImpl @Inject constructor(
                 }
             }
         }
+    }
+
+    private fun resolveDurationMs(streamInfo: StreamInfo): Long {
+        val approxFromVideo = streamInfo.videoOnlyStreams
+            ?.firstOrNull { (it.itagItem?.approxDurationMs ?: 0L) > 0L }
+            ?.itagItem?.approxDurationMs
+        if (approxFromVideo != null && approxFromVideo > 0L) return approxFromVideo
+
+        val approxFromAudio = streamInfo.audioStreams
+            ?.firstOrNull { (it.itagItem?.approxDurationMs ?: 0L) > 0L }
+            ?.itagItem?.approxDurationMs
+        if (approxFromAudio != null && approxFromAudio > 0L) return approxFromAudio
+
+        return streamInfo.duration.takeIf { it > 0L }?.times(1000L) ?: 0L
+    }
+
+    private fun mapAdaptiveVideoStream(stream: VideoStream, qualityLabel: String): StreamItem {
+        val suffix = stream.format?.suffix ?: "webm"
+        val resolvedMime = stream.format?.mimeType?.takeIf { it.isNotBlank() }
+            ?: if (suffix.equals("webm", ignoreCase = true)) "video/webm" else "video/mp4"
+        return StreamItem(
+            url = stream.url ?: "",
+            quality = qualityLabel,
+            format = suffix,
+            isAdaptive = true,
+            bitrate = stream.bitrate.coerceAtLeast(0),
+            width = stream.width.coerceAtLeast(0),
+            height = stream.height.coerceAtLeast(0),
+            fps = stream.fps.coerceAtLeast(0),
+            codec = stream.codec,
+            mimeType = resolvedMime,
+            itag = stream.itag,
+            initStart = stream.initStart,
+            initEnd = stream.initEnd,
+            indexStart = stream.indexStart,
+            indexEnd = stream.indexEnd
+        )
+    }
+
+    private fun extractDashVideoStreams(streamInfo: StreamInfo, isLive: Boolean): List<StreamItem> {
+        if (isLive) return emptyList()
+        return streamInfo.videoOnlyStreams
+            ?.asSequence()
+            ?.filter { !it.url.isNullOrBlank() && it.url?.contains("source=yt_otf") != true }
+            ?.map { stream ->
+                val res = stream.getResolution().takeIf { it.isNotBlank() } ?: "${stream.height}p"
+                mapAdaptiveVideoStream(stream, res)
+            }
+            ?.filter { it.hasDashByteRanges }
+            ?.sortedWith(
+                compareByDescending<StreamItem> { VideoUtils.parseResolutionHeight(it.quality) }
+                    .thenByDescending { it.fps }
+                    .thenByDescending { it.bitrate }
+            )
+            ?.toList()
+            ?: emptyList()
     }
 
     private fun extractVideoStreams(streamInfo: StreamInfo, isLive: Boolean): List<StreamItem> {
@@ -144,7 +212,14 @@ class VideoRepositoryImpl @Inject constructor(
                         url = it.url ?: "",
                         quality = res,
                         format = it.format?.suffix ?: "mp4",
-                        isAdaptive = false
+                        isAdaptive = false,
+                        bitrate = it.bitrate.coerceAtLeast(0),
+                        width = it.width.coerceAtLeast(0),
+                        height = it.height.coerceAtLeast(0),
+                        fps = it.fps.coerceAtLeast(0),
+                        codec = it.codec,
+                        mimeType = it.format?.mimeType,
+                        itag = it.itag
                     )
                 }
 
@@ -174,12 +249,7 @@ class VideoRepositoryImpl @Inject constructor(
                         }
                     )
                     if (bestAdaptive != null) {
-                        streamsMap[res] = StreamItem(
-                            url = bestAdaptive.url ?: "",
-                            quality = res,
-                            format = bestAdaptive.format?.suffix ?: "webm",
-                            isAdaptive = true
-                        )
+                        streamsMap[res] = mapAdaptiveVideoStream(bestAdaptive, res)
                     }
                 }
 
@@ -252,13 +322,29 @@ class VideoRepositoryImpl @Inject constructor(
             labelParts.add("${bitrateKbps}kbps")
 
             val displayQuality = labelParts.joinToString(" ")
+            val suffix = it.format?.suffix ?: "m4a"
+            val resolvedMime = it.format?.mimeType?.takeIf { m -> m.isNotBlank() }
+                ?: if (suffix.equals("webm", ignoreCase = true) || suffix.equals("opus", ignoreCase = true)) {
+                    "audio/webm"
+                } else {
+                    "audio/mp4"
+                }
+            val effectiveBitrate = it.bitrate.takeIf { b -> b > 0 } ?: (bitrateKbps * 1000)
 
             StreamItem(
                 url = it.url ?: "",
                 quality = displayQuality,
-                format = it.format?.suffix ?: "m4a",
+                format = suffix,
                 languageTag = it.audioLocale?.toLanguageTag() ?: it.audioLocale?.language,
-                trackType = it.audioTrackType?.name ?: it.audioTrackName ?: "ORIGINAL"
+                trackType = it.audioTrackType?.name ?: it.audioTrackName ?: "ORIGINAL",
+                bitrate = effectiveBitrate,
+                codec = it.codec,
+                mimeType = resolvedMime,
+                itag = it.itag,
+                initStart = it.initStart,
+                initEnd = it.initEnd,
+                indexStart = it.indexStart,
+                indexEnd = it.indexEnd
             )
         }
     }
@@ -375,6 +461,71 @@ class VideoRepositoryImpl @Inject constructor(
         }
     }
 
+    override fun getCachedVideoDuration(videoId: String): Long? {
+        if (videoId.isBlank()) return null
+        return videoDurationCache.get(videoId)
+    }
+
+    override suspend fun getChannelVideoDurations(channelId: String): Map<String, Long> {
+        ensureInit()
+        return withContext(Dispatchers.IO) {
+            val cid = if (channelId.startsWith("UC") && !channelId.contains("/")) {
+                channelId
+            } else {
+                VideoUtils.extractChannelId(channelId)
+            }
+
+            // Fast single-request path: YouTube's built-in UU<channelId> uploads playlist returns
+            // up to 100 recent videos + Shorts with exact durations in 1 InnerTube request.
+            if (cid != null && cid.startsWith("UC") && cid.length > 2) {
+                try {
+                    val uploadsPlaylistUrl = "https://www.youtube.com/playlist?list=UU${cid.substring(2)}"
+                    val info = PlaylistInfo.getInfo(ServiceList.YouTube, uploadsPlaylistUrl)
+                    val durations = extractAndCacheDurations(info.relatedItems.filterIsInstance<StreamInfoItem>())
+                    if (durations.isNotEmpty()) {
+                        return@withContext durations
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    PTLog.d("VideoRepository", "Uploads playlist duration lookup fallback for $cid: ${e.message}")
+                }
+            }
+
+            // Fallback: fetch only the /videos channel tab (skipping playlists)
+            try {
+                val finalUrl = if (channelId.startsWith("UC") && !channelId.contains("/")) {
+                    Constants.YouTube.CHANNEL_URL_PREFIX + channelId
+                } else {
+                    channelId
+                }
+                val info = ChannelInfo.getInfo(ServiceList.YouTube, finalUrl)
+                val handler = info.tabs.find { it.url.endsWith("/videos") || it.url.contains("flow=grid") }
+                    ?: ServiceList.YouTube.channelTabLHFactory.fromUrl(info.url + "/videos")
+                val extractor = ServiceList.YouTube.getChannelTabExtractor(handler)
+                extractor.fetchPage()
+                extractAndCacheDurations(extractor.initialPage.items.filterIsInstance<StreamInfoItem>())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PTLog.w("VideoRepository", "Failed to fetch channel video durations for $channelId: ${e.message}")
+                emptyMap()
+            }
+        }
+    }
+
+    private fun extractAndCacheDurations(items: List<StreamInfoItem>): Map<String, Long> {
+        val result = HashMap<String, Long>(items.size)
+        for (item in items) {
+            val vId = VideoUtils.extractVideoId(item.url)
+            if (vId.isNotBlank() && item.duration > 0L) {
+                result[vId] = item.duration
+                videoDurationCache.put(vId, item.duration)
+            }
+        }
+        return result
+    }
+
     override suspend fun getChannelDetails(channelUrl: String): ChannelDetails {
         ensureInit()
         return withContext(Dispatchers.IO) {
@@ -428,45 +579,74 @@ class VideoRepositoryImpl @Inject constructor(
         ensureInit()
         return withContext(Dispatchers.IO) {
             try {
-                // 1. Try primary YouTube Trending kiosk
-                val primaryItems: List<VideoItem> = try {
-                    val kiosk = KioskInfo.getInfo(ServiceList.YouTube, Constants.YouTube.TRENDING_URL)
-                    val mapped = kiosk.relatedItems.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) }
-                    if (mapped.isNotEmpty()) {
-                        return@withContext PaginatedList(items = mapped, nextPage = kiosk.nextPage)
+                // Launch active fallback kiosks + trending search concurrently with primary kiosk
+                // so if YouTube's legacy /feed/trending endpoint is unavailable, fallbacks are
+                // already fetched with zero extra round-trip penalty.
+                val primaryDeferred = if (!primaryTrendingUnavailable) {
+                    async {
+                        kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                            try {
+                                val kiosk = KioskInfo.getInfo(ServiceList.YouTube, Constants.YouTube.TRENDING_URL)
+                                val mapped = kiosk.relatedItems
+                                    .filterIsInstance<StreamInfoItem>()
+                                    .map { mapToVideoItem(it) }
+                                if (mapped.isNotEmpty()) {
+                                    PaginatedList(items = mapped, nextPage = kiosk.nextPage)
+                                } else {
+                                    primaryTrendingUnavailable = true
+                                    null
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                primaryTrendingUnavailable = true
+                                PTLog.w("VideoRepository", "Primary trending kiosk unavailable (${e.message}), using active YouTube kiosks")
+                                null
+                            }
+                        }
                     }
-                    emptyList()
-                } catch (e: Exception) {
-                    PTLog.w("VideoRepository", "Primary trending kiosk unavailable (${e.message}), falling back to active YouTube kiosks")
-                    emptyList()
-                }
+                } else null
 
-                // 2. Fallback: aggregate active YouTube Trending kiosks (music, gaming, podcasts) + trending search
                 val kioskIds = listOf("trending_music", "trending_gaming", "trending_podcasts_episodes")
                 val kioskDeferreds = kioskIds.map { kioskId ->
                     async {
-                        try {
-                            val extractor = ServiceList.YouTube.kioskList.getExtractorById(kioskId, null)
-                            extractor.fetchPage()
-                            extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) }
-                        } catch (e: Exception) {
-                            emptyList()
-                        }
+                        kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                            try {
+                                val extractor = ServiceList.YouTube.kioskList.getExtractorById(kioskId, null)
+                                extractor.fetchPage()
+                                extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                        }.orEmpty()
                     }
                 }
 
                 val searchDeferred = async {
-                    try {
-                        val searchExtractor = ServiceList.YouTube.getSearchExtractor("Trending videos", listOf("videos"), null)
-                        searchExtractor.fetchPage()
-                        val page = searchExtractor.initialPage
-                        Pair(
-                            page.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) },
-                            if (page.hasNextPage()) page.nextPage else null
-                        )
-                    } catch (e: Exception) {
-                        Pair(emptyList(), null)
-                    }
+                    kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+                        try {
+                            val searchExtractor = ServiceList.YouTube.getSearchExtractor("Trending videos", listOf("videos"), null)
+                            searchExtractor.fetchPage()
+                            val page = searchExtractor.initialPage
+                            Pair(
+                                page.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) },
+                                if (page.hasNextPage()) page.nextPage else null
+                            )
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            Pair(emptyList(), null)
+                        }
+                    } ?: Pair(emptyList(), null)
+                }
+
+                val primaryResult = primaryDeferred?.await()
+                if (primaryResult != null && primaryResult.items.isNotEmpty()) {
+                    kioskDeferreds.forEach { it.cancel() }
+                    searchDeferred.cancel()
+                    return@withContext primaryResult
                 }
 
                 val kioskLists = kioskDeferreds.map { it.await() }
@@ -484,8 +664,10 @@ class VideoRepositoryImpl @Inject constructor(
                     }
                 }
 
-                val combined = (primaryItems + interleaved).distinctBy { it.id }
+                val combined = interleaved.distinctBy { it.id }
                 PaginatedList(items = combined, nextPage = searchNextPage)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) { 
                 PTLog.e("VideoRepository", "Error fetching trending videos", e)
                 PaginatedList(emptyList(), null) 
@@ -534,6 +716,9 @@ class VideoRepositoryImpl @Inject constructor(
                 ?: VideoUtils.getThumbnailForList(vId)
         } else {
             VideoUtils.getThumbnailForList(vId)
+        }
+        if (vId.isNotBlank() && item.duration > 0L) {
+            videoDurationCache.put(vId, item.duration)
         }
         return VideoItem(
             id = vId,

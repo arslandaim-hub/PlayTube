@@ -284,9 +284,6 @@
     <string name="next_short">Siguiente</string>
     <string name="loading_shorts">Cargando Shorts...</string>
     <string name="refresh_shorts">Actualizar Shorts</string>
-    <string name="settings_pause_shorts_history">Pausar historial de Shorts</string>
-    <string name="settings_pause_shorts_history_desc">Dejar de guardar los Shorts vistos en tu historial de Shorts</string>
-    <string name="settings_resume_shorts_history_desc">Historial de Shorts en pausa — desactiva para reanudar</string>
 
     <!-- Distraction-Free / Visual Metrics -->
     <string name="distraction_free">Modo sin distracciones</string>

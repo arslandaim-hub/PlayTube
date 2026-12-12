@@ -23,7 +23,8 @@ import java.io.IOException
 @UnstableApi
 class SABRDataSource(
     private val upstream: DataSource,
-    private val bandwidthMeter: BandwidthMeter
+    private val bandwidthMeter: BandwidthMeter,
+    private val isNetworkAvailable: () -> Boolean = { true }
 ) : DataSource {
 
     companion object {
@@ -117,10 +118,16 @@ class SABRDataSource(
             } catch (e: Exception) {
                 val invalidResp = (e as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
                     ?: (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
-                if (invalidResp?.responseCode == 416) {
+                val statusCode = invalidResp?.responseCode
+                if (statusCode == 416) {
                     reachedEof = true
                     currentChunkRemaining = 0L
                     return
+                }
+                // Do not retry non-retryable HTTP errors (e.g. expired 403/410 URLs) or when offline
+                if (statusCode in setOf(400, 401, 403, 404, 410) || !isNetworkAvailable()) {
+                    try { upstream.close() } catch (_: Exception) {}
+                    throw e
                 }
                 lastException = e
                 attempts++
@@ -169,9 +176,12 @@ class SABRDataSource(
                         return C.RESULT_END_OF_INPUT
                     }
                     bytesRead = upstream.read(buffer, offset, length)
+                } catch (e: IOException) {
+                    PTLog.e("SABRDataSource", "Failed to fetch subsequent chunk at pos=$currentPosition", e)
+                    throw e
                 } catch (e: Exception) {
                     PTLog.e("SABRDataSource", "Failed to fetch subsequent chunk at pos=$currentPosition", e)
-                    return C.RESULT_END_OF_INPUT
+                    throw IOException("Failed to fetch subsequent chunk at pos=$currentPosition", e)
                 }
             } else {
                 return C.RESULT_END_OF_INPUT
@@ -208,9 +218,10 @@ class SABRDataSource(
 @UnstableApi
 class SABRDataSourceFactory(
     private val baseFactory: DataSource.Factory,
-    private val bandwidthMeter: BandwidthMeter
+    private val bandwidthMeter: BandwidthMeter,
+    private val isNetworkAvailable: () -> Boolean = { true }
 ) : DataSource.Factory {
     override fun createDataSource(): DataSource {
-        return SABRDataSource(baseFactory.createDataSource(), bandwidthMeter)
+        return SABRDataSource(baseFactory.createDataSource(), bandwidthMeter, isNetworkAvailable)
     }
 }
