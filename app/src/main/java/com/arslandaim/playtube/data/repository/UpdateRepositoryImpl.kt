@@ -9,27 +9,44 @@ import com.arslandaim.playtube.BuildConfig
 import com.arslandaim.playtube.data.network.GitHubRelease
 import com.arslandaim.playtube.domain.repository.UpdateInfo
 import com.arslandaim.playtube.domain.repository.UpdateRepository
-import io.ktor.client.HttpClient
-import io.ktor.client.call.body
-import io.ktor.client.request.get
+import com.arslandaim.playtube.utils.PTLog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class UpdateRepositoryImpl @Inject constructor(
-    private val client: HttpClient
+    private val okHttpClient: OkHttpClient,
+    private val json: Json
 ) : UpdateRepository {
 
     private val _updateInfo = MutableStateFlow(UpdateInfo())
     override val updateInfo: StateFlow<UpdateInfo> = _updateInfo.asStateFlow()
 
-    override suspend fun checkForUpdates(): UpdateInfo {
-        return try {
-            val response: GitHubRelease = client.get("https://api.github.com/repos/arslandaim-hub/PlayTube/releases/latest").body()
-            val latestVersion = response.tagName.removePrefix("v")
+    override suspend fun checkForUpdates(): UpdateInfo = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url("https://api.github.com/repos/arslandaim-hub/PlayTube/releases/latest")
+                .header("Accept", "application/vnd.github+json")
+                .get()
+                .build()
+
+            val release: GitHubRelease = okHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw Exception("GitHub release check failed: HTTP ${response.code}")
+                }
+                val bodyText = response.body.string()
+                json.decodeFromString(bodyText)
+            }
+
+            val latestVersion = release.tagName.removePrefix("v")
             val currentVersion = BuildConfig.VERSION_NAME
 
             val hasUpdate = isVersionNewer(currentVersion, latestVersion)
@@ -37,13 +54,13 @@ class UpdateRepositoryImpl @Inject constructor(
             val info = UpdateInfo(
                 hasUpdate = hasUpdate,
                 latestVersion = latestVersion,
-                releaseNotes = response.body,
-                updateUrl = response.htmlUrl
+                releaseNotes = release.body,
+                updateUrl = release.htmlUrl
             )
             _updateInfo.value = info
             info
         } catch (e: Exception) {
-            e.printStackTrace()
+            PTLog.w("UpdateRepository", "Update check failed: ${e.message}")
             _updateInfo.value
         }
     }

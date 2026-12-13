@@ -27,6 +27,7 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
+@androidx.compose.runtime.Immutable
 sealed class PlayTubeError {
     object Network : PlayTubeError()
     object Timeout : PlayTubeError()

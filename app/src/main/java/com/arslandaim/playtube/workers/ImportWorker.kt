@@ -26,12 +26,13 @@ import com.arslandaim.playtube.data.local.PlayTubeDatabase
 import com.arslandaim.playtube.data.local.SubscriptionEntity
 import com.arslandaim.playtube.domain.usecase.SyncSubscriptionMetadataUseCase
 import com.arslandaim.playtube.R
+import android.util.JsonReader
+import android.util.JsonToken
+import com.arslandaim.playtube.data.repository.TakeoutHistoryItem
+import com.arslandaim.playtube.data.repository.TakeoutSubtitle
 import com.arslandaim.playtube.utils.PTLog
 import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.VideoUtils
-import com.google.gson.Gson
-import com.google.gson.Strictness
-import com.google.gson.stream.JsonReader
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.*
@@ -44,8 +45,7 @@ class ImportWorker @AssistedInject constructor(
     @Assisted private val context: Context,
     @Assisted params: WorkerParameters,
     private val database: PlayTubeDatabase,
-    private val syncSubscriptionMetadataUseCase: SyncSubscriptionMetadataUseCase,
-    private val gson: Gson
+    private val syncSubscriptionMetadataUseCase: SyncSubscriptionMetadataUseCase
 ) : CoroutineWorker(context, params) {
 
     companion object {
@@ -96,67 +96,127 @@ class ImportWorker @AssistedInject constructor(
             ?: return Result.failure(Data.Builder().putString("error", context.getString(R.string.error_history_not_found)).build())
 
         inputStream.use { stream ->
-            val reader = JsonReader(InputStreamReader(stream, "UTF-8"))
-            try {
-                reader.beginArray()
-                
-                val batchSize = 100
-                val currentBatch = mutableListOf<HistoryEntity>()
-                
-                while (reader.hasNext()) {
-                    if (isStopped) return Result.retry()
-                    
-                    try {
-                        // Task 4: Robust deserialization with skipValue fallback
-                        val item = try {
-                            gson.fromJson<com.arslandaim.playtube.data.repository.TakeoutHistoryItem>(reader, com.arslandaim.playtube.data.repository.TakeoutHistoryItem::class.java)
+            JsonReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                try {
+                    reader.isLenient = true
+                    reader.beginArray()
+
+                    val batchSize = 100
+                    val currentBatch = mutableListOf<HistoryEntity>()
+
+                    while (reader.hasNext()) {
+                        if (isStopped) return Result.retry()
+
+                        try {
+                            val item = readTakeoutHistoryItem(reader)
+
+                            if (item != null) {
+                                val videoId = VideoUtils.extractVideoId(item.titleUrl)
+
+                                if (videoId.isNotBlank() && item.title != null) {
+                                    val entity = HistoryEntity(
+                                        videoId = videoId,
+                                        title = item.title.removePrefix("Watched "),
+                                        thumbnailUrl = VideoUtils.getBestThumbnailUrl(videoId),
+                                        uploaderName = item.subtitles?.firstOrNull()?.name ?: "Unknown",
+                                        timestamp = parseTakeoutTime(item.time)
+                                    )
+                                    currentBatch.add(entity)
+                                }
+                            }
                         } catch (e: Exception) {
+                            malformedCount++
                             PTLog.e("ImportWorker", "Malformed history item skipped", e)
-                            reader.skipValue()
-                            null
+                            try { reader.skipValue() } catch (_: Exception) {}
+                            continue
                         }
 
-                        if (item != null) {
-                            val videoId = VideoUtils.extractVideoId(item.titleUrl)
-                            
-                            if (videoId.isNotBlank() && item.title != null) {
-                                val entity = HistoryEntity(
-                                    videoId = videoId,
-                                    title = item.title.removePrefix("Watched "),
-                                    thumbnailUrl = VideoUtils.getBestThumbnailUrl(videoId),
-                                    uploaderName = item.subtitles?.firstOrNull()?.name ?: "Unknown",
-                                    timestamp = parseTakeoutTime(item.time)
-                                )
-                                currentBatch.add(entity)
-                            }
+                        if (currentBatch.size >= batchSize) {
+                            database.historyDao().insertAllIgnoreSync(currentBatch)
+                            importedCount += currentBatch.size
+                            currentBatch.clear()
+                            updateProgress(0.5f, context.getString(R.string.importing_items, importedCount))
                         }
-                    } catch (e: Exception) {
-                        malformedCount++
-                        try { reader.skipValue() } catch (ex: Exception) {}
-                        continue
                     }
 
-                    if (currentBatch.size >= batchSize) {
+                    if (currentBatch.isNotEmpty()) {
                         database.historyDao().insertAllIgnoreSync(currentBatch)
                         importedCount += currentBatch.size
-                        currentBatch.clear()
-                        updateProgress(0.5f, context.getString(R.string.importing_items, importedCount))
                     }
+
+                    reader.endArray()
+                } catch (e: Exception) {
+                    PTLog.e("ImportWorker", "History parsing error", e)
+                    return Result.failure(Data.Builder().putString("error", context.getString(R.string.error_malformed_history)).build())
                 }
-                
-                if (currentBatch.isNotEmpty()) {
-                    database.historyDao().insertAllIgnoreSync(currentBatch)
-                    importedCount += currentBatch.size
-                }
-                
-                reader.endArray()
-            } catch (e: Exception) {
-                PTLog.e("ImportWorker", "History parsing error", e)
-                return Result.failure(Data.Builder().putString("error", context.getString(R.string.error_malformed_history)).build())
             }
         }
-        
+
         return Result.success(Data.Builder().putInt(COUNT_KEY, importedCount).build())
+    }
+
+    private fun readTakeoutHistoryItem(reader: JsonReader): TakeoutHistoryItem? {
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue()
+            return null
+        }
+        var title: String? = null
+        var titleUrl: String? = null
+        var subtitles: List<TakeoutSubtitle>? = null
+        var time: String? = null
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "title" -> title = readNullableString(reader)
+                "titleUrl" -> titleUrl = readNullableString(reader)
+                "time" -> time = readNullableString(reader)
+                "subtitles" -> subtitles = readTakeoutSubtitles(reader)
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        return TakeoutHistoryItem(title = title, titleUrl = titleUrl, subtitles = subtitles, time = time)
+    }
+
+    private fun readTakeoutSubtitles(reader: JsonReader): List<TakeoutSubtitle>? {
+        if (reader.peek() == JsonToken.NULL) {
+            reader.nextNull()
+            return null
+        }
+        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+            reader.skipValue()
+            return null
+        }
+        val result = mutableListOf<TakeoutSubtitle>()
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                var name: String? = null
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "name" -> name = readNullableString(reader)
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+                result.add(TakeoutSubtitle(name = name))
+            } else {
+                reader.skipValue()
+            }
+        }
+        reader.endArray()
+        return result
+    }
+
+    private fun readNullableString(reader: JsonReader): String? {
+        return if (reader.peek() == JsonToken.NULL) {
+            reader.nextNull()
+            null
+        } else {
+            reader.nextString()
+        }
     }
 
     private suspend fun importSubscriptions(uri: Uri): Result {
@@ -380,8 +440,8 @@ class ImportWorker @AssistedInject constructor(
 
     private fun isWatchHistoryJson(stream: InputStream): Boolean {
         return try {
-            val reader = JsonReader(InputStreamReader(stream, "UTF-8"))
-            reader.strictness = Strictness.LENIENT
+            val reader = JsonReader(InputStreamReader(stream, Charsets.UTF_8))
+            reader.isLenient = true
             reader.beginArray()
             var watchLike = 0
             var searchLike = 0

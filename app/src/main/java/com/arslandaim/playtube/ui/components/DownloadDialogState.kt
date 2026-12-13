@@ -5,9 +5,11 @@
 */
 package com.arslandaim.playtube.ui.components
 
+import androidx.compose.runtime.Immutable
 import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.domain.model.StreamBundle
 
+@Immutable
 sealed class DownloadDialogState {
     object Idle : DownloadDialogState()
     data class Loading(val video: VideoItem) : DownloadDialogState()

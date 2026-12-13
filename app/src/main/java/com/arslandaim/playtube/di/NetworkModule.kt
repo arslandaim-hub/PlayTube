@@ -11,17 +11,11 @@ import com.arslandaim.playtube.data.network.BoundedMemoryCookieJar
 import com.arslandaim.playtube.data.network.DynamicProxySelector
 import com.arslandaim.playtube.data.network.IPv4OnlyDns
 import com.arslandaim.playtube.utils.Constants
-import com.google.gson.Gson
-import com.google.gson.GsonBuilder
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
 import okhttp3.OkHttpClient
@@ -61,10 +55,10 @@ object NetworkModule {
             .addInterceptor { chain ->
                 val requestBuilder = chain.request().newBuilder()
                     .header("User-Agent", Constants.DEFAULT_USER_AGENT)
-                
+
                 // Phase 3: PoToken Integration for streaming requests
                 if (chain.request().url.host.contains("googlevideo.com")) {
-                    val videoId = chain.request().url.queryParameter("id") 
+                    val videoId = chain.request().url.queryParameter("id")
                         ?: chain.request().url.queryParameter("v")
                     val poToken = poTokenProvider.generatePoToken(videoId)
                     if (poToken.isNotBlank()) {
@@ -86,24 +80,12 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideHttpClient(okHttpClient: OkHttpClient): HttpClient {
-        return HttpClient(OkHttp) {
-            engine {
-                preconfigured = okHttpClient
-            }
-            install(ContentNegotiation) {
-                json(Json {
-                    ignoreUnknownKeys = true
-                    coerceInputValues = true
-                })
-            }
+    fun provideJson(): Json {
+        return Json {
+            ignoreUnknownKeys = true
+            coerceInputValues = true
+            encodeDefaults = true
+            isLenient = true
         }
-    }
-
-    @Provides
-    @Singleton
-    fun provideGson(): Gson {
-        return GsonBuilder()
-            .create()
     }
 }

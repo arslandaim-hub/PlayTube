@@ -5,9 +5,11 @@
 */
 package com.arslandaim.playtube.domain.model
 
+import androidx.compose.runtime.Immutable
 import androidx.annotation.Keep
 
 @Keep
+@Immutable
 data class PlaylistDetails(
     val id: String,
     val title: String,

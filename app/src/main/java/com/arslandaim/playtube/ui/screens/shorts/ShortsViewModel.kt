@@ -1192,6 +1192,7 @@ data class ShortsScrollRequest(
     val token: Long
 )
 
+@androidx.compose.runtime.Immutable
 data class ShortsCommentsState(
     val isVisible: Boolean = false,
     val videoId: String? = null,

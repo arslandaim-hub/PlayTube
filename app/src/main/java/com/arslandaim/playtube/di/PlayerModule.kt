@@ -5,8 +5,10 @@
 */
 package com.arslandaim.playtube.di
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
@@ -18,9 +20,11 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.BandwidthMeter
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.arslandaim.playtube.data.network.ClientGateTracker
 import com.arslandaim.playtube.data.network.PoTokenProvider
+import com.arslandaim.playtube.data.network.YouTubeCacheKeyFactory
 import com.arslandaim.playtube.data.network.YouTubeHttpDataSource
 import com.arslandaim.playtube.utils.Constants
 import dagger.Module
@@ -87,15 +91,16 @@ object PlayerModule {
         return DataSource.Factory {
             val cache = cacheProvider.get()
             val defaultDataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
-            
+
             val sabrFactory = com.arslandaim.playtube.ui.screens.player.SABRDataSourceFactory(
                 defaultDataSourceFactory,
                 bandwidthMeter,
                 networkUtils::isNetworkAvailable
             )
-            
+
             CacheDataSource.Factory()
                 .setCache(cache)
+                .setCacheKeyFactory(YouTubeCacheKeyFactory)
                 .setUpstreamDataSourceFactory(sabrFactory)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 .createDataSource()
@@ -110,15 +115,54 @@ object PlayerModule {
         dataSourceFactory: DataSource.Factory,
         bandwidthMeter: BandwidthMeter
     ): ExoPlayer {
-        // Zero-Latency Media3 LoadControl Tuning (fast first frame + smooth rebuffer recovery)
+        // RAM-aware Media3 LoadControl tuning: fast first frame + instant backward seek without excessive heap churn
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val isLowRam = activityManager?.isLowRamDevice == true
+        val memoryClassMb = activityManager?.memoryClass ?: 256
+
+        val minBufferMs: Int
+        val maxBufferMs: Int
+        val backBufferMs: Int
+        val retainBackBufferFromKeyframe: Boolean
+        val targetBufferBytes: Int
+
+        when {
+            isLowRam || memoryClassMb <= 192 -> {
+                minBufferMs = 12_000
+                maxBufferMs = 30_000
+                backBufferMs = 30_000
+                retainBackBufferFromKeyframe = false
+                targetBufferBytes = 16 * 1024 * 1024
+            }
+            memoryClassMb <= 384 -> {
+                minBufferMs = 15_000
+                maxBufferMs = 45_000
+                backBufferMs = 60_000
+                retainBackBufferFromKeyframe = true
+                targetBufferBytes = 32 * 1024 * 1024
+            }
+            else -> {
+                minBufferMs = 15_000
+                maxBufferMs = 50_000
+                backBufferMs = 90_000
+                retainBackBufferFromKeyframe = true
+                targetBufferBytes = C.LENGTH_UNSET
+            }
+        }
+
+        // Trim allocator segments aggressively on reset/video change to prevent heap bloat
+        val allocator = DefaultAllocator(/* trimOnReset = */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
+
         val loadControl = DefaultLoadControl.Builder()
+            .setAllocator(allocator)
             .setBufferDurationsMs(
-                15000,  // Min buffer: 15s
-                50000,  // Max buffer: 50s
+                minBufferMs,
+                maxBufferMs,
                 450,    // Buffer for playback: 450ms fast first frame
                 1200    // Buffer for playback after rebuffer: 1.2s smooth resume
             )
-            .setBackBuffer(120000, true) // 120s back buffer for instant backward seek
+            .setTargetBufferBytes(targetBufferBytes)
+            .setBackBuffer(backBufferMs, retainBackBufferFromKeyframe)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -145,13 +189,13 @@ object PlayerModule {
             .setTrackSelector(trackSelector)
             .setAudioAttributes(
                 androidx.media3.common.AudioAttributes.Builder()
-                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
                     .build(),
                 true
             )
             .setDeviceVolumeControlEnabled(true)
-            .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()

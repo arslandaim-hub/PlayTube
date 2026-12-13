@@ -5,11 +5,13 @@
 */
 package com.arslandaim.playtube.domain.model
 
-import androidx.compose.runtime.Stable
+import androidx.compose.runtime.Immutable
 import androidx.annotation.Keep
+import kotlinx.serialization.Serializable
 
 @Keep
-@Stable
+@Immutable
+@Serializable
 data class VideoItem(
     val id: String,
     val title: String,

@@ -994,6 +994,8 @@ class PlaybackManager internal constructor(
         consecutiveLowBufferTicks = 0
         val clamped = position.coerceAtLeast(0L)
         refreshActiveSubtitleCue(clamped)
+        // Fast ±350ms keyframe tolerance cuts seek decode latency dramatically without noticeable drift
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters(350_000L, 350_000L))
         player.seekTo(clamped)
     }
 
@@ -1390,6 +1392,7 @@ class PlaybackManager internal constructor(
                     }
                     if (matchingSegment != null) {
                         PTLog.d("PlaybackManager", "Skipping sponsor segment: ${matchingSegment.category}")
+                        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
                         player.seekTo(matchingSegment.endMs)
                         _onSponsorSkipped.emit(matchingSegment)
                     }
@@ -1401,6 +1404,7 @@ class PlaybackManager internal constructor(
                     val start = abState.pointA!!
                     val end = abState.pointB!!
                     if (currentPos >= end || currentPos < start) {
+                        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
                         player.seekTo(start)
                     }
                 }

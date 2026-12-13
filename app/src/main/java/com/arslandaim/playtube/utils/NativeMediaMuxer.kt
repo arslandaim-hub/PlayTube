@@ -13,16 +13,31 @@ import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 
+/**
+ * Zero-bloat native DASH video + audio muxer backed by Android's C++ [MediaExtractor] and
+ * [MediaMuxer] with direct [ByteBuffer]s, dynamic capacity sizing, and PTS normalization.
+ */
 class NativeMediaMuxer {
+
+    companion object {
+        private const val DEFAULT_VIDEO_BUFFER_BYTES = 1 * 1024 * 1024  // 1 MB initial
+        private const val MIN_VIDEO_BUFFER_BYTES = 256 * 1024           // 256 KB floor
+        private const val MAX_VIDEO_BUFFER_BYTES = 16 * 1024 * 1024     // 16 MB ceiling (4K/8K keyframes)
+
+        private const val DEFAULT_AUDIO_BUFFER_BYTES = 256 * 1024       // 256 KB initial
+        private const val MIN_AUDIO_BUFFER_BYTES = 64 * 1024            // 64 KB floor
+        private const val MAX_AUDIO_BUFFER_BYTES = 2 * 1024 * 1024      // 2 MB ceiling
+    }
 
     @Throws(Exception::class)
     fun mux(videoFile: File, audioFile: File, outputFile: File) {
         PTLog.d("NativeMediaMuxer", "Starting interleaved muxing: video=${videoFile.name}, audio=${audioFile.name}")
-        
+
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
         var muxer: MediaMuxer? = null
-        
+        var muxerStarted = false
+
         var videoFis: FileInputStream? = null
         var audioFis: FileInputStream? = null
 
@@ -41,24 +56,35 @@ class NativeMediaMuxer {
             muxer = MediaMuxer(outputFile.absolutePath, outputFormat)
 
             var videoTrackIndex = -1
-            var audioTrackIndex = -1
-
-            // Setup Video Track
+            var videoMaxInputSize = DEFAULT_VIDEO_BUFFER_BYTES
             for (i in 0 until videoExtractor.trackCount) {
                 val format = videoExtractor.getTrackFormat(i)
                 if (format.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
                     videoExtractor.selectTrack(i)
                     videoTrackIndex = muxer.addTrack(format)
+                    if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        val hinted = format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+                        if (hinted > 0) {
+                            videoMaxInputSize = hinted.coerceIn(MIN_VIDEO_BUFFER_BYTES, MAX_VIDEO_BUFFER_BYTES)
+                        }
+                    }
                     break
                 }
             }
 
-            // Setup Audio Track
+            var audioTrackIndex = -1
+            var audioMaxInputSize = DEFAULT_AUDIO_BUFFER_BYTES
             for (i in 0 until audioExtractor.trackCount) {
                 val format = audioExtractor.getTrackFormat(i)
                 if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
                     audioExtractor.selectTrack(i)
                     audioTrackIndex = muxer.addTrack(format)
+                    if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        val hinted = format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+                        if (hinted > 0) {
+                            audioMaxInputSize = hinted.coerceIn(MIN_AUDIO_BUFFER_BYTES, MAX_AUDIO_BUFFER_BYTES)
+                        }
+                    }
                     break
                 }
             }
@@ -68,54 +94,87 @@ class NativeMediaMuxer {
             }
 
             muxer.start()
+            muxerStarted = true
 
-            // Seek to start and calculate offsets for normalization
+            // Seek to start and calculate offsets for timestamp normalization
             videoExtractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
             audioExtractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-            
-            val videoStartOffset = videoExtractor.sampleTime
-            val audioStartOffset = audioExtractor.sampleTime
 
-            val videoBuffer = ByteBuffer.allocateDirect(4 * 1024 * 1024)
-            val audioBuffer = ByteBuffer.allocateDirect(1 * 1024 * 1024)
+            val videoStartOffset = videoExtractor.sampleTime.coerceAtLeast(0L)
+            val audioStartOffset = audioExtractor.sampleTime.coerceAtLeast(0L)
+
+            var videoBuffer = ByteBuffer.allocateDirect(videoMaxInputSize)
+            var audioBuffer = ByteBuffer.allocateDirect(audioMaxInputSize)
             val bufferInfo = MediaCodec.BufferInfo()
 
             var videoDone = false
             var audioDone = false
+            var lastAudioPtsUs = -1L
+            var sampleCount = 0
 
             // Unified loop to interleave video and audio samples chronologically
             while (!videoDone || !audioDone) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException("Muxing interrupted")
+                if ((sampleCount++ and 0xFF) == 0 && Thread.currentThread().isInterrupted) {
+                    throw InterruptedException("Muxing interrupted")
+                }
 
                 val videoTime = if (!videoDone) videoExtractor.sampleTime else Long.MAX_VALUE
                 val audioTime = if (!audioDone) audioExtractor.sampleTime else Long.MAX_VALUE
 
-                if (!videoDone && videoTime <= audioTime) {
-                    bufferInfo.size = videoExtractor.readSampleData(videoBuffer, 0)
-                    if (bufferInfo.size < 0) {
+                if (!videoDone && (audioDone || videoTime <= audioTime)) {
+                    val (sampleSize, resizedBuffer) = readSampleWithResize(
+                        extractor = videoExtractor,
+                        currentBuffer = videoBuffer,
+                        maxCapacity = MAX_VIDEO_BUFFER_BYTES
+                    )
+                    videoBuffer = resizedBuffer
+
+                    if (sampleSize < 0) {
                         videoDone = true
-                    } else {
-                        bufferInfo.presentationTimeUs = videoExtractor.sampleTime - videoStartOffset
+                    } else if (sampleSize > 0) {
+                        bufferInfo.size = sampleSize
                         bufferInfo.offset = 0
+                        bufferInfo.presentationTimeUs = (videoTime - videoStartOffset).coerceAtLeast(0L)
                         bufferInfo.flags = if ((videoExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
                             MediaCodec.BUFFER_FLAG_KEY_FRAME
-                        } else 0
-                        
+                        } else {
+                            0
+                        }
                         muxer.writeSampleData(videoTrackIndex, videoBuffer, bufferInfo)
+                        videoExtractor.advance()
+                    } else {
                         videoExtractor.advance()
                     }
                 } else if (!audioDone) {
-                    bufferInfo.size = audioExtractor.readSampleData(audioBuffer, 0)
-                    if (bufferInfo.size < 0) {
+                    val (sampleSize, resizedBuffer) = readSampleWithResize(
+                        extractor = audioExtractor,
+                        currentBuffer = audioBuffer,
+                        maxCapacity = MAX_AUDIO_BUFFER_BYTES
+                    )
+                    audioBuffer = resizedBuffer
+
+                    if (sampleSize < 0) {
                         audioDone = true
-                    } else {
-                        bufferInfo.presentationTimeUs = audioExtractor.sampleTime - audioStartOffset
+                    } else if (sampleSize > 0) {
+                        val rawPts = (audioTime - audioStartOffset).coerceAtLeast(0L)
+                        val normalizedPts = if (lastAudioPtsUs >= 0L && rawPts <= lastAudioPtsUs) {
+                            lastAudioPtsUs + 1L
+                        } else {
+                            rawPts
+                        }
+                        lastAudioPtsUs = normalizedPts
+
+                        bufferInfo.size = sampleSize
                         bufferInfo.offset = 0
+                        bufferInfo.presentationTimeUs = normalizedPts
                         bufferInfo.flags = if ((audioExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
                             MediaCodec.BUFFER_FLAG_KEY_FRAME
-                        } else 0
-                        
+                        } else {
+                            0
+                        }
                         muxer.writeSampleData(audioTrackIndex, audioBuffer, bufferInfo)
+                        audioExtractor.advance()
+                    } else {
                         audioExtractor.advance()
                     }
                 }
@@ -126,12 +185,38 @@ class NativeMediaMuxer {
             PTLog.e("NativeMediaMuxer", "Muxing failed", e)
             throw e
         } finally {
-            try { muxer?.stop() } catch (e: Exception) {}
-            try { muxer?.release() } catch (e: Exception) {}
-            try { videoExtractor.release() } catch (e: Exception) {}
-            try { audioExtractor.release() } catch (e: Exception) {}
-            try { videoFis?.close() } catch (e: Exception) {}
-            try { audioFis?.close() } catch (e: Exception) {}
+            if (muxerStarted) {
+                try { muxer?.stop() } catch (_: Exception) {}
+            }
+            try { muxer?.release() } catch (_: Exception) {}
+            try { videoExtractor.release() } catch (_: Exception) {}
+            try { audioExtractor.release() } catch (_: Exception) {}
+            try { videoFis?.close() } catch (_: Exception) {}
+            try { audioFis?.close() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Reads the current sample into [currentBuffer], dynamically doubling the direct buffer up to
+     * [maxCapacity] if an unexpectedly large keyframe exceeds the initial allocation.
+     */
+    private fun readSampleWithResize(
+        extractor: MediaExtractor,
+        currentBuffer: ByteBuffer,
+        maxCapacity: Int
+    ): Pair<Int, ByteBuffer> {
+        var buffer = currentBuffer
+        while (true) {
+            try {
+                buffer.clear()
+                val size = extractor.readSampleData(buffer, 0)
+                return size to buffer
+            } catch (e: IllegalArgumentException) {
+                val nextCapacity = (buffer.capacity() * 2).coerceAtMost(maxCapacity)
+                if (nextCapacity <= buffer.capacity()) throw e
+                PTLog.w("NativeMediaMuxer", "Growing mux buffer from ${buffer.capacity()} to $nextCapacity bytes")
+                buffer = ByteBuffer.allocateDirect(nextCapacity)
+            }
         }
     }
 }

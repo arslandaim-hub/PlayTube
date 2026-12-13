@@ -152,7 +152,8 @@ fun PlayerScreen(
     val isLoadingVideo by viewModel.isLoadingVideo.collectAsStateWithLifecycle()
     val renderedVideoId by viewModel.renderedVideoId.collectAsStateWithLifecycle()
     val downloadedIds by viewModel.downloadedVideoIds.collectAsStateWithLifecycle()
-    val favorites by viewModel.libraryRepository.getFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
+    val favoritesFlow = remember(viewModel) { viewModel.libraryRepository.getFavorites() }
+    val favorites by favoritesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val seekAmount by viewModel.seekAmount.collectAsStateWithLifecycle()
     val showSeekFeedback by viewModel.showSeekFeedback.collectAsStateWithLifecycle()
     val isSeekForward by viewModel.isSeekForward.collectAsStateWithLifecycle()
@@ -161,9 +162,10 @@ fun PlayerScreen(
     val selectedSubtitleLanguage by viewModel.selectedSubtitleLanguage.collectAsStateWithLifecycle()
     val availableAudioStreams by viewModel.availableAudioStreams.collectAsStateWithLifecycle()
     val selectedAudioStream by viewModel.selectedAudioStream.collectAsStateWithLifecycle()
-    val currentPosition by viewModel.currentPosition.collectAsStateWithLifecycle()
-    val bufferedPosition by viewModel.bufferedPosition.collectAsStateWithLifecycle()
-    val duration by viewModel.duration.collectAsStateWithLifecycle()
+    // Collect high-frequency playback states as State<T> so PlayerScreen itself does not recompose on every tick
+    val currentPositionState = viewModel.currentPosition.collectAsStateWithLifecycle()
+    val bufferedPositionState = viewModel.bufferedPosition.collectAsStateWithLifecycle()
+    val durationState = viewModel.duration.collectAsStateWithLifecycle()
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
     val isRecovering by viewModel.isRecovering.collectAsStateWithLifecycle()
     val playbackConnectionState by viewModel.playbackConnectionState.collectAsStateWithLifecycle()
@@ -182,7 +184,7 @@ fun PlayerScreen(
     val isAudioOnlyMode by viewModel.isAudioOnlyMode.collectAsStateWithLifecycle()
     val abLoopState by viewModel.abLoopState.collectAsStateWithLifecycle()
     val showStatsForNerds by viewModel.showStatsForNerds.collectAsStateWithLifecycle()
-    val playbackStats by viewModel.playbackStats.collectAsStateWithLifecycle()
+    val playbackStatsState = viewModel.playbackStats.collectAsStateWithLifecycle()
     val comments by viewModel.comments.collectAsStateWithLifecycle()
     val isFetchingComments by viewModel.isFetchingComments.collectAsStateWithLifecycle()
     val replies by viewModel.replies.collectAsStateWithLifecycle()
@@ -234,9 +236,9 @@ fun PlayerScreen(
             availableAudioStreams = availableAudioStreams,
             selectedAudioStream = selectedAudioStream,
             sponsorSegments = sponsorSegments,
-            currentPosition = { currentPosition },
-            bufferedPosition = { bufferedPosition },
-            duration = { duration },
+            currentPosition = { currentPositionState.value },
+            bufferedPosition = { bufferedPositionState.value },
+            duration = { durationState.value },
             downloadState = downloadState,
             player = viewModel.player,
             activeCues = activeCues,
@@ -286,7 +288,7 @@ fun PlayerScreen(
             onSetABLoopPointB = viewModel::setABLoopPointB,
             onClearABLoop = viewModel::clearABLoop,
             showStatsForNerds = showStatsForNerds,
-            playbackStats = playbackStats,
+            playbackStats = { playbackStatsState.value },
             onToggleStats = viewModel::toggleStatsForNerds,
             subtitleFontSize = subtitleFontSize,
             subtitleBackgroundOpacity = subtitleBackgroundOpacity,
@@ -395,7 +397,7 @@ private fun PlayerContent(
     onSetABLoopPointB: () -> Unit,
     onClearABLoop: () -> Unit,
     showStatsForNerds: Boolean,
-    playbackStats: com.arslandaim.playtube.ui.screens.player.PlaybackStats,
+    playbackStats: () -> com.arslandaim.playtube.ui.screens.player.PlaybackStats,
     onToggleStats: () -> Unit,
     subtitleFontSize: Float,
     subtitleBackgroundOpacity: Float,
@@ -1296,7 +1298,7 @@ private fun PlayerContent(
 
                             if (showStatsForNerds) {
                                 StatsForNerdsOverlay(
-                                    stats = playbackStats,
+                                    stats = playbackStats(),
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .padding(16.dp)
@@ -1801,21 +1803,9 @@ private fun PlayerControlsOverlay(
                         )
                     }
                 } else {
-                    Text(
-                        text = VideoUtils.formatDuration(currentPosition() / 1000),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 4f)
-                        ),
-                        color = Color.White
-                    )
-                    Text(
-                        text = VideoUtils.formatDuration(duration() / 1000),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 4f)
-                        ),
-                        color = Color.White.copy(alpha = 0.8f)
+                    PlayerTimestampTexts(
+                        currentPosition = currentPosition,
+                        duration = duration
                     )
                 }
             }
@@ -1918,4 +1908,31 @@ private fun PlayerControlsOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun PlayerTimestampTexts(
+    currentPosition: () -> Long,
+    duration: () -> Long
+) {
+    val currentSec by remember(currentPosition) {
+        derivedStateOf { currentPosition() / 1000L }
+    }
+    val durationSec by remember(duration) {
+        derivedStateOf { duration() / 1000L }
+    }
+    val textStyle = MaterialTheme.typography.labelMedium.copy(
+        fontWeight = FontWeight.Bold,
+        shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 4f)
+    )
+    Text(
+        text = VideoUtils.formatDuration(currentSec),
+        style = textStyle,
+        color = Color.White
+    )
+    Text(
+        text = VideoUtils.formatDuration(durationSec),
+        style = textStyle,
+        color = Color.White.copy(alpha = 0.8f)
+    )
 }

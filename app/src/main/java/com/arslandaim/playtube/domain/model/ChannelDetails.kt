@@ -5,10 +5,12 @@
 */
 package com.arslandaim.playtube.domain.model
 
+import androidx.compose.runtime.Immutable
 import org.schabi.newpipe.extractor.Page
 import androidx.annotation.Keep
 
 @Keep
+@Immutable
 data class ChannelDetails(
     val id: String,
     val name: String,
@@ -22,6 +24,7 @@ data class ChannelDetails(
 )
 
 @Keep
+@Immutable
 data class ChannelInfoBasic(
     val id: String,
     val name: String,

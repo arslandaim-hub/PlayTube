@@ -311,6 +311,7 @@ class PlaylistViewModel @Inject constructor(
     }
 }
 
+@androidx.compose.runtime.Immutable
 sealed interface PlaylistUiState {
     object Loading : PlaylistUiState
     data class Success(val details: PlaylistDetails) : PlaylistUiState

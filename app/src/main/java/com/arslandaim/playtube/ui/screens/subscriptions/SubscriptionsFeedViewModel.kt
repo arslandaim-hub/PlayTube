@@ -702,6 +702,7 @@ class SubscriptionsFeedViewModel @Inject constructor(
     }
 }
 
+@androidx.compose.runtime.Immutable
 data class FeedState(
     val videos: List<VideoItem> = emptyList(),
     val isLoading: Boolean = false,
@@ -710,6 +711,7 @@ data class FeedState(
     val nextPage: Page? = null
 )
 
+@androidx.compose.runtime.Immutable
 data class SubscriptionsFeedUIState(
     val selectedChannelId: String? = null,
     val subscriptions: List<SubscriptionEntity> = emptyList(),

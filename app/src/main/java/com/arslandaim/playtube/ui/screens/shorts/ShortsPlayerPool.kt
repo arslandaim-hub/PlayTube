@@ -184,7 +184,13 @@ class ShortsPlayerPool @Inject constructor(
     }
 
     private fun createLightweightPlayer(): ExoPlayer {
+        val allocator = androidx.media3.exoplayer.upstream.DefaultAllocator(
+            /* trimOnReset = */ true,
+            C.DEFAULT_BUFFER_SEGMENT_SIZE
+        )
+
         val loadControl = DefaultLoadControl.Builder()
+            .setAllocator(allocator)
             .setBufferDurationsMs(
                 /* minBufferMs = */ 2_500,
                 /* maxBufferMs = */ 10_000,
@@ -210,6 +216,7 @@ class ShortsPlayerPool @Inject constructor(
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
             .build().apply {
                 repeatMode = Player.REPEAT_MODE_ONE
             }

@@ -50,6 +50,14 @@ kotlin {
     jvmToolchain(21)
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_stability.conf"))
+    if (providers.gradleProperty("composeCompilerReports").isPresent) {
+        reportsDestination = layout.buildDirectory.dir("compose_compiler")
+        metricsDestination = layout.buildDirectory.dir("compose_compiler")
+    }
+}
+
 dependencies {
     // Bridges modern Java APIs (like URLEncoder methods) down to Android 11 and below
     coreLibraryDesugaring(libs.desugar.jdk.libs)
@@ -68,6 +76,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
 
     implementation(libs.androidx.core.splashscreen)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.material)
 
     // Hilt
@@ -108,16 +117,9 @@ dependencies {
     implementation(libs.errorproneAnnotations)
 
     // JSON
-    implementation(libs.gson)
     implementation(libs.kotlinx.serialization.json)
 
     debugImplementation(libs.leakcanary.android)
-
-    // Ktor
-    implementation(libs.ktor.client.core)
-    implementation(libs.ktor.client.okhttp)
-    implementation(libs.ktor.client.content.negotiation)
-    implementation(libs.ktor.serialization.kotlinx.json)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockk)

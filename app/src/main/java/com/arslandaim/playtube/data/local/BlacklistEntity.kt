@@ -7,7 +7,9 @@ package com.arslandaim.playtube.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
+@Serializable
 @Entity(tableName = "blacklist")
 data class BlacklistEntity(
     @PrimaryKey
@@ -16,6 +18,7 @@ data class BlacklistEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+@Serializable
 enum class BlacklistType {
     VIDEO,
     CHANNEL

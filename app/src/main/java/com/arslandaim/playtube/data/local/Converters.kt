@@ -7,23 +7,27 @@ package com.arslandaim.playtube.data.local
 
 import androidx.room.TypeConverter
 import com.arslandaim.playtube.domain.model.VideoItem
-import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import kotlinx.serialization.json.Json
 
 class Converters {
-    private val gson = Gson()
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
+        isLenient = true
+    }
 
     @TypeConverter
     fun fromVideoItemList(value: List<VideoItem>?): String? {
-        return gson.toJson(value)
+        if (value == null) return null
+        return json.encodeToString(value)
     }
 
     @TypeConverter
     fun toVideoItemList(value: String?): List<VideoItem>? {
         if (value == null) return null
         return try {
-            val listType = object : TypeToken<List<VideoItem>>() {}.type
-            gson.fromJson(value, listType)
+            json.decodeFromString<List<VideoItem>>(value)
         } catch (e: Exception) {
             com.arslandaim.playtube.utils.PTLog.e("Converters", "Failed to deserialize VideoItem list", e)
             emptyList()

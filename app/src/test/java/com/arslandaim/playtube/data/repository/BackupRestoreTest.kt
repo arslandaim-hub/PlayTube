@@ -9,13 +9,18 @@ import com.arslandaim.playtube.data.local.HistoryEntity
 import com.arslandaim.playtube.data.local.LocalPlaylistEntity
 import com.arslandaim.playtube.data.local.LocalPlaylistVideoEntity
 import com.arslandaim.playtube.data.local.SubscriptionEntity
-import com.google.gson.Gson
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
 class BackupRestoreTest {
 
-    private val gson = Gson()
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
+        isLenient = true
+    }
 
     @Test
     fun testPlayTubeBackupSerialization() {
@@ -47,10 +52,10 @@ class BackupRestoreTest {
             )
         )
 
-        val json = gson.toJson(backup)
-        assertNotNull(json)
+        val encoded = json.encodeToString(backup)
+        assertNotNull(encoded)
 
-        val deserialized = gson.fromJson(json, PlayTubeBackup::class.java)
+        val deserialized = json.decodeFromString<PlayTubeBackup>(encoded)
         assertNotNull(deserialized)
         assertEquals(3, deserialized.version)
         assertEquals(1, deserialized.history?.size)
@@ -89,7 +94,7 @@ class BackupRestoreTest {
             }
         """.trimIndent()
 
-        val parsed = gson.fromJson(legacyJson, PlayTubeBackup::class.java)
+        val parsed = json.decodeFromString<PlayTubeBackup>(legacyJson)
         assertNotNull(parsed)
         assertEquals("old1", parsed.history?.first()?.videoId)
         assertNotNull(parsed.localPlaylists) // Defaulted to emptyList or null

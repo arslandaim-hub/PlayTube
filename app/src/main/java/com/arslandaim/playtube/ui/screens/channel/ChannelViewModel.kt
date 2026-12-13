@@ -287,6 +287,7 @@ class ChannelViewModel @Inject constructor(
     }
 }
 
+@androidx.compose.runtime.Immutable
 sealed interface ChannelUiState {
     object Loading : ChannelUiState
     data class Success(

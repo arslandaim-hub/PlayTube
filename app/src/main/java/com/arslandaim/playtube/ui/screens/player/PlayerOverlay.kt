@@ -284,8 +284,9 @@ fun PlayerOverlay(
                         )
                     }
             ) {
-                val currentPos by viewModel.currentPosition.collectAsStateWithLifecycle()
-                val totalDur by viewModel.duration.collectAsStateWithLifecycle()
+                // Collect as State<Long> so MiniPlayerUI only updates GPU graphicsLayer scaleX with zero recomposition
+                val currentPosState = viewModel.currentPosition.collectAsStateWithLifecycle()
+                val totalDurState = viewModel.duration.collectAsStateWithLifecycle()
                 val renderedVideoId by viewModel.renderedVideoId.collectAsStateWithLifecycle()
                 MiniPlayerUI(
                     player = viewModel.player,
@@ -295,7 +296,8 @@ fun PlayerOverlay(
                     showThumbnailPlaceholder = renderedVideoId != displayVideo.id,
                     isIncognito = isIncognito,
                     progressProvider = {
-                        if (totalDur > 0) (currentPos.toFloat() / totalDur).coerceIn(0f, 1f) else 0f
+                        val totalDur = totalDurState.value
+                        if (totalDur > 0) (currentPosState.value.toFloat() / totalDur).coerceIn(0f, 1f) else 0f
                     },
                     onMaximize = onMaximize,
                     onPlayPause = viewModel::togglePlayPause,

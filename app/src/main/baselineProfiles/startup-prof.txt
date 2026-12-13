@@ -1,0 +1,31 @@
+# PlayTube Startup Profile (R8 DEX Layout Optimization)
+# Strict HRF class descriptors (no wildcards) instructing R8 to pack cold-start classes into primary classes.dex.
+
+Lcom/arslandaim/playtube/PlayTubeApp;
+Lcom/arslandaim/playtube/MainActivity;
+Lcom/arslandaim/playtube/MainActivityKt;
+Lcom/arslandaim/playtube/MainViewModel;
+Lcom/arslandaim/playtube/di/AppModule;
+Lcom/arslandaim/playtube/di/DatabaseModule;
+Lcom/arslandaim/playtube/di/NetworkModule;
+Lcom/arslandaim/playtube/di/PlayerModule;
+Lcom/arslandaim/playtube/di/RepositoryModule;
+Lcom/arslandaim/playtube/data/local/PlayTubeDatabase;
+Lcom/arslandaim/playtube/data/local/PlayTubeDatabase_Impl;
+Lcom/arslandaim/playtube/data/local/PreferencesManager;
+Lcom/arslandaim/playtube/data/local/Converters;
+Lcom/arslandaim/playtube/data/network/StartupWarmups;
+Lcom/arslandaim/playtube/data/network/HomeFeedPreloader;
+Lcom/arslandaim/playtube/data/network/NewPipeInitializer;
+Lcom/arslandaim/playtube/data/network/YouTubeCacheKeyFactory;
+Lcom/arslandaim/playtube/domain/model/VideoItem;
+Lcom/arslandaim/playtube/ui/theme/ThemeKt;
+Lcom/arslandaim/playtube/ui/theme/ColorKt;
+Lcom/arslandaim/playtube/ui/theme/TypeKt;
+Lcom/arslandaim/playtube/ui/navigation/NavGraphKt;
+Lcom/arslandaim/playtube/ui/components/GlassSurfaceKt;
+Lcom/arslandaim/playtube/ui/components/main/MainComponentsKt;
+Lcom/arslandaim/playtube/ui/screens/home/HomeViewModel;
+Lcom/arslandaim/playtube/ui/screens/home/HomeState;
+Lcom/arslandaim/playtube/ui/screens/home/HomeScreenKt;
+Lcom/arslandaim/playtube/ui/components/VideoItemComponentsKt;

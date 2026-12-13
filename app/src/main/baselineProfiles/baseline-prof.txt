@@ -1,0 +1,69 @@
+# PlayTube Baseline Profile (ART AOT Compilation Rules)
+# Pre-compiles cold startup, feed scrolling, player controls, Media3 streaming,
+# and on-device recommendation hot paths at install time via ProfileInstaller.
+
+# 1. Application & Cold Startup
+Lcom/arslandaim/playtube/PlayTubeApp;
+HSPLcom/arslandaim/playtube/PlayTubeApp;->**(**)**
+Lcom/arslandaim/playtube/MainActivity;
+HSPLcom/arslandaim/playtube/MainActivity;->**(**)**
+Lcom/arslandaim/playtube/MainActivityKt;
+HSPLcom/arslandaim/playtube/MainActivityKt;->**(**)**
+Lcom/arslandaim/playtube/MainViewModel;
+HSPLcom/arslandaim/playtube/MainViewModel;->**(**)**
+
+# 2. Navigation, Theme & Core Glass UI
+Lcom/arslandaim/playtube/ui/navigation/**;
+HSPLcom/arslandaim/playtube/ui/navigation/**->**(**)**
+Lcom/arslandaim/playtube/ui/theme/**;
+HSPLcom/arslandaim/playtube/ui/theme/**->**(**)**
+Lcom/arslandaim/playtube/ui/components/VideoItemComponentsKt;
+HSPLcom/arslandaim/playtube/ui/components/VideoItemComponentsKt;->**(**)**
+Lcom/arslandaim/playtube/ui/components/GlassSurfaceKt;
+HSPLcom/arslandaim/playtube/ui/components/GlassSurfaceKt;->**(**)**
+Lcom/arslandaim/playtube/ui/components/main/**;
+HSPLcom/arslandaim/playtube/ui/components/main/**->**(**)**
+Lcom/arslandaim/playtube/ui/components/player/**;
+HSPLcom/arslandaim/playtube/ui/components/player/**->**(**)**
+
+# 3. Home Feed, Subscriptions, Search & Shorts Hot Scrolling Paths
+Lcom/arslandaim/playtube/ui/screens/home/**;
+HSPLcom/arslandaim/playtube/ui/screens/home/**->**(**)**
+Lcom/arslandaim/playtube/ui/screens/subscriptions/**;
+HSPLcom/arslandaim/playtube/ui/screens/subscriptions/**->**(**)**
+Lcom/arslandaim/playtube/ui/screens/shorts/**;
+HSPLcom/arslandaim/playtube/ui/screens/shorts/**->**(**)**
+Lcom/arslandaim/playtube/ui/screens/search/**;
+HSPLcom/arslandaim/playtube/ui/screens/search/**->**(**)**
+Lcom/arslandaim/playtube/ui/screens/library/**;
+HSPLcom/arslandaim/playtube/ui/screens/library/**->**(**)**
+
+# 4. Video Player, MiniPlayer & Media3 Hot Paths
+Lcom/arslandaim/playtube/ui/screens/player/**;
+HSPLcom/arslandaim/playtube/ui/screens/player/**->**(**)**
+
+# 5. Core Domain Models, Recommendations & Data Access
+Lcom/arslandaim/playtube/domain/model/**;
+HSPLcom/arslandaim/playtube/domain/model/**->**(**)**
+Lcom/arslandaim/playtube/domain/recommendation/**;
+HSPLcom/arslandaim/playtube/domain/recommendation/**->**(**)**
+Lcom/arslandaim/playtube/data/local/PlayTubeDatabase;
+Lcom/arslandaim/playtube/data/local/PlayTubeDatabase_Impl;
+Lcom/arslandaim/playtube/data/local/PreferencesManager;
+HSPLcom/arslandaim/playtube/data/local/PreferencesManager;->**(**)**
+Lcom/arslandaim/playtube/data/local/Converters;
+HSPLcom/arslandaim/playtube/data/local/Converters;->**(**)**
+Lcom/arslandaim/playtube/data/network/StartupWarmups;
+HSPLcom/arslandaim/playtube/data/network/StartupWarmups;->**(**)**
+Lcom/arslandaim/playtube/data/network/HomeFeedPreloader;
+HSPLcom/arslandaim/playtube/data/network/HomeFeedPreloader;->**(**)**
+Lcom/arslandaim/playtube/data/network/PlaybackPrefetcher;
+HSPLcom/arslandaim/playtube/data/network/PlaybackPrefetcher;->**(**)**
+Lcom/arslandaim/playtube/data/network/YouTubeHttpDataSource;
+HSPLcom/arslandaim/playtube/data/network/YouTubeHttpDataSource;->**(**)**
+Lcom/arslandaim/playtube/data/network/YouTubeCacheKeyFactory;
+HSPLcom/arslandaim/playtube/data/network/YouTubeCacheKeyFactory;->**(**)**
+Lcom/arslandaim/playtube/data/network/AdaptiveDashManifestGenerator;
+HSPLcom/arslandaim/playtube/data/network/AdaptiveDashManifestGenerator;->**(**)**
+Lcom/arslandaim/playtube/utils/VideoUtils;
+HSPLcom/arslandaim/playtube/utils/VideoUtils;->**(**)**

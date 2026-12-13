@@ -311,7 +311,13 @@ class InlineFeedPlayerManager internal constructor(
     fun getOrCreatePlayer(): ExoPlayer {
         internalPlayer?.let { return it }
 
+        val allocator = androidx.media3.exoplayer.upstream.DefaultAllocator(
+            /* trimOnReset = */ true,
+            C.DEFAULT_BUFFER_SEGMENT_SIZE
+        )
+
         val loadControl = DefaultLoadControl.Builder()
+            .setAllocator(allocator)
             .setBufferDurationsMs(
                 /* minBufferMs = */ 2_500,
                 /* maxBufferMs = */ 10_000,
@@ -335,6 +341,7 @@ class InlineFeedPlayerManager internal constructor(
             .setLoadControl(loadControl)
             .setBandwidthMeter(bandwidthMeter)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+            .setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_OFF

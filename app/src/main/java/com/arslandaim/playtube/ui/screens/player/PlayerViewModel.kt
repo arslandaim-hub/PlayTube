@@ -1992,6 +1992,7 @@ enum class RepeatMode {
     PLAY_NEXT
 }
 
+@androidx.compose.runtime.Immutable
 sealed interface PlayerUiState {
     data object Loading : PlayerUiState
     data class Success(val title: String, val uploader: String, val bundle: StreamBundle) : PlayerUiState

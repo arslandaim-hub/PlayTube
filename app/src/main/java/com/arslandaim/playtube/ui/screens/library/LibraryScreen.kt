@@ -148,7 +148,11 @@ private fun LibraryDashboard(
                         contentPadding = PaddingValues(horizontal = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        items(history.take(15)) { item ->
+                        items(
+                            items = history.take(15),
+                            key = { it.videoId },
+                            contentType = { "history_card" }
+                        ) { item ->
                             ModernHistoryCard(
                                 item = item, 
                                 onClick = { onVideoClick(item.toVideoItem()) },
@@ -175,7 +179,11 @@ private fun LibraryDashboard(
                         contentPadding = PaddingValues(horizontal = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        items(subscriptions.take(20)) { sub ->
+                        items(
+                            items = subscriptions.take(20),
+                            key = { it.channelId },
+                            contentType = { "subscription_item" }
+                        ) { sub ->
                             ModernSubscriptionItem(sub = sub, onClick = { onChannelClick(sub.channelId) })
                         }
                     }
@@ -253,7 +261,11 @@ private fun LibraryDashboard(
                         horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
                         // Local Playlists
-                        items(localPlaylists) { playlist ->
+                        items(
+                            items = localPlaylists,
+                            key = { "local_${it.id}" },
+                            contentType = { "local_playlist" }
+                        ) { playlist ->
                             ModernLocalPlaylistCard(
                                 playlist = playlist,
                                 onClick = { onPlaylistClick("local:${playlist.id}") },
@@ -261,7 +273,11 @@ private fun LibraryDashboard(
                             )
                         }
                         // Remote Playlists
-                        items(playlists) { playlist ->
+                        items(
+                            items = playlists,
+                            key = { "remote_${it.playlistId}" },
+                            contentType = { "remote_playlist" }
+                        ) { playlist ->
                             ModernPlaylistCard(playlist = playlist, onClick = { onPlaylistClick(playlist.playlistId) })
                         }
                     }
@@ -282,7 +298,11 @@ private fun LibraryDashboard(
                         contentPadding = PaddingValues(horizontal = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        items(downloads.take(15)) { download ->
+                        items(
+                            items = downloads.take(15),
+                            key = { it.videoId },
+                            contentType = { "download_card" }
+                        ) { download ->
                             ModernDownloadCard(
                                 download = download, 
                                 onClick = { onVideoClick(download.toVideoItem()) },
@@ -310,7 +330,11 @@ private fun LibraryDashboard(
                     EmptySectionPlaceholder(stringResource(R.string.no_favorites))
                 }
             } else {
-                items(favorites) { favorite ->
+                items(
+                    items = favorites,
+                    key = { it.videoId },
+                    contentType = { "favorite_row" }
+                ) { favorite ->
                     FavoriteItemRow(
                         favorite = favorite,
                         onClick = { onVideoClick(favorite.toVideoItem()) },

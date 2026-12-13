@@ -836,6 +836,7 @@ class HomeViewModel @Inject constructor(
     }
 }
 
+@androidx.compose.runtime.Immutable
 data class HomeState(
     val selectedCategory: String = "All",
     val trendingVideos: List<VideoItem> = emptyList(),

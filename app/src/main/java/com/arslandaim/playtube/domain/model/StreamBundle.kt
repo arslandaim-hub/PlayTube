@@ -5,10 +5,12 @@
 */
 package com.arslandaim.playtube.domain.model
 
+import androidx.compose.runtime.Immutable
 import org.schabi.newpipe.extractor.Page
 import androidx.annotation.Keep
 
 @Keep
+@Immutable
 data class StreamBundle(
     val videoStreams: List<StreamItem>,
     val audioStreams: List<StreamItem>,

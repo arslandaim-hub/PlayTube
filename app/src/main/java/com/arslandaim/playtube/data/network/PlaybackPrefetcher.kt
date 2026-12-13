@@ -147,6 +147,7 @@ class PlaybackPrefetcher @Inject constructor(
         val cache = cacheProvider.get()
         val cacheDataSource = CacheDataSource.Factory()
             .setCache(cache)
+            .setCacheKeyFactory(YouTubeCacheKeyFactory)
             .setUpstreamDataSourceFactory(httpDataSourceFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .createDataSource()

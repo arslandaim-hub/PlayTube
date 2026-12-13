@@ -11,7 +11,9 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 import com.arslandaim.playtube.domain.model.VideoItem
+import kotlinx.serialization.Serializable
 
+@Serializable
 @Entity(
     tableName = "favorites",
     indices = [Index(value = ["timestamp"])]

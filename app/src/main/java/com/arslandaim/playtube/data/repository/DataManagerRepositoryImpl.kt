@@ -16,13 +16,14 @@ import com.arslandaim.playtube.domain.repository.ImportProgress
 import com.arslandaim.playtube.domain.usecase.GetRecommendationsUseCase
 import com.arslandaim.playtube.workers.ImportWorker
 import com.arslandaim.playtube.utils.PTLog
-import com.google.gson.Gson
-import com.google.gson.annotations.SerializedName
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.*
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.util.zip.ZipEntry
@@ -37,7 +38,7 @@ class DataManagerRepositoryImpl @Inject constructor(
     private val database: PlayTubeDatabase,
     private val preferencesManager: PreferencesManager,
     private val getRecommendationsUseCase: GetRecommendationsUseCase,
-    private val gson: Gson
+    private val json: Json
 ) : DataManagerRepository {
 
     override fun importTakeoutHistory(uri: Uri): Flow<ImportProgress> = flow {
@@ -187,14 +188,14 @@ class DataManagerRepositoryImpl @Inject constructor(
                 preferences = prefs
             )
 
-            val json = gson.toJson(backup)
+            val backupJson = json.encodeToString(backup)
             
             context.contentResolver.openOutputStream(uri)?.use { outputStream ->
                 ZipOutputStream(outputStream).use { zos ->
                     val entry = ZipEntry("backup.json")
                     zos.putNextEntry(entry)
                     val writer = OutputStreamWriter(zos)
-                    writer.write(json)
+                    writer.write(backupJson)
                     writer.flush()
                     zos.closeEntry()
                 }
@@ -218,9 +219,9 @@ class DataManagerRepositoryImpl @Inject constructor(
                         while (entry != null) {
                             val name = entry.name
                             if (!entry.isDirectory && (name.endsWith("backup.json", ignoreCase = true) || name.endsWith(".json", ignoreCase = true)) && !name.contains("__MACOSX")) {
-                                val reader = InputStreamReader(zis)
-                                backup = gson.fromJson(reader, PlayTubeBackup::class.java)
-                                if (backup != null) break
+                                val text = InputStreamReader(zis, Charsets.UTF_8).readText()
+                                backup = json.decodeFromString<PlayTubeBackup>(text)
+                                break
                             }
                             zis.closeEntry()
                             entry = zis.nextEntry
@@ -234,8 +235,8 @@ class DataManagerRepositoryImpl @Inject constructor(
             // 2. Fallback: Try reading as plain JSON file directly if ZIP didn't produce backup
             if (backup == null) {
                 context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                    val reader = InputStreamReader(inputStream)
-                    backup = gson.fromJson(reader, PlayTubeBackup::class.java)
+                    val text = InputStreamReader(inputStream, Charsets.UTF_8).readText()
+                    backup = json.decodeFromString<PlayTubeBackup>(text)
                 }
             }
 
@@ -361,56 +362,61 @@ class DataManagerRepositoryImpl @Inject constructor(
     }
 }
 
+@Serializable
 data class TakeoutHistoryItem(
-    @SerializedName("title") val title: String?,
-    @SerializedName("titleUrl") val titleUrl: String?,
-    @SerializedName("subtitles") val subtitles: List<TakeoutSubtitle>?,
-    @SerializedName("time") val time: String?
+    @SerialName("title") val title: String? = null,
+    @SerialName("titleUrl") val titleUrl: String? = null,
+    @SerialName("subtitles") val subtitles: List<TakeoutSubtitle>? = null,
+    @SerialName("time") val time: String? = null
 )
+
+@Serializable
 data class TakeoutSubtitle(
-    @SerializedName("name") val name: String?
+    @SerialName("name") val name: String? = null
 )
 
+@Serializable
 data class PlayTubeBackup(
-    @SerializedName("version") val version: Int = 2,
-    @SerializedName("timestamp") val timestamp: Long = System.currentTimeMillis(),
-    @SerializedName("history") val history: List<HistoryEntity>? = emptyList(),
-    @SerializedName("favorites") val favorites: List<FavoriteEntity>? = emptyList(),
-    @SerializedName("playlistFavorites") val playlistFavorites: List<PlaylistFavoriteEntity>? = emptyList(),
-    @SerializedName("subscriptions") val subscriptions: List<SubscriptionEntity>? = emptyList(),
-    @SerializedName("searchHistory") val searchHistory: List<SearchHistoryEntity>? = emptyList(),
-    @SerializedName("userInterests") val userInterests: List<UserInterestEntity>? = emptyList(),
-    @SerializedName("blacklist") val blacklist: List<BlacklistEntity>? = emptyList(),
-    @SerializedName("localPlaylists") val localPlaylists: List<LocalPlaylistEntity>? = emptyList(),
-    @SerializedName("localPlaylistVideos") val localPlaylistVideos: List<LocalPlaylistVideoEntity>? = emptyList(),
-    @SerializedName("preferences") val preferences: PlayTubePreferences? = null
+    @SerialName("version") val version: Int = 2,
+    @SerialName("timestamp") val timestamp: Long = System.currentTimeMillis(),
+    @SerialName("history") val history: List<HistoryEntity>? = emptyList(),
+    @SerialName("favorites") val favorites: List<FavoriteEntity>? = emptyList(),
+    @SerialName("playlistFavorites") val playlistFavorites: List<PlaylistFavoriteEntity>? = emptyList(),
+    @SerialName("subscriptions") val subscriptions: List<SubscriptionEntity>? = emptyList(),
+    @SerialName("searchHistory") val searchHistory: List<SearchHistoryEntity>? = emptyList(),
+    @SerialName("userInterests") val userInterests: List<UserInterestEntity>? = emptyList(),
+    @SerialName("blacklist") val blacklist: List<BlacklistEntity>? = emptyList(),
+    @SerialName("localPlaylists") val localPlaylists: List<LocalPlaylistEntity>? = emptyList(),
+    @SerialName("localPlaylistVideos") val localPlaylistVideos: List<LocalPlaylistVideoEntity>? = emptyList(),
+    @SerialName("preferences") val preferences: PlayTubePreferences? = null
 )
 
+@Serializable
 data class PlayTubePreferences(
-    @SerializedName("isHistoryEnabled") val isHistoryEnabled: Boolean = true,
-    @SerializedName("isSearchHistoryPaused") val isSearchHistoryPaused: Boolean = false,
-    @SerializedName("isPipEnabled") val isPipEnabled: Boolean = false,
-    @SerializedName("isBackgroundPlayEnabled") val isBackgroundPlayEnabled: Boolean = false,
-    @SerializedName("isSubtitlesEnabled") val isSubtitlesEnabled: Boolean = false,
-    @SerializedName("isOnboardingCompleted") val isOnboardingCompleted: Boolean = false,
-    @SerializedName("isSearchGridView") val isSearchGridView: Boolean = false,
-    @SerializedName("isAutoUpdateEnabled") val isAutoUpdateEnabled: Boolean = false,
-    @SerializedName("isRecommendationsPaused") val isRecommendationsPaused: Boolean = false,
-    @SerializedName("isPlayerGesturesEnabled") val isPlayerGesturesEnabled: Boolean? = true,
-    @SerializedName("isDynamicColorEnabled") val isDynamicColorEnabled: Boolean? = null,
-    @SerializedName("isBlockAiContentEnabled") val isBlockAiContentEnabled: Boolean? = null,
-    @SerializedName("isHideViewCountsEnabled") val isHideViewCountsEnabled: Boolean? = null,
-    @SerializedName("isHideLikeCountsEnabled") val isHideLikeCountsEnabled: Boolean? = null,
-    @SerializedName("isHideSubscriberCountsEnabled") val isHideSubscriberCountsEnabled: Boolean? = null,
-    @SerializedName("isHideCommentsEnabled") val isHideCommentsEnabled: Boolean? = null,
-    @SerializedName("appThemeColor") val appThemeColor: String? = null,
-    @SerializedName("appThemeMode") val appThemeMode: String? = null,
-    @SerializedName("isAutoplayEnabled") val isAutoplayEnabled: Boolean? = null,
-    @SerializedName("preferredSubtitleLanguage") val preferredSubtitleLanguage: String? = null,
-    @SerializedName("preferredQuality") val preferredQuality: String? = null,
-    @SerializedName("subtitleFontSize") val subtitleFontSize: Float? = null,
-    @SerializedName("subtitleBackgroundOpacity") val subtitleBackgroundOpacity: Float? = null,
-    @SerializedName("repeatMode") val repeatMode: String? = null,
-    @SerializedName("isSubscriptionNotificationsEnabled") val isSubscriptionNotificationsEnabled: Boolean? = null,
-    @SerializedName("subscriptionCheckIntervalMinutes") val subscriptionCheckIntervalMinutes: Int? = null
+    @SerialName("isHistoryEnabled") val isHistoryEnabled: Boolean = true,
+    @SerialName("isSearchHistoryPaused") val isSearchHistoryPaused: Boolean = false,
+    @SerialName("isPipEnabled") val isPipEnabled: Boolean = false,
+    @SerialName("isBackgroundPlayEnabled") val isBackgroundPlayEnabled: Boolean = false,
+    @SerialName("isSubtitlesEnabled") val isSubtitlesEnabled: Boolean = false,
+    @SerialName("isOnboardingCompleted") val isOnboardingCompleted: Boolean = false,
+    @SerialName("isSearchGridView") val isSearchGridView: Boolean = false,
+    @SerialName("isAutoUpdateEnabled") val isAutoUpdateEnabled: Boolean = false,
+    @SerialName("isRecommendationsPaused") val isRecommendationsPaused: Boolean = false,
+    @SerialName("isPlayerGesturesEnabled") val isPlayerGesturesEnabled: Boolean? = true,
+    @SerialName("isDynamicColorEnabled") val isDynamicColorEnabled: Boolean? = null,
+    @SerialName("isBlockAiContentEnabled") val isBlockAiContentEnabled: Boolean? = null,
+    @SerialName("isHideViewCountsEnabled") val isHideViewCountsEnabled: Boolean? = null,
+    @SerialName("isHideLikeCountsEnabled") val isHideLikeCountsEnabled: Boolean? = null,
+    @SerialName("isHideSubscriberCountsEnabled") val isHideSubscriberCountsEnabled: Boolean? = null,
+    @SerialName("isHideCommentsEnabled") val isHideCommentsEnabled: Boolean? = null,
+    @SerialName("appThemeColor") val appThemeColor: String? = null,
+    @SerialName("appThemeMode") val appThemeMode: String? = null,
+    @SerialName("isAutoplayEnabled") val isAutoplayEnabled: Boolean? = null,
+    @SerialName("preferredSubtitleLanguage") val preferredSubtitleLanguage: String? = null,
+    @SerialName("preferredQuality") val preferredQuality: String? = null,
+    @SerialName("subtitleFontSize") val subtitleFontSize: Float? = null,
+    @SerialName("subtitleBackgroundOpacity") val subtitleBackgroundOpacity: Float? = null,
+    @SerialName("repeatMode") val repeatMode: String? = null,
+    @SerialName("isSubscriptionNotificationsEnabled") val isSubscriptionNotificationsEnabled: Boolean? = null,
+    @SerialName("subscriptionCheckIntervalMinutes") val subscriptionCheckIntervalMinutes: Int? = null
 )
