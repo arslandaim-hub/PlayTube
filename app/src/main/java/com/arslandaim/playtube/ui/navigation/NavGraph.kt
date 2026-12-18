@@ -47,11 +47,19 @@ import com.arslandaim.playtube.ui.screens.shorts.ShortsViewModel
 
 import androidx.navigation.toRoute
 
+import androidx.compose.foundation.pager.PagerState
+import com.arslandaim.playtube.ui.components.main.ACTION_TAB_SUBS_INDEX
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun NavGraph(
     navController: NavHostController,
     startDestination: Destination = Destination.Home,
+    actionTabsPagerState: PagerState,
+    activeOverflowCategory: String?,
+    showMoreCategoryFeed: Boolean,
+    onOverflowCategorySelected: (String) -> Unit,
+    onShowMoreOptions: () -> Unit,
     onBarsVisibilityChange: (Boolean) -> Unit
 ) {
     val activity = LocalActivity.current as? ComponentActivity ?: return
@@ -59,6 +67,7 @@ fun NavGraph(
     val libraryViewModel: LibraryViewModel = hiltViewModel(activity)
     val mainViewModel: MainViewModel = hiltViewModel(activity)
     val shortsViewModel: ShortsViewModel = hiltViewModel(activity)
+    val subscriptionsViewModel: SubscriptionsFeedViewModel = hiltViewModel(activity)
 
     val springSpec = spring<Float>(
         dampingRatio = Spring.DampingRatioNoBouncy,
@@ -121,7 +130,7 @@ fun NavGraph(
         }
     ) {
         composable<Destination.Home> {
-            val viewModel: HomeViewModel = hiltViewModel()
+            val viewModel: HomeViewModel = hiltViewModel(activity)
             val navigateToShortsTab: () -> Unit = {
                 navController.navigate(Destination.Shorts()) {
                     popUpTo(navController.graph.findStartDestination().id) {
@@ -133,7 +142,13 @@ fun NavGraph(
             }
             HomeScreen(
                 viewModel = viewModel,
+                subscriptionsViewModel = subscriptionsViewModel,
                 libraryViewModel = libraryViewModel,
+                pagerState = actionTabsPagerState,
+                activeOverflowCategory = activeOverflowCategory,
+                showMoreCategoryFeed = showMoreCategoryFeed,
+                onOverflowCategorySelected = onOverflowCategorySelected,
+                onShowMoreOptions = onShowMoreOptions,
                 onBarsVisibilityChange = onBarsVisibilityChange,
                 onVideoClick = { video ->
                     val handoffPos = viewModel.consumeInlineHandoff(video.id)
@@ -155,6 +170,11 @@ fun NavGraph(
                 },
                 onNavigateToDownloads = {
                     navController.navigate(Destination.Downloads) {
+                        launchSingleTop = true
+                    }
+                },
+                onNavigateToSubscriptionsList = {
+                    navController.navigate(Destination.SubscriptionsList) {
                         launchSingleTop = true
                     }
                 }
@@ -182,31 +202,16 @@ fun NavGraph(
             )
         }
         composable<Destination.Subscriptions> {
-            val viewModel: SubscriptionsFeedViewModel = hiltViewModel()
-            SubscriptionFeedScreen(
-                viewModel = viewModel,
-                libraryViewModel = libraryViewModel,
-                onBarsVisibilityChange = onBarsVisibilityChange,
-                onVideoClick = { video ->
-                    playerViewModel.loadVideo(video)
-                },
-                onChannelClick = { channelUrl: String ->
-                    navController.navigate(Destination.Channel(channelUrl))
-                },
-                onAddToPlaylistClick = { video ->
-                    mainViewModel.showPlaylistSelection(video)
-                },
-                onNavigateToDownloads = {
-                    navController.navigate(Destination.Downloads) {
-                        launchSingleTop = true
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                actionTabsPagerState.scrollToPage(ACTION_TAB_SUBS_INDEX)
+                navController.navigate(Destination.Home) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
                     }
-                },
-                onNavigateToSubscriptionsList = {
-                    navController.navigate(Destination.SubscriptionsList) {
-                        launchSingleTop = true
-                    }
+                    launchSingleTop = true
+                    restoreState = true
                 }
-            )
+            }
         }
         composable<Destination.SubscriptionsList> {
             SubscriptionsScreen(

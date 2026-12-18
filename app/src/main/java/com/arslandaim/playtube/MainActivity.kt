@@ -25,10 +25,12 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -59,8 +61,12 @@ import androidx.navigation.compose.rememberNavController
 import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.services.PlaybackService
 import com.arslandaim.playtube.ui.components.GlassSurface
+import com.arslandaim.playtube.ui.components.main.ACTION_TAB_HOME_INDEX
+import com.arslandaim.playtube.ui.components.main.ACTION_TAB_MORE_INDEX
 import com.arslandaim.playtube.ui.components.main.OfflineBottomBanner
+import com.arslandaim.playtube.ui.components.main.PlayTubeActionTabs
 import com.arslandaim.playtube.ui.components.main.PlayTubeTopAppBar
+import com.arslandaim.playtube.ui.components.main.PrimaryActionTabs
 import com.arslandaim.playtube.ui.components.main.RestorationBanner
 import com.arslandaim.playtube.ui.navigation.NavGraph
 import com.arslandaim.playtube.ui.navigation.Destination
@@ -100,6 +106,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val mainViewModel: MainViewModel by viewModels()
+    private val homeViewModel: com.arslandaim.playtube.ui.screens.home.HomeViewModel by viewModels()
     private val playerViewModel: com.arslandaim.playtube.ui.screens.player.PlayerViewModel by viewModels()
     private val shortsViewModel: com.arslandaim.playtube.ui.screens.shorts.ShortsViewModel by viewModels()
     private val updateViewModel: UpdateViewModel by viewModels()
@@ -200,6 +207,14 @@ class MainActivity : AppCompatActivity() {
             }
 
             val navController = rememberNavController()
+            val actionTabsScope = rememberCoroutineScope()
+            val actionTabsPagerState = rememberPagerState(
+                initialPage = ACTION_TAB_HOME_INDEX,
+                pageCount = { PrimaryActionTabs.size }
+            )
+            var activeOverflowCategory by rememberSaveable { mutableStateOf<String?>(null) }
+            var showMoreCategoryFeed by rememberSaveable { mutableStateOf(false) }
+
             val navBackStackEntry by navController.currentBackStackEntryAsState()
             val currentRoute = navBackStackEntry?.destination?.route
             val currentScreen = remember<Destination?>(currentRoute) { currentRoute.toDestination() }
@@ -288,6 +303,12 @@ class MainActivity : AppCompatActivity() {
                         showBars && currentScreen !is Destination.Search && currentScreen !is Destination.Shorts
                     }
                 }
+
+                val showActionTabs by remember(showTopBarActual, currentScreen) {
+                    derivedStateOf {
+                        showTopBarActual && (currentScreen is Destination.Home || currentScreen is Destination.Subscriptions)
+                    }
+                }
                 
                 val barsVisibilityProgress by animateFloatAsState(
                     targetValue = if (showBars && uiState.isBarsVisible) 1f else 0f,
@@ -374,6 +395,34 @@ class MainActivity : AppCompatActivity() {
                                                     updateViewModel = updateViewModel
                                                 )
                                             }
+                                            if (showActionTabs) {
+                                                PlayTubeActionTabs(
+                                                    pagerState = actionTabsPagerState,
+                                                    activeOverflowCategoryKey = if (showMoreCategoryFeed) activeOverflowCategory else null,
+                                                    onTabSelected = { index ->
+                                                        homeViewModel.stopInlinePlayback()
+                                                        if (currentScreen is Destination.Subscriptions) {
+                                                            navController.navigate(Destination.Home) {
+                                                                popUpTo(navController.graph.findStartDestination().id) {
+                                                                    saveState = true
+                                                                }
+                                                                launchSingleTop = true
+                                                                restoreState = true
+                                                            }
+                                                        }
+                                                        if (index == ACTION_TAB_MORE_INDEX &&
+                                                            actionTabsPagerState.currentPage == ACTION_TAB_MORE_INDEX &&
+                                                            showMoreCategoryFeed
+                                                        ) {
+                                                            showMoreCategoryFeed = false
+                                                        } else {
+                                                            actionTabsScope.launch {
+                                                                actionTabsPagerState.animateScrollToPage(index)
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -399,6 +448,17 @@ class MainActivity : AppCompatActivity() {
                         NavGraph(
                             navController = navController,
                             startDestination = startDestination,
+                            actionTabsPagerState = actionTabsPagerState,
+                            activeOverflowCategory = activeOverflowCategory,
+                            showMoreCategoryFeed = showMoreCategoryFeed,
+                            onOverflowCategorySelected = { category ->
+                                activeOverflowCategory = category
+                                showMoreCategoryFeed = true
+                                homeViewModel.selectCategory(category)
+                            },
+                            onShowMoreOptions = {
+                                showMoreCategoryFeed = false
+                            },
                             onBarsVisibilityChange = { mainViewModel.setBarsVisibility(it) }
                         )
 
@@ -432,6 +492,14 @@ class MainActivity : AppCompatActivity() {
                                     ) {
                                         PlayTubeBottomBar(
                                             navController = navController,
+                                            onHomeReselected = {
+                                                if (actionTabsPagerState.currentPage != ACTION_TAB_HOME_INDEX) {
+                                                    homeViewModel.stopInlinePlayback()
+                                                    actionTabsScope.launch {
+                                                        actionTabsPagerState.animateScrollToPage(ACTION_TAB_HOME_INDEX)
+                                                    }
+                                                }
+                                            },
                                             onShortsReselected = { shortsViewModel.refreshFeed() }
                                         )
                                     }
@@ -761,15 +829,15 @@ class MainActivity : AppCompatActivity() {
 @Composable
 fun PlayTubeBottomBar(
     navController: androidx.navigation.NavHostController,
+    onHomeReselected: () -> Unit = {},
     onShortsReselected: () -> Unit = {}
 ) {
     val shortsOutlined = androidx.compose.ui.res.painterResource(R.drawable.ic_shorts)
     val shortsFilled = androidx.compose.ui.res.painterResource(R.drawable.ic_shorts_filled)
 
     val items: List<Triple<Destination, androidx.compose.ui.graphics.vector.ImageVector?, String>> = listOf(
-        Triple(Destination.Home, Icons.Default.Home, stringResource(R.string.tab_for_you)),
+        Triple(Destination.Home, Icons.Default.Home, stringResource(R.string.tab_home)),
         Triple(Destination.Shorts(), null, stringResource(R.string.shorts)),
-        Triple(Destination.Subscriptions, Icons.Default.Subscriptions, stringResource(R.string.subscriptions)),
         Triple(Destination.Search(""), Icons.Default.Search, stringResource(R.string.search)),
         Triple(Destination.Library, Icons.Default.LibraryMusic, stringResource(R.string.library))
     )
@@ -782,11 +850,15 @@ fun PlayTubeBottomBar(
     ) {
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val currentDestination = navBackStackEntry?.destination
+        val isOnSubscriptions = currentDestination?.hierarchy?.any {
+            it.route?.contains(Destination.Subscriptions.routeRoot, ignoreCase = true) == true
+        } == true
         
         items.forEach { (destination, icon, label) ->
-            val isSelected = currentDestination?.hierarchy?.any { 
+            val isRouteMatch = currentDestination?.hierarchy?.any { 
                 it.route?.contains(destination.routeRoot, ignoreCase = true) == true 
             } == true
+            val isSelected = isRouteMatch || (destination is Destination.Home && isOnSubscriptions)
             
             NavigationBarItem(
                 icon = {
@@ -821,7 +893,7 @@ fun PlayTubeBottomBar(
                     indicatorColor = Color.Transparent
                 ),
                 onClick = {
-                    if (!isSelected) {
+                    if (!isRouteMatch) {
                         navController.navigate(destination) {
                             popUpTo(navController.graph.findStartDestination().id) {
                                 saveState = true
@@ -829,6 +901,8 @@ fun PlayTubeBottomBar(
                             launchSingleTop = true
                             restoreState = true
                         }
+                    } else if (destination is Destination.Home) {
+                        onHomeReselected()
                     } else if (destination is Destination.Shorts) {
                         onShortsReselected()
                     }

@@ -15,6 +15,17 @@
 
     <!-- Home -->
     <string name="tab_for_you">Sizin İçin</string>
+    <string name="tab_home">Ana Sayfa</string>
+    <string name="action_tab_subs">Abonelik</string>
+    <string name="action_tab_music">Müzik</string>
+    <string name="action_tab_live">Canlı</string>
+    <string name="action_tab_podcasts">Podcast\'ler</string>
+    <string name="action_tab_trending">Trendler</string>
+    <string name="action_tab_gaming">Oyun</string>
+    <string name="action_tab_tech">Teknoloji</string>
+    <string name="action_tab_news">Haberler</string>
+    <string name="action_tab_learning">Eğitim</string>
+    <string name="more_categories">Daha fazla kategori</string>
     <string name="tab_subscriptions">Abonelikler</string>
     <string name="personalized_title">Sizin İçin Kişiselleştirildi</string>
     <string name="personalized_desc">Arama geçmişinize dayanarak</string>

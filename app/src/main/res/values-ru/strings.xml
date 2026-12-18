@@ -14,6 +14,17 @@
 
     <!-- Home -->
     <string name="tab_for_you">Для вас</string>
+    <string name="tab_home">Главная</string>
+    <string name="action_tab_subs">Подписки</string>
+    <string name="action_tab_music">Музыка</string>
+    <string name="action_tab_live">Эфир</string>
+    <string name="action_tab_podcasts">Подкасты</string>
+    <string name="action_tab_trending">В тренде</string>
+    <string name="action_tab_gaming">Игры</string>
+    <string name="action_tab_tech">Технологии</string>
+    <string name="action_tab_news">Новости</string>
+    <string name="action_tab_learning">Обучение</string>
+    <string name="more_categories">Другие категории</string>
     <string name="tab_subscriptions">Подписки</string>
     <string name="personalized_title">Персональные рекомендации</string>
     <string name="personalized_desc">На основе вашей истории поиска</string>

@@ -15,6 +15,17 @@
 
     <!-- Home -->
     <string name="tab_for_you">Para ti</string>
+    <string name="tab_home">Inicio</string>
+    <string name="action_tab_subs">Suscrip.</string>
+    <string name="action_tab_music">Música</string>
+    <string name="action_tab_live">En vivo</string>
+    <string name="action_tab_podcasts">Pódcasts</string>
+    <string name="action_tab_trending">Tendencias</string>
+    <string name="action_tab_gaming">Videojuegos</string>
+    <string name="action_tab_tech">Tecnología</string>
+    <string name="action_tab_news">Noticias</string>
+    <string name="action_tab_learning">Aprendizaje</string>
+    <string name="more_categories">Más categorías</string>
     <string name="tab_subscriptions">Suscripciones</string>
     <string name="personalized_title">Personalizado para ti</string>
     <string name="personalized_desc">Basado en tu historial de búsqueda</string>

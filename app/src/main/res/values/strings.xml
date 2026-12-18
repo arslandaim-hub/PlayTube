@@ -14,6 +14,17 @@
 
     <!-- Home -->
     <string name="tab_for_you">For You</string>
+    <string name="tab_home">Home</string>
+    <string name="action_tab_subs">Subs</string>
+    <string name="action_tab_music">Music</string>
+    <string name="action_tab_live">Live</string>
+    <string name="action_tab_podcasts">Podcasts</string>
+    <string name="action_tab_trending">Trending</string>
+    <string name="action_tab_gaming">Gaming</string>
+    <string name="action_tab_tech">Tech</string>
+    <string name="action_tab_news">News</string>
+    <string name="action_tab_learning">Learning</string>
+    <string name="more_categories">More categories</string>
     <string name="tab_subscriptions">Subscriptions</string>
     <string name="personalized_title">Personalized For You</string>
     <string name="personalized_desc">Based on your search history</string>

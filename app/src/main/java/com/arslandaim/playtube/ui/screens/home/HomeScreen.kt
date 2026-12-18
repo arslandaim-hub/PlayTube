@@ -8,15 +8,12 @@ package com.arslandaim.playtube.ui.screens.home
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.animation.*
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
@@ -24,9 +21,9 @@ import androidx.compose.ui.unit.sp
 import com.arslandaim.playtube.utils.VideoUtils
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -42,20 +39,24 @@ import com.arslandaim.playtube.ui.components.VideoList
 import com.arslandaim.playtube.ui.components.InlinePlaybackBinding
 import com.arslandaim.playtube.ui.components.DownloadDialogState
 import com.arslandaim.playtube.ui.components.EmptyState
+import com.arslandaim.playtube.ui.components.main.ACTION_TAB_HOME_INDEX
+import com.arslandaim.playtube.ui.components.main.ACTION_TAB_MORE_INDEX
+import com.arslandaim.playtube.ui.components.main.ACTION_TAB_SUBS_INDEX
+import com.arslandaim.playtube.ui.components.main.ActionTabItem
+import com.arslandaim.playtube.ui.components.main.MoreTabOptionsPage
+import com.arslandaim.playtube.ui.components.main.OverflowCategories
+import com.arslandaim.playtube.ui.components.main.PrimaryActionTabs
+import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionFeedScreen
+import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionsFeedViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.Color
@@ -64,31 +65,35 @@ import androidx.compose.ui.draw.clip
 import com.arslandaim.playtube.ui.theme.GlassAlpha
 import com.arslandaim.playtube.R
 import com.arslandaim.playtube.utils.PlayTubeError
-import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
     viewModel: HomeViewModel,
+    subscriptionsViewModel: SubscriptionsFeedViewModel,
     libraryViewModel: com.arslandaim.playtube.ui.screens.library.LibraryViewModel,
+    pagerState: PagerState,
+    activeOverflowCategory: String?,
+    showMoreCategoryFeed: Boolean,
+    onOverflowCategorySelected: (String) -> Unit,
+    onShowMoreOptions: () -> Unit,
     onBarsVisibilityChange: (Boolean) -> Unit,
     onVideoClick: (VideoItem) -> Unit,
     onShortClick: (VideoItem) -> Unit,
     onSeeAllShortsClick: () -> Unit,
     onChannelClick: (String) -> Unit,
     onAddToPlaylistClick: (VideoItem) -> Unit,
-    onNavigateToDownloads: () -> Unit // New parameter
+    onNavigateToDownloads: () -> Unit,
+    onNavigateToSubscriptionsList: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val downloadedIds by libraryViewModel.downloadedVideoIds.collectAsStateWithLifecycle()
     val favorites by libraryViewModel.favorites.collectAsStateWithLifecycle()
     val savedVideoIds by libraryViewModel.savedVideoIds.collectAsStateWithLifecycle()
-    
-    // Optimized: Using remember(favorites) for ID mapping to avoid O(N) mapping on every recomposition
+
     val favoriteIds = remember(favorites) {
         favorites.map { it.videoId }.toSet()
     }
-    
-    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -108,6 +113,28 @@ fun HomeScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.setInlineHostResumed(false)
+        }
+    }
+
+    // Stop inline playback whenever swiping or settling on Subs / More options page
+    LaunchedEffect(pagerState.isScrollInProgress, pagerState.settledPage, showMoreCategoryFeed) {
+        val isSubsPage = pagerState.settledPage == ACTION_TAB_SUBS_INDEX
+        val isMoreOptionsPage = pagerState.settledPage == ACTION_TAB_MORE_INDEX && !showMoreCategoryFeed
+        if (pagerState.isScrollInProgress || isSubsPage || isMoreOptionsPage) {
+            viewModel.stopInlinePlayback()
+        }
+    }
+
+    // Lazily load category feeds when a category page becomes settled
+    LaunchedEffect(pagerState.settledPage, activeOverflowCategory, showMoreCategoryFeed) {
+        val categoryKey = when (val tab = PrimaryActionTabs.getOrNull(pagerState.settledPage)) {
+            ActionTabItem.Home -> "All"
+            is ActionTabItem.Category -> tab.key
+            ActionTabItem.More -> if (showMoreCategoryFeed) activeOverflowCategory else null
+            ActionTabItem.Subs, null -> null
+        }
+        if (!categoryKey.isNullOrBlank()) {
+            viewModel.ensureCategoryLoaded(categoryKey)
         }
     }
 
@@ -135,53 +162,512 @@ fun HomeScreen(
         )
     }
 
-    HomeContent(
-        state = state,
-        isRefreshing = isRefreshing,
-        downloadState = downloadState,
-        downloadedIds = downloadedIds,
-        favoriteIds = favoriteIds,
-        savedVideoIds = savedVideoIds,
-        inlinePlayback = inlinePlaybackBinding,
-        snackbarMessage = viewModel.snackbarMessage,
-        onRefresh = {
-            viewModel.stopInlinePlayback()
-            viewModel.refresh()
-        },
-        onLoadMore = viewModel::loadNextTrendingPage,
-        onFavoriteClick = viewModel::toggleFavorite,
-        onNotInterestedClick = viewModel::markNotInterested,
-        onShortNotInterestedClick = viewModel::markShortNotInterested,
-        onBlockChannelClick = viewModel::blockChannel,
-        onDownloadClick = viewModel::prepareDownload,
-        onDownloadConfirm = viewModel::download,
-        onDismissDownload = viewModel::dismissDownloadDialog,
-        onAddToPlaylistClick = onAddToPlaylistClick,
-        onPersonalizedNotifyShown = viewModel::onPersonalizedNotifyShown,
-        onCategorySelected = { category ->
-            viewModel.stopInlinePlayback()
-            viewModel.selectCategory(category)
-        },
-        onBarsVisibilityChange = onBarsVisibilityChange,
-        onVideoClick = onVideoClick,
-        onShortClick = { short ->
-            viewModel.stopInlinePlayback()
-            viewModel.stageShortForPlayback(short)
-            onShortClick(short)
-        },
-        onSeeAllShortsClick = {
-            viewModel.stopInlinePlayback()
-            onSeeAllShortsClick()
-        },
-        onChannelClick = { url ->
-            viewModel.stopInlinePlayback()
-            onChannelClick(url)
-        },
-        onNavigateToDownloads = {
-            viewModel.stopInlinePlayback()
-            onNavigateToDownloads()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        viewModel.snackbarMessage.collect { message ->
+            snackbarHostState.showSnackbar(message)
         }
-    )
+    }
+
+    LaunchedEffect(Unit) {
+        onBarsVisibilityChange(true)
+    }
+
+    // Floating Notification State
+    var showPersonalizedNotify by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.isPersonalized) {
+        if (state.isPersonalized) {
+            showPersonalizedNotify = true
+            kotlinx.coroutines.delay(4000)
+            showPersonalizedNotify = false
+            viewModel.onPersonalizedNotifyShown()
+        }
+    }
+
+    val barsConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val delta = available.y
+                if (delta < -15f) onBarsVisibilityChange(false)
+                if (delta > 15f) onBarsVisibilityChange(true)
+                return Offset.Zero
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val isPageActive = !pagerState.isScrollInProgress && pagerState.settledPage == page
+
+            when (val tab = PrimaryActionTabs.getOrNull(page)) {
+                ActionTabItem.Subs -> {
+                    SubscriptionFeedScreen(
+                        viewModel = subscriptionsViewModel,
+                        libraryViewModel = libraryViewModel,
+                        onBarsVisibilityChange = onBarsVisibilityChange,
+                        onVideoClick = { video ->
+                            viewModel.stopInlinePlayback()
+                            onVideoClick(video)
+                        },
+                        onChannelClick = { url ->
+                            viewModel.stopInlinePlayback()
+                            onChannelClick(url)
+                        },
+                        onAddToPlaylistClick = onAddToPlaylistClick,
+                        onNavigateToDownloads = {
+                            viewModel.stopInlinePlayback()
+                            onNavigateToDownloads()
+                        },
+                        onNavigateToSubscriptionsList = {
+                            viewModel.stopInlinePlayback()
+                            onNavigateToSubscriptionsList()
+                        }
+                    )
+                }
+
+                ActionTabItem.More -> {
+                    if (showMoreCategoryFeed && !activeOverflowCategory.isNullOrBlank()) {
+                        val overflowMeta = remember(activeOverflowCategory) {
+                            OverflowCategories.find { it.key.equals(activeOverflowCategory, ignoreCase = true) }
+                        }
+                        val feedState = state.categoryFeeds[activeOverflowCategory.lowercase()]
+                            ?: CategoryFeedState(isLoading = true)
+
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (overflowMeta != null) {
+                                        Icon(
+                                            imageVector = overflowMeta.icon,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    }
+                                    Text(
+                                        text = overflowMeta?.let { stringResource(it.labelRes) }
+                                            ?: activeOverflowCategory,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            viewModel.stopInlinePlayback()
+                                            onShowMoreOptions()
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = stringResource(R.string.more),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+
+                            CategoryFeedPage(
+                                feedState = feedState,
+                                homeState = state,
+                                isAllTab = false,
+                                downloadedIds = downloadedIds,
+                                favoriteIds = favoriteIds,
+                                savedVideoIds = savedVideoIds,
+                                inlinePlayback = if (isPageActive) inlinePlaybackBinding else null,
+                                barsConnection = barsConnection,
+                                onRefresh = {
+                                    viewModel.stopInlinePlayback()
+                                    viewModel.refresh(activeOverflowCategory)
+                                },
+                                onLoadMore = { viewModel.loadNextTrendingPage(activeOverflowCategory) },
+                                onFavoriteClick = viewModel::toggleFavorite,
+                                onNotInterestedClick = viewModel::markNotInterested,
+                                onShortNotInterestedClick = viewModel::markShortNotInterested,
+                                onBlockChannelClick = viewModel::blockChannel,
+                                onDownloadClick = viewModel::prepareDownload,
+                                onAddToPlaylistClick = onAddToPlaylistClick,
+                                onVideoClick = onVideoClick,
+                                onShortClick = { short ->
+                                    viewModel.stopInlinePlayback()
+                                    viewModel.stageShortForPlayback(short)
+                                    onShortClick(short)
+                                },
+                                onSeeAllShortsClick = {
+                                    viewModel.stopInlinePlayback()
+                                    onSeeAllShortsClick()
+                                },
+                                onChannelClick = { url ->
+                                    viewModel.stopInlinePlayback()
+                                    onChannelClick(url)
+                                },
+                                onNavigateToDownloads = {
+                                    viewModel.stopInlinePlayback()
+                                    onNavigateToDownloads()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        MoreTabOptionsPage(
+                            activeCategoryKey = activeOverflowCategory,
+                            onCategorySelected = { category ->
+                                viewModel.stopInlinePlayback()
+                                onOverflowCategorySelected(category)
+                            },
+                            modifier = Modifier.nestedScroll(barsConnection)
+                        )
+                    }
+                }
+
+                ActionTabItem.Home, is ActionTabItem.Category, null -> {
+                    val categoryKey = when (tab) {
+                        is ActionTabItem.Category -> tab.key
+                        else -> "All"
+                    }
+                    val isAllTab = page == ACTION_TAB_HOME_INDEX
+                    val feedState = state.categoryFeeds[categoryKey.lowercase()]
+                        ?: if (isAllTab) {
+                            CategoryFeedState(
+                                videos = state.trendingVideos,
+                                nextPage = state.nextTrendingPage,
+                                isLoading = state.isTrendingLoading,
+                                isLoadingMore = state.isLoadingMore,
+                                error = state.error
+                            )
+                        } else {
+                            CategoryFeedState(isLoading = true)
+                        }
+
+                    CategoryFeedPage(
+                        feedState = feedState,
+                        homeState = state,
+                        isAllTab = isAllTab,
+                        downloadedIds = downloadedIds,
+                        favoriteIds = favoriteIds,
+                        savedVideoIds = savedVideoIds,
+                        inlinePlayback = if (isPageActive) inlinePlaybackBinding else null,
+                        barsConnection = barsConnection,
+                        onRefresh = {
+                            viewModel.stopInlinePlayback()
+                            viewModel.refresh(categoryKey)
+                        },
+                        onLoadMore = { viewModel.loadNextTrendingPage(categoryKey) },
+                        onFavoriteClick = viewModel::toggleFavorite,
+                        onNotInterestedClick = viewModel::markNotInterested,
+                        onShortNotInterestedClick = viewModel::markShortNotInterested,
+                        onBlockChannelClick = viewModel::blockChannel,
+                        onDownloadClick = viewModel::prepareDownload,
+                        onAddToPlaylistClick = onAddToPlaylistClick,
+                        onVideoClick = onVideoClick,
+                        onShortClick = { short ->
+                            viewModel.stopInlinePlayback()
+                            viewModel.stageShortForPlayback(short)
+                            onShortClick(short)
+                        },
+                        onSeeAllShortsClick = {
+                            viewModel.stopInlinePlayback()
+                            onSeeAllShortsClick()
+                        },
+                        onChannelClick = { url ->
+                            viewModel.stopInlinePlayback()
+                            onChannelClick(url)
+                        },
+                        onNavigateToDownloads = {
+                            viewModel.stopInlinePlayback()
+                            onNavigateToDownloads()
+                        }
+                    )
+                }
+            }
+        }
+
+        // Quick Action Dialogs
+        when (val downloadDialogState = downloadState) {
+            DownloadDialogState.Idle -> {}
+            is DownloadDialogState.Loading -> {
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissDownloadDialog() },
+                    confirmButton = {},
+                    title = { Text(stringResource(R.string.loading)) },
+                    text = {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                )
+            }
+            is DownloadDialogState.ShowDialog -> {
+                DownloadSelectionSheet(
+                    videoStreams = downloadDialogState.bundle.videoStreams,
+                    audioStreams = downloadDialogState.bundle.audioStreams,
+                    subtitles = downloadDialogState.bundle.subtitles,
+                    onDismiss = { viewModel.dismissDownloadDialog() },
+                    onDownload = { stream, downloadSubtitles ->
+                        viewModel.download(
+                            downloadDialogState.video,
+                            downloadDialogState.bundle,
+                            stream.url,
+                            stream.quality,
+                            stream.format,
+                            stream.isAdaptive,
+                            downloadSubtitles
+                        )
+                    }
+                )
+            }
+        }
+
+        state.error?.let { error ->
+            LaunchedEffect(error) {
+                snackbarHostState.showSnackbar(error.getMessage())
+            }
+        }
+
+        // Floating Personalized Notification
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 100.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            AnimatedVisibility(
+                visible = showPersonalizedNotify,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = GlassAlpha),
+                    shape = CircleShape,
+                    tonalElevation = 8.dp,
+                    shadowElevation = 12.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        width = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                    ),
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = stringResource(R.string.personalized_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.personalized_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Snackbar overlay
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategoryFeedPage(
+    feedState: CategoryFeedState,
+    homeState: HomeState,
+    isAllTab: Boolean,
+    downloadedIds: Set<String>,
+    favoriteIds: Set<String>,
+    savedVideoIds: Set<String>,
+    inlinePlayback: InlinePlaybackBinding?,
+    barsConnection: NestedScrollConnection,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onFavoriteClick: (VideoItem) -> Unit,
+    onNotInterestedClick: (VideoItem) -> Unit,
+    onShortNotInterestedClick: (VideoItem) -> Unit,
+    onBlockChannelClick: (VideoItem) -> Unit,
+    onDownloadClick: (VideoItem) -> Unit,
+    onAddToPlaylistClick: (VideoItem) -> Unit,
+    onVideoClick: (VideoItem) -> Unit,
+    onShortClick: (VideoItem) -> Unit,
+    onSeeAllShortsClick: () -> Unit,
+    onChannelClick: (String) -> Unit,
+    onNavigateToDownloads: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pullToRefreshState = rememberPullToRefreshState()
+    val haptic = LocalHapticFeedback.current
+
+    PullToRefreshBox(
+        isRefreshing = feedState.isRefreshing,
+        onRefresh = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            onRefresh()
+        },
+        state = pullToRefreshState,
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(barsConnection)
+    ) {
+        val videos = feedState.videos
+        val isLoading = feedState.isLoading
+
+        if (isLoading && videos.isEmpty()) {
+            VideoListSkeleton()
+        } else if (feedState.error != null && videos.isEmpty()) {
+            val isOfflineError = feedState.error is PlayTubeError.Network
+            val isNetworkError = feedState.error.isNetworkRelated
+
+            EmptyState(
+                icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
+                title = feedState.error.getTitle(),
+                description = if (isOfflineError) "Check your connection and try again, or watch your saved downloads." else feedState.error.getMessage(),
+                actionText = if (feedState.error.isRetryable) stringResource(R.string.retry) else null,
+                onActionClick = if (feedState.error.isRetryable) onRefresh else null,
+                secondaryActionText = if (isOfflineError) "Downloads" else null,
+                onSecondaryActionClick = if (isOfflineError) onNavigateToDownloads else null
+            )
+        } else if (!isLoading && videos.isEmpty()) {
+            EmptyState(
+                icon = Icons.Default.ErrorOutline,
+                title = stringResource(R.string.no_videos_found),
+                description = "Couldn't find any videos right now. Try refreshing later.",
+                actionText = stringResource(R.string.retry),
+                onActionClick = onRefresh
+            )
+        } else {
+            val firstShelfShorts = remember(homeState.shortsShelfVideos) {
+                homeState.shortsShelfVideos.take(4)
+            }
+            val secondShelfShorts = remember(homeState.shortsShelfVideos) {
+                homeState.shortsShelfVideos.drop(4).take(4)
+            }
+
+            val shortsSlots: Map<Int, @Composable () -> Unit> = remember(
+                isAllTab,
+                firstShelfShorts,
+                secondShelfShorts,
+                homeState.isShortsShelfLoading,
+                videos.size >= 10,
+                savedVideoIds,
+                onShortClick,
+                onSeeAllShortsClick,
+                onShortNotInterestedClick,
+                onAddToPlaylistClick,
+                onChannelClick,
+                onBlockChannelClick
+            ) {
+                if (!isAllTab) {
+                    emptyMap()
+                } else {
+                    buildMap {
+                        if (firstShelfShorts.isNotEmpty()) {
+                            put(2) {
+                                HomeShortsShelf(
+                                    shorts = firstShelfShorts,
+                                    savedVideoIds = savedVideoIds,
+                                    onShortClick = onShortClick,
+                                    onSeeAllClick = onSeeAllShortsClick,
+                                    onNotInterestedClick = onShortNotInterestedClick,
+                                    onAddToPlaylistClick = onAddToPlaylistClick,
+                                    onChannelClick = onChannelClick,
+                                    onBlockChannelClick = onBlockChannelClick
+                                )
+                            }
+                            if (secondShelfShorts.isNotEmpty() && videos.size >= 10) {
+                                put(10) {
+                                    HomeShortsShelf(
+                                        shorts = secondShelfShorts,
+                                        savedVideoIds = savedVideoIds,
+                                        onShortClick = onShortClick,
+                                        onSeeAllClick = onSeeAllShortsClick,
+                                        onNotInterestedClick = onShortNotInterestedClick,
+                                        onAddToPlaylistClick = onAddToPlaylistClick,
+                                        onChannelClick = onChannelClick,
+                                        onBlockChannelClick = onBlockChannelClick
+                                    )
+                                }
+                            }
+                        } else if (homeState.isShortsShelfLoading) {
+                            put(2) {
+                                HomeShortsShelfSkeleton()
+                            }
+                        }
+                    }
+                }
+            }
+
+            VideoList(
+                videos = videos,
+                downloadedIds = downloadedIds,
+                favoriteIds = favoriteIds,
+                savedVideoIds = savedVideoIds,
+                onVideoClick = onVideoClick,
+                onChannelClick = onChannelClick,
+                onFavoriteClick = onFavoriteClick,
+                onNotInterestedClick = onNotInterestedClick,
+                onBlockChannelClick = onBlockChannelClick,
+                onDownloadClick = onDownloadClick,
+                onAddToPlaylistClick = onAddToPlaylistClick,
+                onLoadMore = onLoadMore,
+                isLoadingMore = feedState.isLoadingMore,
+                header = {
+                    if (isAllTab) {
+                        ContinuePlayingSection(
+                            videos = homeState.continuePlayingVideos,
+                            onVideoClick = onVideoClick
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                },
+                interleavedSlots = shortsSlots,
+                inlinePlayback = inlinePlayback,
+                contentPadding = PaddingValues(
+                    top = 0.dp,
+                    bottom = 100.dp
+                )
+            )
+        }
+    }
 }
 
 @Composable
@@ -239,7 +725,6 @@ private fun ContinueWatchingCard(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Soft Gradient Vignette
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -299,391 +784,6 @@ private fun ContinueWatchingCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun CategoryChipsBar(
-    categories: List<String>,
-    selectedCategory: String,
-    onCategorySelected: (String) -> Unit
-) {
-    LazyRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        items(categories, key = { it }) { category ->
-            val isSelected = category == selectedCategory
-            val containerColor by animateColorAsState(
-                targetValue = if (isSelected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f)
-                },
-                animationSpec = tween(durationMillis = 200),
-                label = "flatCategoryBg"
-            )
-            val contentColor by animateColorAsState(
-                targetValue = if (isSelected) {
-                    MaterialTheme.colorScheme.onPrimary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                animationSpec = tween(durationMillis = 200),
-                label = "flatCategoryFg"
-            )
-
-            Surface(
-                onClick = { onCategorySelected(category) },
-                shape = RoundedCornerShape(2.dp),
-                color = containerColor,
-                contentColor = contentColor,
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
-                border = null,
-                modifier = Modifier.height(34.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 14.dp)
-                ) {
-                    Text(
-                        text = category,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HomeContent(
-    state: HomeState,
-    isRefreshing: Boolean,
-    downloadState: DownloadDialogState,
-    downloadedIds: Set<String>,
-    favoriteIds: Set<String>,
-    savedVideoIds: Set<String>,
-    inlinePlayback: InlinePlaybackBinding?,
-    snackbarMessage: kotlinx.coroutines.flow.SharedFlow<String>,
-    onRefresh: () -> Unit,
-    onLoadMore: () -> Unit,
-    onFavoriteClick: (VideoItem) -> Unit,
-    onNotInterestedClick: (VideoItem) -> Unit,
-    onShortNotInterestedClick: (VideoItem) -> Unit,
-    onBlockChannelClick: (VideoItem) -> Unit,
-    onDownloadClick: (VideoItem) -> Unit,
-    onDownloadConfirm: (VideoItem, com.arslandaim.playtube.domain.model.StreamBundle, String?, String?, String?, Boolean, Boolean) -> Unit,
-    onDismissDownload: () -> Unit,
-    onAddToPlaylistClick: (VideoItem) -> Unit,
-    onPersonalizedNotifyShown: () -> Unit,
-    onCategorySelected: (String) -> Unit,
-    onBarsVisibilityChange: (Boolean) -> Unit,
-    onVideoClick: (VideoItem) -> Unit,
-    onShortClick: (VideoItem) -> Unit,
-    onSeeAllShortsClick: () -> Unit,
-    onChannelClick: (String) -> Unit,
-    onNavigateToDownloads: () -> Unit // New parameter
-) {
-    val snackbarHostState = remember { SnackbarHostState() }
-
-    LaunchedEffect(Unit) {
-        snackbarMessage.collect { message ->
-            snackbarHostState.showSnackbar(message)
-        }
-    }
-
-    val connection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val delta = available.y
-                
-                // Bottom Bar Hiding Logic (Binary Toggle for global Bars)
-                if (delta < -15f) onBarsVisibilityChange(false)
-                if (delta > 15f) onBarsVisibilityChange(true)
-
-                return Offset.Zero
-            }
-        }
-    }
-
-    // Ensure Bars are initially visible
-    LaunchedEffect(Unit) {
-        onBarsVisibilityChange(true)
-    }
-
-    val pullToRefreshState = rememberPullToRefreshState()
-    val haptic = LocalHapticFeedback.current
-    val categories = remember { listOf("All", "Trending", "Music", "Gaming", "Tech", "News", "Learning") }
-
-    // Floating Notification State
-    var showPersonalizedNotify by remember { mutableStateOf(false) }
-    
-    LaunchedEffect(state.isPersonalized) {
-        if (state.isPersonalized) {
-            showPersonalizedNotify = true
-            kotlinx.coroutines.delay(4000)
-            showPersonalizedNotify = false
-            onPersonalizedNotifyShown()
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onRefresh()
-            },
-            state = pullToRefreshState,
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(connection)
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                CategoryChipsBar(
-                    categories = categories,
-                    selectedCategory = state.selectedCategory,
-                    onCategorySelected = { category ->
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onCategorySelected(category)
-                    }
-                )
-
-                AnimatedContent(
-                    targetState = state.selectedCategory,
-                    transitionSpec = {
-                        fadeIn(animationSpec = tween(250)) togetherWith fadeOut(animationSpec = tween(250))
-                    },
-                    label = "HomeCategoryTransition",
-                    modifier = Modifier.weight(1f)
-                ) { currentCategory ->
-                    val videos = if (currentCategory == state.selectedCategory) state.trendingVideos else emptyList()
-                    val isLoading = state.isTrendingLoading
-
-                    if (isLoading && videos.isEmpty()) {
-                        VideoListSkeleton()
-                    } else if (state.error != null && videos.isEmpty()) {
-                        val isOfflineError = state.error is PlayTubeError.Network
-                        val isNetworkError = state.error.isNetworkRelated
-                        
-                        EmptyState(
-                            icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
-                            title = state.error.getTitle(),
-                            description = if (isOfflineError) "Check your connection and try again, or watch your saved downloads." else state.error.getMessage(),
-                            actionText = if (state.error.isRetryable) stringResource(R.string.retry) else null,
-                            onActionClick = if (state.error.isRetryable) onRefresh else null,
-                            secondaryActionText = if (isOfflineError) "Downloads" else null,
-                            onSecondaryActionClick = if (isOfflineError) onNavigateToDownloads else null
-                        )
-                    } else if (!isLoading && videos.isEmpty() && state.error == null) {
-                        EmptyState(
-                            icon = Icons.Default.ErrorOutline,
-                            title = stringResource(R.string.no_videos_found),
-                            description = "Couldn't find any videos right now. Try refreshing later.",
-                            actionText = stringResource(R.string.retry),
-                            onActionClick = { onRefresh() }
-                        )
-                    } else {
-                        val isAllTab = currentCategory.equals("All", ignoreCase = true)
-                        val firstShelfShorts = remember(state.shortsShelfVideos) {
-                            state.shortsShelfVideos.take(4)
-                        }
-                        val secondShelfShorts = remember(state.shortsShelfVideos) {
-                            state.shortsShelfVideos.drop(4).take(4)
-                        }
-
-                        val shortsSlots: Map<Int, @Composable () -> Unit> = remember(
-                            isAllTab,
-                            firstShelfShorts,
-                            secondShelfShorts,
-                            state.isShortsShelfLoading,
-                            videos.size >= 10,
-                            savedVideoIds,
-                            onShortClick,
-                            onSeeAllShortsClick,
-                            onShortNotInterestedClick,
-                            onAddToPlaylistClick,
-                            onChannelClick,
-                            onBlockChannelClick
-                        ) {
-                            if (!isAllTab) {
-                                emptyMap()
-                            } else {
-                                buildMap {
-                                    if (firstShelfShorts.isNotEmpty()) {
-                                        put(2) {
-                                            HomeShortsShelf(
-                                                shorts = firstShelfShorts,
-                                                savedVideoIds = savedVideoIds,
-                                                onShortClick = onShortClick,
-                                                onSeeAllClick = onSeeAllShortsClick,
-                                                onNotInterestedClick = onShortNotInterestedClick,
-                                                onAddToPlaylistClick = onAddToPlaylistClick,
-                                                onChannelClick = onChannelClick,
-                                                onBlockChannelClick = onBlockChannelClick
-                                            )
-                                        }
-                                        if (secondShelfShorts.isNotEmpty() && videos.size >= 10) {
-                                            put(10) {
-                                                HomeShortsShelf(
-                                                    shorts = secondShelfShorts,
-                                                    savedVideoIds = savedVideoIds,
-                                                    onShortClick = onShortClick,
-                                                    onSeeAllClick = onSeeAllShortsClick,
-                                                    onNotInterestedClick = onShortNotInterestedClick,
-                                                    onAddToPlaylistClick = onAddToPlaylistClick,
-                                                    onChannelClick = onChannelClick,
-                                                    onBlockChannelClick = onBlockChannelClick
-                                                )
-                                            }
-                                        }
-                                    } else if (state.isShortsShelfLoading) {
-                                        put(2) {
-                                            HomeShortsShelfSkeleton()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        VideoList(
-                            videos = videos,
-                            downloadedIds = downloadedIds,
-                            favoriteIds = favoriteIds,
-                            savedVideoIds = savedVideoIds,
-                            onVideoClick = onVideoClick,
-                            onChannelClick = onChannelClick,
-                            onFavoriteClick = onFavoriteClick,
-                            onNotInterestedClick = onNotInterestedClick,
-                            onBlockChannelClick = onBlockChannelClick,
-                            onDownloadClick = onDownloadClick,
-                            onAddToPlaylistClick = onAddToPlaylistClick,
-                            onLoadMore = onLoadMore,
-                            isLoadingMore = state.isLoadingMore,
-                            header = {
-                                ContinuePlayingSection(
-                                    videos = state.continuePlayingVideos,
-                                    onVideoClick = onVideoClick
-                                )
-                            },
-                            interleavedSlots = shortsSlots,
-                            inlinePlayback = inlinePlayback,
-                            contentPadding = PaddingValues(
-                                top = 0.dp,
-                                bottom = 100.dp
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        // Quick Action Dialogs
-        when (val downloadDialogState = downloadState) {
-            DownloadDialogState.Idle -> {}
-            is DownloadDialogState.Loading -> {
-                AlertDialog(
-                    onDismissRequest = { onDismissDownload() },
-                    confirmButton = {},
-                    title = { Text(stringResource(R.string.loading)) },
-                    text = {
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    }
-                )
-            }
-            is DownloadDialogState.ShowDialog -> {
-                DownloadSelectionSheet(
-                    videoStreams = downloadDialogState.bundle.videoStreams,
-                    audioStreams = downloadDialogState.bundle.audioStreams,
-                    subtitles = downloadDialogState.bundle.subtitles,
-                    onDismiss = { onDismissDownload() },
-                    onDownload = { stream, downloadSubtitles ->
-                        onDownloadConfirm(
-                            downloadDialogState.video,
-                            downloadDialogState.bundle,
-                            stream.url,
-                            stream.quality,
-                            stream.format,
-                            stream.isAdaptive,
-                            downloadSubtitles
-                        )
-                    }
-                )
-            }
-        }
-
-        state.error?.let { error ->
-            LaunchedEffect(error) {
-                snackbarHostState.showSnackbar(error.getMessage())
-            }
-        }
-
-        // Floating Personalized Notification
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = 100.dp), // Float above bottom bar
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            AnimatedVisibility(
-                visible = showPersonalizedNotify,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = GlassAlpha),
-                    shape = CircleShape,
-                    tonalElevation = 8.dp,
-                    shadowElevation = 12.dp,
-                    border = androidx.compose.foundation.BorderStroke(
-                        width = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                    ),
-                    modifier = Modifier.padding(horizontal = 24.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = stringResource(R.string.personalized_title),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.personalized_desc),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Snackbar overlay
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp)
         )
     }
 }
