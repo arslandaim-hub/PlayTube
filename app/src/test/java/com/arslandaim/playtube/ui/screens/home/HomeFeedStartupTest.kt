@@ -119,6 +119,7 @@ class HomeFeedStartupTest {
             BlacklistEntity("blocked_1", BlacklistType.VIDEO)
         )
         every { preferencesManager.isBlockAiContentEnabled } returns flowOf(false)
+        every { preferencesManager.isHideHomeShortsEnabled } returns flowOf(false)
         coEvery { shortsRepository.loadHomeShortsShelf(any()) } returns listOf(video("sh_1", isShort = true))
 
         val preloader = HomeFeedPreloader(
@@ -159,6 +160,7 @@ class HomeFeedStartupTest {
         val preferencesManager = mockk<PreferencesManager>(relaxed = true)
         every { preferencesManager.isInlinePlaybackEnabled } returns flowOf(false)
         every { preferencesManager.isBlockAiContentEnabled } returns flowOf(false)
+        every { preferencesManager.isHideHomeShortsEnabled } returns flowOf(false)
 
         val homeFeedPreloader = mockk<HomeFeedPreloader>()
         coEvery { homeFeedPreloader.consumeOrFetchHomeFeed(forceRefresh = false) } coAnswers {
@@ -229,6 +231,7 @@ class HomeFeedStartupTest {
         val preferencesManager = mockk<PreferencesManager>(relaxed = true)
         every { preferencesManager.isInlinePlaybackEnabled } returns flowOf(false)
         every { preferencesManager.isBlockAiContentEnabled } returns flowOf(false)
+        every { preferencesManager.isHideHomeShortsEnabled } returns flowOf(false)
 
         val homeFeedPreloader = mockk<HomeFeedPreloader>(relaxed = true)
         val networkUtils = mockk<NetworkUtils>()
@@ -281,6 +284,7 @@ class HomeFeedStartupTest {
         val preferencesManager = mockk<PreferencesManager>(relaxed = true)
         every { preferencesManager.isInlinePlaybackEnabled } returns flowOf(false)
         every { preferencesManager.isBlockAiContentEnabled } returns flowOf(false)
+        every { preferencesManager.isHideHomeShortsEnabled } returns flowOf(false)
 
         val homeFeedPreloader = mockk<HomeFeedPreloader>()
         coEvery { homeFeedPreloader.consumeOrFetchHomeFeed(forceRefresh = false) } returns PreloadedHomeFeed(
@@ -328,5 +332,115 @@ class HomeFeedStartupTest {
         assertEquals(listOf("all_2"), returnedAllState.trendingVideos.map { it.id })
         // Switching back to All uses sessionCategoryFeeds — no second network fetch
         coVerify(exactly = 1) { homeFeedPreloader.consumeOrFetchHomeFeed(any()) }
+    }
+
+    @Test
+    fun `HomeFeedPreloader skips Shorts shelf preload when hideHomeShorts is enabled and fetches once disabled`() = runBlocking {
+        val newPipeInitializer = mockk<NewPipeInitializer>(relaxed = true)
+        val getRecommendationsUseCase = mockk<GetRecommendationsUseCase>()
+        val getTrendingVideosUseCase = mockk<GetTrendingVideosUseCase>()
+        val shortsRepository = mockk<ShortsRepository>()
+        val libraryRepository = mockk<LibraryRepository>()
+        val preferencesManager = mockk<PreferencesManager>()
+        val hideShortsFlow = MutableStateFlow(true)
+
+        coEvery { getRecommendationsUseCase(any()) } returns Result.success(listOf(video("rec_1")))
+        coEvery { getTrendingVideosUseCase() } returns Result.success(PaginatedList(emptyList(), null))
+        coEvery { libraryRepository.getBlacklistStatic() } returns emptyList()
+        every { preferencesManager.isBlockAiContentEnabled } returns flowOf(false)
+        every { preferencesManager.isHideHomeShortsEnabled } returns hideShortsFlow
+        coEvery { shortsRepository.loadHomeShortsShelf(any()) } returns listOf(video("sh_1", isShort = true))
+
+        val preloader = HomeFeedPreloader(
+            newPipeInitializer = newPipeInitializer,
+            getRecommendationsUseCase = getRecommendationsUseCase,
+            getTrendingVideosUseCase = getTrendingVideosUseCase,
+            shortsRepository = shortsRepository,
+            libraryRepository = libraryRepository,
+            preferencesManager = preferencesManager
+        )
+
+        preloader.startPreload(this)
+        preloader.consumeOrFetchHomeFeed(forceRefresh = false)
+        // Cold-start preload must not fetch Shorts while hidden
+        coVerify(exactly = 0) { shortsRepository.loadHomeShortsShelf(any()) }
+
+        // User turns off "Hide Shorts from Home" later in the session -> consumeOrFetchShortsShelf fetches fresh
+        hideShortsFlow.value = false
+        val shorts = preloader.consumeOrFetchShortsShelf(forceRefresh = false)
+        assertEquals(listOf("sh_1"), shorts.map { it.id })
+        coVerify(exactly = 1) { shortsRepository.loadHomeShortsShelf(any()) }
+    }
+
+    @Test
+    fun `HomeViewModel hides Home Shorts shelf when enabled, skips refresh fetch, and reacts live to toggles`() = runBlocking {
+        val freshVideos = listOf(video("all_1"), video("all_2"))
+        val shelfShorts = listOf(video("sh_1", isShort = true), video("sh_2", isShort = true))
+        val hideShortsFlow = MutableStateFlow(true)
+
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        every { libraryRepository.getHistory() } returns flowOf(emptyList())
+
+        val preferencesManager = mockk<PreferencesManager>(relaxed = true)
+        every { preferencesManager.isInlinePlaybackEnabled } returns flowOf(false)
+        every { preferencesManager.isBlockAiContentEnabled } returns flowOf(false)
+        every { preferencesManager.isHideHomeShortsEnabled } returns hideShortsFlow
+
+        val homeFeedPreloader = mockk<HomeFeedPreloader>()
+        coEvery { homeFeedPreloader.consumeOrFetchHomeFeed(any()) } returns PreloadedHomeFeed(
+            videos = freshVideos,
+            nextTrendingPage = null,
+            hasRecommendations = true
+        )
+        coEvery { homeFeedPreloader.consumeOrFetchShortsShelf(any(), any()) } returns shelfShorts
+
+        val networkUtils = mockk<NetworkUtils>()
+        every { networkUtils.isNetworkAvailable() } returns true
+
+        val inlineManager = mockk<InlineFeedPlayerManager>(relaxed = true)
+        every { inlineManager.isForegroundEligible } returns MutableStateFlow(true)
+        val miniPlayerManager = mockk<MiniPlayerManager>(relaxed = true)
+        every { miniPlayerManager.visibilityState } returns MutableStateFlow(MiniPlayerVisibility.Hidden)
+
+        val viewModel = HomeViewModel(
+            libraryRepository = libraryRepository,
+            searchRepository = mockk(relaxed = true),
+            shortsRepository = mockk(relaxed = true),
+            preferencesManager = preferencesManager,
+            toggleFavoriteUseCase = mockk(relaxed = true),
+            getVideoStreamsUseCase = mockk(relaxed = true),
+            downloadVideoUseCase = mockk(relaxed = true),
+            videoRepository = mockk(relaxed = true),
+            getRecommendationsUseCase = mockk(relaxed = true),
+            markNotInterestedUseCase = mockk(relaxed = true),
+            getTrendingVideosUseCase = mockk(relaxed = true),
+            playbackPrefetcher = mockk<PlaybackPrefetcher>(relaxed = true),
+            homeFeedPreloader = homeFeedPreloader,
+            networkUtils = networkUtils,
+            inlineFeedPlayerManager = inlineManager,
+            miniPlayerManager = miniPlayerManager
+        )
+
+        val hiddenState = viewModel.uiState.first { !it.isTrendingLoading }
+        assertTrue(hiddenState.hideHomeShorts)
+        assertTrue(hiddenState.shortsShelfVideos.isEmpty())
+        assertFalse(hiddenState.isShortsShelfLoading)
+        coVerify(exactly = 0) { homeFeedPreloader.consumeOrFetchShortsShelf(any(), any()) }
+
+        // Pull-to-refresh on All tab should also skip Shorts while hidden
+        viewModel.refresh("All")
+        coVerify(exactly = 0) { homeFeedPreloader.consumeOrFetchShortsShelf(any(), any()) }
+
+        // Disabling the toggle immediately loads Shorts into the Home state
+        hideShortsFlow.value = false
+        val restoredState = viewModel.uiState.first { !it.hideHomeShorts && it.shortsShelfVideos.isNotEmpty() }
+        assertEquals(listOf("sh_1", "sh_2"), restoredState.shortsShelfVideos.map { it.id })
+        coVerify(exactly = 1) { homeFeedPreloader.consumeOrFetchShortsShelf(any(), any()) }
+
+        // Re-enabling the toggle immediately clears Shorts from the Home state
+        hideShortsFlow.value = true
+        val reHiddenState = viewModel.uiState.first { it.hideHomeShorts }
+        assertTrue(reHiddenState.shortsShelfVideos.isEmpty())
+        assertFalse(reHiddenState.isShortsShelfLoading)
     }
 }

@@ -55,6 +55,7 @@
     <string name="toggle_subtitles">Toggle Subtitles</string>
     <string name="settings">Settings</string>
     <string name="waiting_for_connection">Waiting for connection...</string>
+    <string name="reconnecting">Reconnecting...</string>
 
     <!-- Library -->
     <string name="library">Library</string>
@@ -308,6 +309,8 @@
     <string name="hide_like_counts_desc">Hide like counts on videos and comments</string>
     <string name="hide_comments">Hide Comments</string>
     <string name="hide_comments_desc">Hide the comments section on video player and Shorts</string>
+    <string name="hide_home_shorts">Hide Shorts from Home</string>
+    <string name="hide_home_shorts_desc">Remove Shorts shelves from the Home feed to reduce distractions</string>
 
     <!-- Search Type Filters (Issue #33) -->
     <string name="filter_type_all">All</string>

@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.ViewStream
@@ -159,12 +161,14 @@ fun UnifiedMetadataHub(
     likeCount: Long = -1L,
     isSaved: Boolean,
     isDownloaded: Boolean,
+    repeatMode: RepeatMode = RepeatMode.OFF,
     comments: List<CommentItem>,
     commentCount: Int?,
     onToggleSubscription: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSaveClick: () -> Unit,
     onDownloadClick: () -> Unit,
+    onRepeatClick: () -> Unit = {},
     onShareClick: () -> Unit,
     onChannelClick: (String) -> Unit,
     onDescriptionClick: () -> Unit = {},
@@ -200,15 +204,17 @@ fun UnifiedMetadataHub(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 3. 4-Action Pill Bar (Like, Save, Download, Share)
+        // 3. Action Pill Bar (Like, Save, Download, Repeat, Share)
         PlayerActionRow(
             isFavorite = isFavorite,
             likeCount = likeCount,
             isSaved = isSaved,
             isDownloaded = isDownloaded,
+            repeatMode = repeatMode,
             onToggleFavorite = onToggleFavorite,
             onSaveClick = onSaveClick,
             onDownloadClick = onDownloadClick,
+            onRepeatClick = onRepeatClick,
             onShareClick = onShareClick
         )
 
@@ -467,14 +473,21 @@ fun PlayerActionRow(
     likeCount: Long = -1L,
     isSaved: Boolean,
     isDownloaded: Boolean,
+    repeatMode: RepeatMode = RepeatMode.OFF,
     onToggleFavorite: () -> Unit,
     onSaveClick: () -> Unit,
     onDownloadClick: () -> Unit,
+    onRepeatClick: () -> Unit = {},
     onShareClick: () -> Unit
 ) {
     val hideLikes = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideLikeCounts
     val defaultLikeText = if (isFavorite) stringResource(R.string.liked) else stringResource(R.string.like)
     val likeLabel = if (!hideLikes && likeCount > 0L) VideoUtils.formatNumber(likeCount) else defaultLikeText
+    val repeatLabel = when (repeatMode) {
+        RepeatMode.OFF -> stringResource(R.string.repeat_off)
+        RepeatMode.REPEAT_ONE -> stringResource(R.string.repeat_one)
+        RepeatMode.PLAY_NEXT -> stringResource(R.string.repeat_play_next)
+    }
 
     Row(
         modifier = Modifier
@@ -502,6 +515,13 @@ fun PlayerActionRow(
             label = if (isDownloaded) stringResource(R.string.downloaded) else stringResource(R.string.download),
             active = isDownloaded,
             onClick = onDownloadClick
+        )
+
+        PlayerActionPill(
+            icon = if (repeatMode == RepeatMode.REPEAT_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+            label = repeatLabel,
+            active = repeatMode != RepeatMode.OFF,
+            onClick = onRepeatClick
         )
 
         PlayerActionPill(

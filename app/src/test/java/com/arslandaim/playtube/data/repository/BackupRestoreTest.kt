@@ -47,6 +47,7 @@ class BackupRestoreTest {
                 isHideLikeCountsEnabled = true,
                 isHideSubscriberCountsEnabled = true,
                 isHideCommentsEnabled = true,
+                isHideHomeShortsEnabled = true,
                 isSubscriptionNotificationsEnabled = false,
                 subscriptionCheckIntervalMinutes = 60
             )
@@ -70,6 +71,7 @@ class BackupRestoreTest {
         assertEquals(true, deserialized.preferences?.isHideLikeCountsEnabled)
         assertEquals(true, deserialized.preferences?.isHideSubscriberCountsEnabled)
         assertEquals(true, deserialized.preferences?.isHideCommentsEnabled)
+        assertEquals(true, deserialized.preferences?.isHideHomeShortsEnabled)
         assertEquals(false, deserialized.preferences?.isSubscriptionNotificationsEnabled)
         assertEquals(60, deserialized.preferences?.subscriptionCheckIntervalMinutes)
     }
@@ -100,6 +102,7 @@ class BackupRestoreTest {
         assertNotNull(parsed.localPlaylists) // Defaulted to emptyList or null
         assertNotNull(parsed.localPlaylistVideos)
         assertEquals(true, parsed.preferences?.isHistoryEnabled)
+        assertNull(parsed.preferences?.isHideHomeShortsEnabled)
         assertNull(parsed.preferences?.isSubscriptionNotificationsEnabled)
         assertNull(parsed.preferences?.subscriptionCheckIntervalMinutes)
     }

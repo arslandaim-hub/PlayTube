@@ -55,6 +55,7 @@
     <string name="toggle_subtitles">Przełącz napisy</string>
     <string name="settings">Ustawienia</string>
     <string name="waiting_for_connection">Oczekiwanie na połączenie...</string>
+    <string name="reconnecting">Ponowne łączenie...</string>
 
     <!-- Library -->
     <string name="library">Biblioteka</string>
@@ -305,6 +306,8 @@
     <string name="hide_like_counts_desc">Ukryj liczbę polubień pod filmami i komentarzami</string>
     <string name="hide_comments">Ukryj komentarze</string>
     <string name="hide_comments_desc">Ukryj sekcję komentarzy w odtwarzaczu i Shorts</string>
+    <string name="hide_home_shorts">Ukryj Shorts na stronie głównej</string>
+    <string name="hide_home_shorts_desc">Usuń sekcje Shorts ze strony głównej, aby ograniczyć rozpraszacze</string>
 
     <!-- Search Type Filters -->
     <string name="filter_type_all">Wszystkie</string>

@@ -6,8 +6,10 @@
 package com.arslandaim.playtube.ui.components
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
@@ -169,6 +171,159 @@ fun VideoListSkeleton() {
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
+        items(5) {
+            VideoCardSkeleton(transition)
+        }
+    }
+}
+
+@Composable
+fun ActionTabsSkeleton(
+    modifier: Modifier = Modifier,
+    transition: InfiniteTransition? = null
+) {
+    val actualTransition = transition ?: rememberSyncShimmerTransition()
+    val tabWidths = listOf(44.dp, 38.dp, 46.dp, 32.dp, 68.dp, 40.dp)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            tabWidths.forEachIndexed { index, width ->
+                Box(
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 8.dp, bottom = 11.5.dp)
+                            .height(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(width)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .shimmerEffect(actualTransition)
+                        )
+                    }
+                    if (index == 0) {
+                        Box(
+                            modifier = Modifier
+                                .width(width)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .shimmerEffect(actualTransition)
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+        )
+    }
+}
+
+@Composable
+fun ContinuePlayingSkeleton(
+    modifier: Modifier = Modifier,
+    transition: InfiniteTransition? = null
+) {
+    val actualTransition = transition ?: rememberSyncShimmerTransition()
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp)
+    ) {
+        // Section title placeholder ("Continue Playing")
+        Box(
+            modifier = Modifier
+                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                .width(140.dp)
+                .height(18.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .shimmerEffect(actualTransition)
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            userScrollEnabled = false
+        ) {
+            items(3) {
+                Column(modifier = Modifier.width(200.dp)) {
+                    // Thumbnail placeholder (matches ContinueWatchingCard 200x112dp, 14dp corners)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(112.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .shimmerEffect(actualTransition)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    // 2-line title placeholder
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .shimmerEffect(actualTransition)
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.65f)
+                            .height(13.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .shimmerEffect(actualTransition)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    // Uploader name placeholder
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.45f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .shimmerEffect(actualTransition)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HomeFeedSkeleton(
+    modifier: Modifier = Modifier,
+    showContinuePlaying: Boolean = true
+) {
+    val transition = rememberSyncShimmerTransition()
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 100.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
+    ) {
+        if (showContinuePlaying) {
+            item(key = "continue_playing_skeleton") {
+                ContinuePlayingSkeleton(transition = transition)
+            }
+        } else {
+            item(key = "category_top_spacer") {
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
         items(5) {
             VideoCardSkeleton(transition)
         }

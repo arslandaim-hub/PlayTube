@@ -56,6 +56,7 @@
     <string name="toggle_subtitles">Alternar subtítulos</string>
     <string name="settings">Ajustes</string>
     <string name="waiting_for_connection">Esperando conexión...</string>
+    <string name="reconnecting">Reconectando...</string>
 
     <!-- Library -->
     <string name="library">Biblioteca</string>
@@ -306,6 +307,8 @@
     <string name="hide_like_counts_desc">Ocultar el conteo de «Me gusta» en videos y comentarios</string>
     <string name="hide_comments">Ocultar comentarios</string>
     <string name="hide_comments_desc">Ocultar la sección de comentarios en el reproductor y Shorts</string>
+    <string name="hide_home_shorts">Ocultar Shorts del inicio</string>
+    <string name="hide_home_shorts_desc">Eliminar las secciones de Shorts de la pantalla de inicio para reducir distracciones</string>
 
     <!-- Search Type Filters -->
     <string name="filter_type_all">Todo</string>

@@ -57,6 +57,8 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
     open val isHideLikeCountsEnabled: Flow<Boolean> = safeData.map { it[HIDE_LIKE_COUNTS] ?: false }
     open val isHideSubscriberCountsEnabled: Flow<Boolean> = safeData.map { it[HIDE_SUBSCRIBER_COUNTS] ?: false }
     open val isHideCommentsEnabled: Flow<Boolean> = safeData.map { it[HIDE_COMMENTS] ?: false }
+    open val isHideHomeShortsEnabled: Flow<Boolean> =
+        safeData.map { it[HIDE_HOME_SHORTS] ?: false }.distinctUntilChanged()
     open val appThemeColor: Flow<String> = safeData.map { it[APP_THEME_COLOR] ?: "RED" }
     open val appThemeMode: Flow<String> = safeData.map { it[APP_THEME_MODE] ?: "SYSTEM" }
     open val isRecommendationsPaused: Flow<Boolean> = safeData.map { it[RECOMMENDATIONS_PAUSED] ?: false }
@@ -302,6 +304,12 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         }
     }
 
+    suspend fun setHideHomeShortsEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[HIDE_HOME_SHORTS] = enabled
+        }
+    }
+
     companion object {
         val HISTORY_ENABLED = booleanPreferencesKey("history_enabled")
         val SEARCH_HISTORY_PAUSED = booleanPreferencesKey("search_history_paused")
@@ -322,6 +330,7 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         val HIDE_LIKE_COUNTS = booleanPreferencesKey("hide_like_counts")
         val HIDE_SUBSCRIBER_COUNTS = booleanPreferencesKey("hide_subscriber_counts")
         val HIDE_COMMENTS = booleanPreferencesKey("hide_comments")
+        val HIDE_HOME_SHORTS = booleanPreferencesKey("hide_home_shorts")
         val APP_THEME_COLOR = stringPreferencesKey("app_theme_color")
         val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
         val RECOMMENDATIONS_PAUSED = booleanPreferencesKey("recommendations_paused")

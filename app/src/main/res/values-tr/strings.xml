@@ -71,6 +71,7 @@
     <string name="toggle_subtitles">Altyazıları Aç/Kapat</string>
     <string name="settings">Ayarlar</string>
     <string name="waiting_for_connection">Bağlantı bekleniyor...</string>
+    <string name="reconnecting">Yeniden bağlanıyor...</string>
 
     <!-- Library -->
     <string name="library">Kitaplık</string>
@@ -307,6 +308,8 @@
     <string name="hide_like_counts_desc">Videolarda ve yorumlarda beğeni sayılarını gizle</string>
     <string name="hide_comments">Yorumları Gizle</string>
     <string name="hide_comments_desc">Video oynatıcıda ve Shorts ekranında yorumları gizle</string>
+    <string name="hide_home_shorts">Ana Sayfada Shorts\'u Gizle</string>
+    <string name="hide_home_shorts_desc">Dikkat dağınıklığını azaltmak için ana akıştan Shorts raflarını kaldır</string>
 
     <!-- Search Type Filters -->
     <string name="filter_type_all">Tümü</string>

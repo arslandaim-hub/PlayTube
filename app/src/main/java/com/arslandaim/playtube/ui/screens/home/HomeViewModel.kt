@@ -69,8 +69,9 @@ class HomeViewModel @Inject constructor(
 
     val uiState: StateFlow<HomeState> = combine(
         _internalState,
-        libraryRepository.getHistory()
-    ) { state, history ->
+        libraryRepository.getHistory(),
+        preferencesManager.isHideHomeShortsEnabled
+    ) { state, history, hideHomeShorts ->
         val continuePlaying = getContinuePlaying(history)
         if (continuePlaying.isNotEmpty()) {
             playbackPrefetcher.prefetchViewport(continuePlaying.map { it.id })
@@ -81,7 +82,10 @@ class HomeViewModel @Inject constructor(
         state.copy(
             trendingVideos = state.trendingVideos.applyHistory(history),
             continuePlayingVideos = continuePlaying,
-            categoryFeeds = updatedCategoryFeeds
+            categoryFeeds = updatedCategoryFeeds,
+            hideHomeShorts = hideHomeShorts,
+            shortsShelfVideos = if (hideHomeShorts) emptyList() else state.shortsShelfVideos,
+            isShortsShelfLoading = if (hideHomeShorts) false else state.isShortsShelfLoading
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeState())
 
@@ -164,7 +168,27 @@ class HomeViewModel @Inject constructor(
         // Fresh-first startup: keep shimmer loading skeleton visible until the preloaded fresh
         // Home feed & Shorts shelf arrive (no stale cross-session Room cache flash when online).
         loadTrending()
-        loadHomeShortsShelf()
+        observeHomeShortsPreference()
+    }
+
+    private fun observeHomeShortsPreference() {
+        viewModelScope.launch {
+            preferencesManager.isHideHomeShortsEnabled
+                .distinctUntilChanged()
+                .collect { hideHomeShorts ->
+                    if (hideHomeShorts) {
+                        shortsShelfJob?.cancel()
+                        _internalState.update {
+                            it.copy(
+                                shortsShelfVideos = emptyList(),
+                                isShortsShelfLoading = false
+                            )
+                        }
+                    } else if (_internalState.value.shortsShelfVideos.isEmpty()) {
+                        loadHomeShortsShelf()
+                    }
+                }
+        }
     }
 
     private suspend fun loadOfflineCachedFeed(cacheKey: String): List<VideoItem> {
@@ -180,6 +204,15 @@ class HomeViewModel @Inject constructor(
     }
 
     private suspend fun fetchHomeShortsShelf(forceRefresh: Boolean = false) {
+        if (preferencesManager.isHideHomeShortsEnabled.first()) {
+            _internalState.update {
+                it.copy(
+                    shortsShelfVideos = emptyList(),
+                    isShortsShelfLoading = false
+                )
+            }
+            return
+        }
         val hadExisting = _internalState.value.shortsShelfVideos.isNotEmpty()
         if (!hadExisting) {
             _internalState.update { it.copy(isShortsShelfLoading = true) }
@@ -268,9 +301,13 @@ class HomeViewModel @Inject constructor(
                 when {
                     category.equals("All", ignoreCase = true) -> coroutineScope {
                         val trendingDeferred = async { fetchTrending(isRefresh = true) }
-                        val shortsDeferred = async { fetchHomeShortsShelf(forceRefresh = true) }
+                        val shortsDeferred = if (!preferencesManager.isHideHomeShortsEnabled.first()) {
+                            async { fetchHomeShortsShelf(forceRefresh = true) }
+                        } else {
+                            null
+                        }
                         trendingDeferred.await()
-                        shortsDeferred.await()
+                        shortsDeferred?.await()
                     }
                     category.equals("Trending", ignoreCase = true) -> fetchPureTrending()
                     else -> fetchCategoryVideos(category)
@@ -927,6 +964,7 @@ data class HomeState(
     val trendingVideos: List<VideoItem> = emptyList(),
     val shortsShelfVideos: List<VideoItem> = emptyList(),
     val isShortsShelfLoading: Boolean = false,
+    val hideHomeShorts: Boolean = false,
     val continuePlayingVideos: List<VideoItem> = emptyList(),
     val nextTrendingPage: org.schabi.newpipe.extractor.Page? = null,
     val isTrendingLoading: Boolean = true,

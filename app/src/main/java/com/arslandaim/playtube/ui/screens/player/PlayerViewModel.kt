@@ -1100,7 +1100,9 @@ class PlayerViewModel @Inject constructor(
         recoveryAttempts++
         val previousQuality = _currentQuality.value
         _isRecovering.value = true
-        _playbackConnectionState.value = PlaybackConnectionState.RECONNECTING
+        if (isStalledDueToNetwork) {
+            _playbackConnectionState.value = PlaybackConnectionState.RECONNECTING
+        }
         viewModelScope.launch {
             if (trySwitchToCompletedDownload(lastFailedPosition)) {
                 return@launch
@@ -1108,21 +1110,40 @@ class PlayerViewModel @Inject constructor(
 
             getVideoStreamsUseCase(videoId, forceRefresh = true).onSuccess { bundle ->
                 if (currentVideoId != videoId) return@onSuccess
-                currentBundle = bundle
-                _uiState.value = PlayerUiState.Success(bundle.title, bundle.uploaderName, bundle)
-                syncAudioTrack(bundle)
+                val existingSuccess = _uiState.value as? PlayerUiState.Success
+                val mergedBundle = if (existingSuccess != null) {
+                    existingSuccess.bundle.copy(
+                        videoStreams = bundle.videoStreams,
+                        audioStreams = bundle.audioStreams,
+                        dashVideoStreams = bundle.dashVideoStreams,
+                        bestAudioStreamUrl = bundle.bestAudioStreamUrl,
+                        lowBitrateAudioStreamUrl = bundle.lowBitrateAudioStreamUrl,
+                        subtitles = bundle.subtitles,
+                        clientUserAgent = bundle.clientUserAgent,
+                        extractedAt = bundle.extractedAt
+                    )
+                } else {
+                    bundle
+                }
+                currentBundle = mergedBundle
+                _uiState.value = if (existingSuccess != null) {
+                    existingSuccess.copy(bundle = mergedBundle)
+                } else {
+                    PlayerUiState.Success(bundle.title, bundle.uploaderName, mergedBundle)
+                }
+                syncAudioTrack(mergedBundle)
                 
                 val preferred = preferredQuality.value
-                val primaryStream = selectBestMatchingQuality(bundle.videoStreams, preferred)
-                val stream = if (recoveryAttempts > 1 && previousQuality != null && bundle.videoStreams.size > 1) {
-                    bundle.videoStreams.firstOrNull { it.quality != previousQuality } ?: primaryStream
+                val primaryStream = selectBestMatchingQuality(mergedBundle.videoStreams, preferred)
+                val stream = if (recoveryAttempts > 1 && previousQuality != null && mergedBundle.videoStreams.size > 1) {
+                    mergedBundle.videoStreams.firstOrNull { it.quality != previousQuality } ?: primaryStream
                 } else {
                     primaryStream
                 }
 
                 if (stream != null) {
                     // Seamless Hot-Swap Recovery at the exact interrupted position
-                    playbackManager.hotSwapSource(videoId, bundle, stream, lastFailedPosition)
+                    playbackManager.hotSwapSource(videoId, mergedBundle, stream, lastFailedPosition)
                     _currentQuality.value = stream.quality
                     isStalledDueToNetwork = false
                     wasPlayingBeforeNetworkLoss = false
@@ -1139,7 +1160,7 @@ class PlayerViewModel @Inject constructor(
                 }
 
                 launch {
-                    val activeBundle = resolveInitialSubtitles(videoId, bundle)
+                    val activeBundle = resolveInitialSubtitles(videoId, mergedBundle)
                     if (currentVideoId == videoId) {
                         currentBundle = activeBundle
                     }

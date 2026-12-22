@@ -348,4 +348,162 @@ class PlayerOfflineRecoveryTest {
         isPlayingFlow.value = true
         assertEquals(PlaybackConnectionState.CONNECTED, viewModel.playbackConnectionState.value)
     }
+
+    @Test
+    fun `online 403 stream recovery preserves existing related videos and stays in CONNECTED state`() = runBlocking {
+        val connectivityObserver = object : ConnectivityObserver {
+            override fun observe() = MutableStateFlow(ConnectivityObserver.Status.Available)
+            override fun isConnectedNow(): Boolean = true
+        }
+
+        val initialRelated = listOf(
+            sampleVideo.copy(id = "rel_1", title = "Original Related 1"),
+            sampleVideo.copy(id = "rel_2", title = "Original Related 2")
+        )
+        val refreshedRelated = listOf(
+            sampleVideo.copy(id = "rel_new", title = "Unexpected New Related")
+        )
+        val refreshedStream = sampleStream.copy(url = "https://rr2.googlevideo.com/v720_fresh")
+
+        val initialBundle = sampleBundle.copy(relatedVideos = initialRelated)
+        val refreshedBundle = sampleBundle.copy(
+            videoStreams = listOf(refreshedStream),
+            relatedVideos = refreshedRelated
+        )
+
+        val playbackErrorFlow = MutableSharedFlow<PlaybackException>(extraBufferCapacity = 4)
+        val recoveryRequiredFlow = MutableSharedFlow<Long>(extraBufferCapacity = 4)
+        val isPlayingFlow = MutableStateFlow(false)
+        val player = mockk<ExoPlayer>(relaxed = true)
+        every { player.currentPosition } returns 42_000L
+        every { player.playWhenReady } returns true
+        every { player.playbackState } returns Player.STATE_IDLE
+        every { player.mediaItemCount } returns 1
+
+        val playbackManager = mockk<PlaybackManager>(relaxed = true)
+        every { playbackManager.player } returns player
+        every { playbackManager.playbackError } returns playbackErrorFlow
+        every { playbackManager.recoveryRequired } returns recoveryRequiredFlow
+        every { playbackManager.isPlaying } returns isPlayingFlow
+        every { playbackManager.isBuffering } returns MutableStateFlow(false)
+        every { playbackManager.renderedVideoId } returns MutableStateFlow(sampleVideo.id)
+        every { playbackManager.currentPosition } returns MutableStateFlow(42_000L)
+        every { playbackManager.duration } returns MutableStateFlow(600_000L)
+        every { playbackManager.bufferedPosition } returns MutableStateFlow(42_000L)
+        every { playbackManager.playbackStats } returns MutableStateFlow(PlaybackStats())
+        every { playbackManager.activeStreamQuality } returns MutableStateFlow("720p")
+        every { playbackManager.currentCues } returns MutableStateFlow(emptyList())
+        every { playbackManager.activeSubtitleText } returns MutableStateFlow(null)
+        every { playbackManager.volumeBoostLevel } returns MutableStateFlow(com.arslandaim.playtube.utils.VolumeBoostLevel.OFF)
+        every { playbackManager.isAudioOnlyMode } returns MutableStateFlow(false)
+        every { playbackManager.mediaItemTransition } returns MutableSharedFlow()
+        every { playbackManager.playbackEnded } returns MutableSharedFlow()
+        every { playbackManager.onSponsorSkipped } returns MutableSharedFlow()
+        every { playbackManager.selectAutoQualityStream(any()) } answers { firstArg<List<StreamItem>>().firstOrNull() }
+
+        val getVideoStreamsUseCase = mockk<GetVideoStreamsUseCase>()
+        coEvery { getVideoStreamsUseCase(sampleVideo.id, false) } returns Result.success(initialBundle)
+        coEvery { getVideoStreamsUseCase(sampleVideo.id, true) } returns Result.success(refreshedBundle)
+
+        val downloadRepository = mockk<DownloadRepository>(relaxed = true)
+        coEvery { downloadRepository.getDownloadByVideoIdResilient(any()) } returns null
+
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        coEvery { libraryRepository.getHistoryItem(any()) } returns null
+
+        val preferencesManager = mockk<PreferencesManager>(relaxed = true)
+        every { preferencesManager.playbackSpeed } returns flowOf(1.0f)
+        every { preferencesManager.playbackPitch } returns flowOf(1.0f)
+        every { preferencesManager.isSubtitlesEnabled } returns flowOf(false)
+        every { preferencesManager.preferredSubtitleLanguage } returns flowOf(null)
+        every { preferencesManager.isAutoplayEnabled } returns flowOf(true)
+        every { preferencesManager.repeatMode } returns flowOf("OFF")
+        every { preferencesManager.isBackgroundPlayEnabled } returns flowOf(false)
+        every { preferencesManager.isIncognitoMode } returns flowOf(false)
+        every { preferencesManager.preferredQuality } returns flowOf("Auto")
+        every { preferencesManager.subtitleFontSize } returns flowOf(16f)
+        every { preferencesManager.subtitleBackgroundOpacity } returns flowOf(0.65f)
+        every { preferencesManager.isPlayerGesturesEnabled } returns flowOf(true)
+        every { preferencesManager.isHistoryEnabled } returns flowOf(false)
+        every { preferencesManager.lastPlayedVideoId } returns flowOf(null)
+        every { preferencesManager.lastPlayedPosition } returns flowOf(0L)
+
+        val queueManager = mockk<QueueManager>(relaxed = true)
+        every { queueManager.skipToNextEvent } returns MutableSharedFlow()
+        every { queueManager.skipToPreviousEvent } returns MutableSharedFlow()
+
+        val sleepTimerManager = mockk<SleepTimerManager>(relaxed = true)
+        every { sleepTimerManager.remainingTime } returns MutableStateFlow(null)
+        every { sleepTimerManager.shouldCloseApp } returns MutableStateFlow(false)
+
+        val viewModel = PlayerViewModel(
+            context = mockk<Context>(relaxed = true),
+            getVideoStreamsUseCase = getVideoStreamsUseCase,
+            downloadVideoUseCase = mockk<DownloadVideoUseCase>(relaxed = true),
+            getPlaylistDetailsUseCase = mockk<GetPlaylistDetailsUseCase>(relaxed = true),
+            downloadRepository = downloadRepository,
+            libraryRepository = libraryRepository,
+            videoRepository = mockk<VideoRepository>(relaxed = true),
+            addToHistoryUseCase = mockk<AddToHistoryUseCase>(relaxed = true),
+            toggleFavoriteUseCase = mockk<ToggleFavoriteUseCase>(relaxed = true),
+            isFavoriteUseCase = mockk<IsFavoriteUseCase>(relaxed = true).apply {
+                every { this@apply.invoke(any()) } returns flowOf(false)
+            },
+            isSavedUseCase = mockk<IsSavedUseCase>(relaxed = true).apply {
+                every { this@apply.invoke(any()) } returns flowOf(false)
+            },
+            toggleSubscriptionUseCase = mockk<ToggleSubscriptionUseCase>(relaxed = true),
+            isSubscribedUseCase = mockk<IsSubscribedUseCase>(relaxed = true).apply {
+                every { this@apply.invoke(any()) } returns flowOf(false)
+            },
+            updateWatchProgressUseCase = mockk<UpdateWatchProgressUseCase>(relaxed = true),
+            updateUserInterestsUseCase = mockk<UpdateUserInterestsUseCase>(relaxed = true),
+            getSponsorSegmentsUseCase = mockk<GetSponsorSegmentsUseCase>(relaxed = true).apply {
+                coEvery { this@apply.invoke(any()) } returns Result.success(emptyList())
+            },
+            preferencesManager = preferencesManager,
+            connectivityObserver = connectivityObserver,
+            playbackManager = playbackManager,
+            playbackPrefetcher = mockk<PlaybackPrefetcher>(relaxed = true),
+            okHttpClient = mockk<OkHttpClient>(relaxed = true),
+            externalScope = testScope,
+            miniPlayerManager = mockk<MiniPlayerManager>(relaxed = true),
+            sleepTimerManager = sleepTimerManager,
+            queueManager = queueManager
+        )
+
+        val observedConnectionStates = mutableListOf<PlaybackConnectionState>()
+        val collectJob = launch {
+            viewModel.playbackConnectionState.collect { observedConnectionStates.add(it) }
+        }
+
+        // Start playback
+        viewModel.loadVideo(sampleVideo)
+        withTimeout(3_000L) {
+            viewModel.uiState.first { it is PlayerUiState.Success && it.bundle.relatedVideos == initialRelated }
+        }
+        isPlayingFlow.value = true
+
+        // Trigger online HTTP 403 stream recovery at 42s
+        recoveryRequiredFlow.emit(42_000L)
+
+        // Wait until fresh stream URL is merged into UI state
+        withTimeout(3_000L) {
+            viewModel.uiState.first {
+                it is PlayerUiState.Success && it.bundle.videoStreams.firstOrNull()?.url == refreshedStream.url
+            }
+        }
+
+        val finalState = viewModel.uiState.value as PlayerUiState.Success
+        // Related videos must remain unchanged (must NOT be replaced by refreshedBundle.relatedVideos)
+        assertEquals(initialRelated, finalState.bundle.relatedVideos)
+        // Must hot-swap with the fresh stream at 42s
+        verify(exactly = 1) {
+            playbackManager.hotSwapSource(sampleVideo.id, match { it.relatedVideos == initialRelated }, refreshedStream, 42_000L)
+        }
+        // Must NEVER show WAITING_FOR_NETWORK or RECONNECTING during an online 403 refresh
+        assertTrue(observedConnectionStates.all { it == PlaybackConnectionState.CONNECTED })
+
+        collectJob.cancel()
+    }
 }

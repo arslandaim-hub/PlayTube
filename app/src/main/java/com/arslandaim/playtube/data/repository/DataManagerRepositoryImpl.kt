@@ -161,6 +161,7 @@ class DataManagerRepositoryImpl @Inject constructor(
                 isHideLikeCountsEnabled = preferencesManager.isHideLikeCountsEnabled.first(),
                 isHideSubscriberCountsEnabled = preferencesManager.isHideSubscriberCountsEnabled.first(),
                 isHideCommentsEnabled = preferencesManager.isHideCommentsEnabled.first(),
+                isHideHomeShortsEnabled = preferencesManager.isHideHomeShortsEnabled.first(),
                 appThemeColor = preferencesManager.appThemeColor.first(),
                 appThemeMode = preferencesManager.appThemeMode.first(),
                 isAutoplayEnabled = preferencesManager.isAutoplayEnabled.first(),
@@ -320,6 +321,9 @@ class DataManagerRepositoryImpl @Inject constructor(
                     prefs.isHideCommentsEnabled?.let { hideComments ->
                         launch { preferencesManager.setHideCommentsEnabled(hideComments) }
                     }
+                    prefs.isHideHomeShortsEnabled?.let { hideHomeShorts ->
+                        launch { preferencesManager.setHideHomeShortsEnabled(hideHomeShorts) }
+                    }
                     prefs.appThemeColor?.let { themeColor ->
                         launch { preferencesManager.setAppThemeColor(themeColor) }
                     }
@@ -409,6 +413,7 @@ data class PlayTubePreferences(
     @SerialName("isHideLikeCountsEnabled") val isHideLikeCountsEnabled: Boolean? = null,
     @SerialName("isHideSubscriberCountsEnabled") val isHideSubscriberCountsEnabled: Boolean? = null,
     @SerialName("isHideCommentsEnabled") val isHideCommentsEnabled: Boolean? = null,
+    @SerialName("isHideHomeShortsEnabled") val isHideHomeShortsEnabled: Boolean? = null,
     @SerialName("appThemeColor") val appThemeColor: String? = null,
     @SerialName("appThemeMode") val appThemeMode: String? = null,
     @SerialName("isAutoplayEnabled") val isAutoplayEnabled: Boolean? = null,

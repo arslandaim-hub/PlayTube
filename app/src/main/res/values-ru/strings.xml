@@ -55,6 +55,7 @@
     <string name="toggle_subtitles">Субтитры</string>
     <string name="settings">Настройки</string>
     <string name="waiting_for_connection">Ожидание подключения...</string>
+    <string name="reconnecting">Переподключение...</string>
 
     <!-- Library -->
     <string name="library">Библиотека</string>
@@ -305,6 +306,8 @@
     <string name="hide_like_counts_desc">Скрыть количество лайков у видео и комментариев</string>
     <string name="hide_comments">Скрыть комментарии</string>
     <string name="hide_comments_desc">Скрыть раздел комментариев в плеере и Shorts</string>
+    <string name="hide_home_shorts">Скрыть Shorts на главной</string>
+    <string name="hide_home_shorts_desc">Убрать блоки Shorts с главного экрана, чтобы меньше отвлекаться</string>
 
     <!-- Search Type Filters -->
     <string name="filter_type_all">Все</string>

@@ -124,7 +124,6 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -810,50 +809,6 @@ private fun PlayerContent(
                     }
                 )
                 ListItem(
-                    headlineContent = { Text(stringResource(R.string.repeat_mode)) },
-                    supportingContent = {
-                        Text(
-                            when (repeatMode) {
-                                RepeatMode.OFF -> stringResource(R.string.repeat_off)
-                                RepeatMode.REPEAT_ONE -> stringResource(R.string.repeat_one)
-                                RepeatMode.PLAY_NEXT -> stringResource(R.string.repeat_play_next)
-                            }
-                        )
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = if (repeatMode == RepeatMode.REPEAT_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                            contentDescription = null
-                        )
-                    },
-                    modifier = Modifier.clickable { onRepeatClick() }
-                )
-                ListItem(
-                    headlineContent = { Text("Audio-Only Mode") },
-                    trailingContent = {
-                        Switch(
-                            checked = isAudioOnlyMode,
-                            onCheckedChange = { enabled ->
-                                onSetAudioOnlyMode(enabled)
-                                if (enabled) {
-                                    showSettingsSheet = false
-                                    onBack()
-                                }
-                            },
-                            colors = settingsSwitchColors()
-                        )
-                    },
-                    leadingContent = { Icon(Icons.Default.Headphones, null) },
-                    modifier = Modifier.clickable {
-                        val nextEnabled = !isAudioOnlyMode
-                        onSetAudioOnlyMode(nextEnabled)
-                        if (nextEnabled) {
-                            showSettingsSheet = false
-                            onBack()
-                        }
-                    }
-                )
-                ListItem(
                     headlineContent = { Text("Volume Boost") },
                     supportingContent = {
                         Text(volumeBoostLevel.label)
@@ -1434,7 +1389,7 @@ private fun PlayerContent(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .background(
-                                            if (isConnectionOverlay || isRecovering) Color.Black.copy(alpha = 0.62f)
+                                            if (isConnectionOverlay) Color.Black.copy(alpha = 0.62f)
                                             else Color.Transparent
                                         ),
                                     contentAlignment = Alignment.Center
@@ -1475,7 +1430,7 @@ private fun PlayerContent(
                                                 )
                                                 Spacer(modifier = Modifier.height(12.dp))
                                                 Text(
-                                                    text = stringResource(R.string.waiting_for_connection),
+                                                    text = stringResource(R.string.reconnecting),
                                                     color = Color.White,
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = FontWeight.SemiBold
@@ -1510,22 +1465,11 @@ private fun PlayerContent(
                                             }
                                         }
                                         PlaybackConnectionState.CONNECTED -> {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(52.dp),
-                                                    color = Color.White,
-                                                    strokeWidth = 3.dp
-                                                )
-                                                if (isRecovering) {
-                                                    Spacer(modifier = Modifier.height(16.dp))
-                                                    Text(
-                                                        text = stringResource(R.string.waiting_for_connection),
-                                                        color = Color.White,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            }
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(52.dp),
+                                                color = Color.White,
+                                                strokeWidth = 3.dp
+                                            )
                                         }
                                     }
                                 }
@@ -1584,6 +1528,7 @@ private fun PlayerContent(
                                         likeCount = uiState.bundle.likeCount,
                                         isSaved = isSaved,
                                         isDownloaded = downloadedIds.contains(videoId),
+                                        repeatMode = repeatMode,
                                         comments = comments,
                                         commentCount = null,
                                         onToggleSubscription = onToggleSubscription,
@@ -1606,6 +1551,7 @@ private fun PlayerContent(
                                             }
                                         },
                                         onDownloadClick = { if (!downloadedIds.contains(videoId)) onDownloadClick(null) },
+                                        onRepeatClick = onRepeatClick,
                                         onShareClick = onShareVideo,
                                         onChannelClick = onChannelClick,
                                         onDescriptionClick = { showDescriptionSheet = true },
@@ -1642,6 +1588,7 @@ private fun PlayerContent(
                                         isFavorite = isFavorite,
                                         isSaved = isSaved,
                                         isDownloaded = false,
+                                        repeatMode = repeatMode,
                                         comments = emptyList(),
                                         commentCount = null,
                                         onToggleSubscription = onToggleSubscription,
@@ -1662,6 +1609,7 @@ private fun PlayerContent(
                                             )
                                         },
                                         onDownloadClick = { },
+                                        onRepeatClick = onRepeatClick,
                                         onShareClick = onShareVideo,
                                         onChannelClick = onChannelClick,
                                         onDescriptionClick = { },

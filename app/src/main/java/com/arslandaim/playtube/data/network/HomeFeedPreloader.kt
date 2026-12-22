@@ -69,8 +69,13 @@ class HomeFeedPreloader @Inject constructor(
             }
             if (shortsShelfDeferred == null) {
                 shortsShelfDeferred = scope.async(Dispatchers.IO) {
-                    newPipeInitializer.ensureInitialized()
-                    fetchFreshShortsShelf(shortsCount)
+                    if (preferencesManager.isHideHomeShortsEnabled.first()) {
+                        PTLog.d(TAG, "Skipping Home Shorts shelf preload (hidden in settings)")
+                        emptyList()
+                    } else {
+                        newPipeInitializer.ensureInitialized()
+                        fetchFreshShortsShelf(shortsCount)
+                    }
                 }
             }
         }

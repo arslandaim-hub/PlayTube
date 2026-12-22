@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayDisabled
 import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -69,6 +70,7 @@ fun AppearanceCustomizationScreen(
     val isHideLikeCountsEnabled by viewModel.isHideLikeCountsEnabled.collectAsStateWithLifecycle()
     val isHideSubscriberCountsEnabled by viewModel.isHideSubscriberCountsEnabled.collectAsStateWithLifecycle()
     val isHideCommentsEnabled by viewModel.isHideCommentsEnabled.collectAsStateWithLifecycle()
+    val isHideHomeShortsEnabled by viewModel.isHideHomeShortsEnabled.collectAsStateWithLifecycle()
     val appThemeColor by viewModel.appThemeColor.collectAsStateWithLifecycle()
     val appThemeMode by viewModel.appThemeMode.collectAsStateWithLifecycle()
     val isPlayerGesturesEnabled by viewModel.isPlayerGesturesEnabled.collectAsStateWithLifecycle()
@@ -238,6 +240,18 @@ fun AppearanceCustomizationScreen(
                         icon = Icons.AutoMirrored.Filled.Comment,
                         checked = isHideCommentsEnabled,
                         onCheckedChange = viewModel::setHideCommentsEnabled
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.hide_home_shorts),
+                        subtitle = stringResource(R.string.hide_home_shorts_desc),
+                        icon = Icons.Default.PlayDisabled,
+                        checked = isHideHomeShortsEnabled,
+                        onCheckedChange = viewModel::setHideHomeShortsEnabled
                     )
                 }
             }

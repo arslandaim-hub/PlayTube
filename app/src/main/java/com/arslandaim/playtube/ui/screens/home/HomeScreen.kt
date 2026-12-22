@@ -34,7 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.ui.components.DownloadSelectionSheet
-import com.arslandaim.playtube.ui.components.VideoListSkeleton
+import com.arslandaim.playtube.ui.components.HomeFeedSkeleton
 import com.arslandaim.playtube.ui.components.VideoList
 import com.arslandaim.playtube.ui.components.InlinePlaybackBinding
 import com.arslandaim.playtube.ui.components.DownloadDialogState
@@ -541,7 +541,7 @@ private fun CategoryFeedPage(
         val isLoading = feedState.isLoading
 
         if (isLoading && videos.isEmpty()) {
-            VideoListSkeleton()
+            HomeFeedSkeleton(showContinuePlaying = isAllTab)
         } else if (feedState.error != null && videos.isEmpty()) {
             val isOfflineError = feedState.error is PlayTubeError.Network
             val isNetworkError = feedState.error.isNetworkRelated
@@ -573,6 +573,7 @@ private fun CategoryFeedPage(
 
             val shortsSlots: Map<Int, @Composable () -> Unit> = remember(
                 isAllTab,
+                homeState.hideHomeShorts,
                 firstShelfShorts,
                 secondShelfShorts,
                 homeState.isShortsShelfLoading,
@@ -585,7 +586,7 @@ private fun CategoryFeedPage(
                 onChannelClick,
                 onBlockChannelClick
             ) {
-                if (!isAllTab) {
+                if (!isAllTab || homeState.hideHomeShorts) {
                     emptyMap()
                 } else {
                     buildMap {

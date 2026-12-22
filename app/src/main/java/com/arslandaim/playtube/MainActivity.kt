@@ -78,6 +78,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.services.PlaybackService
+import com.arslandaim.playtube.ui.components.ActionTabsSkeleton
 import com.arslandaim.playtube.ui.components.GlassSurface
 import com.arslandaim.playtube.ui.components.main.ACTION_TAB_HOME_INDEX
 import com.arslandaim.playtube.ui.components.main.ACTION_TAB_MORE_INDEX
@@ -101,6 +102,8 @@ import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -388,32 +391,54 @@ class MainActivity : AppCompatActivity() {
                                                 )
                                             }
                                             if (showActionTabs) {
-                                                PlayTubeActionTabs(
-                                                    pagerState = actionTabsPagerState,
-                                                    activeOverflowCategoryKey = if (showMoreCategoryFeed) activeOverflowCategory else null,
-                                                    onTabSelected = { index ->
-                                                        homeViewModel.stopInlinePlayback()
-                                                        if (currentScreen is Destination.Subscriptions) {
-                                                            navController.navigate(Destination.Home) {
-                                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                                    saveState = true
+                                                val isInitialHomeLoading by remember(homeViewModel) {
+                                                    homeViewModel.uiState
+                                                        .map { homeState ->
+                                                            val allFeed = homeState.categoryFeeds["all"]
+                                                            if (allFeed != null) {
+                                                                allFeed.isLoading && allFeed.videos.isEmpty()
+                                                            } else {
+                                                                homeState.isTrendingLoading && homeState.trendingVideos.isEmpty()
+                                                            }
+                                                        }
+                                                        .distinctUntilChanged()
+                                                }.collectAsStateWithLifecycle(initialValue = true)
+
+                                                val showActionTabsSkeleton =
+                                                    currentScreen is Destination.Home &&
+                                                        actionTabsPagerState.currentPage == ACTION_TAB_HOME_INDEX &&
+                                                        isInitialHomeLoading
+
+                                                if (showActionTabsSkeleton) {
+                                                    ActionTabsSkeleton()
+                                                } else {
+                                                    PlayTubeActionTabs(
+                                                        pagerState = actionTabsPagerState,
+                                                        activeOverflowCategoryKey = if (showMoreCategoryFeed) activeOverflowCategory else null,
+                                                        onTabSelected = { index ->
+                                                            homeViewModel.stopInlinePlayback()
+                                                            if (currentScreen is Destination.Subscriptions) {
+                                                                navController.navigate(Destination.Home) {
+                                                                    popUpTo(navController.graph.findStartDestination().id) {
+                                                                        saveState = true
+                                                                    }
+                                                                    launchSingleTop = true
+                                                                    restoreState = true
                                                                 }
-                                                                launchSingleTop = true
-                                                                restoreState = true
+                                                            }
+                                                            if (index == ACTION_TAB_MORE_INDEX &&
+                                                                actionTabsPagerState.currentPage == ACTION_TAB_MORE_INDEX &&
+                                                                showMoreCategoryFeed
+                                                            ) {
+                                                                showMoreCategoryFeed = false
+                                                            } else {
+                                                                actionTabsScope.launch {
+                                                                    actionTabsPagerState.animateScrollToPage(index)
+                                                                }
                                                             }
                                                         }
-                                                        if (index == ACTION_TAB_MORE_INDEX &&
-                                                            actionTabsPagerState.currentPage == ACTION_TAB_MORE_INDEX &&
-                                                            showMoreCategoryFeed
-                                                        ) {
-                                                            showMoreCategoryFeed = false
-                                                        } else {
-                                                            actionTabsScope.launch {
-                                                                actionTabsPagerState.animateScrollToPage(index)
-                                                            }
-                                                        }
-                                                    }
-                                                )
+                                                    )
+                                                }
                                             }
                                         }
                                     }

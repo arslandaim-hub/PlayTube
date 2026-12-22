@@ -99,6 +99,9 @@ class SettingsViewModel @Inject constructor(
     val isHideCommentsEnabled: StateFlow<Boolean> = preferencesManager.isHideCommentsEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val isHideHomeShortsEnabled: StateFlow<Boolean> = preferencesManager.isHideHomeShortsEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     val appThemeColor: StateFlow<String> = preferencesManager.appThemeColor
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "RED")
 
@@ -268,6 +271,12 @@ class SettingsViewModel @Inject constructor(
     fun setHideCommentsEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesManager.setHideCommentsEnabled(enabled)
+        }
+    }
+
+    fun setHideHomeShortsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setHideHomeShortsEnabled(enabled)
         }
     }
 
