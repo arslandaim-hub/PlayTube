@@ -25,7 +25,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import com.arslandaim.playtube.data.local.PreferencesManager
-import com.arslandaim.playtube.data.network.PoTokenProvider
 import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.model.SubtitleItem
 import com.arslandaim.playtube.domain.model.VideoItem
@@ -81,7 +80,6 @@ class InlineFeedPlayerManager internal constructor(
     private val miniPlayerManager: MiniPlayerManager,
     private val connectivityObserver: ConnectivityObserver,
     private val okHttpClient: OkHttpClient,
-    private val poTokenProvider: PoTokenProvider,
     mainDispatcher: CoroutineDispatcher
 ) {
     @Inject
@@ -93,8 +91,7 @@ class InlineFeedPlayerManager internal constructor(
         preferencesManager: PreferencesManager,
         miniPlayerManager: MiniPlayerManager,
         connectivityObserver: ConnectivityObserver,
-        okHttpClient: OkHttpClient,
-        poTokenProvider: PoTokenProvider
+        okHttpClient: OkHttpClient
     ) : this(
         context = context,
         videoRepository = videoRepository,
@@ -104,7 +101,6 @@ class InlineFeedPlayerManager internal constructor(
         miniPlayerManager = miniPlayerManager,
         connectivityObserver = connectivityObserver,
         okHttpClient = okHttpClient,
-        poTokenProvider = poTokenProvider,
         mainDispatcher = Dispatchers.Main.immediate
     )
 
@@ -619,7 +615,6 @@ class InlineFeedPlayerManager internal constructor(
 
         val (normalizedUrl, _) = CaptionTrackResolver.normalizeSubtitleUrl(sub.url, sub.format)
         val candidateUrls = listOf(normalizedUrl, sub.url).filter { it.isNotBlank() }.distinct()
-        val visitorData = poTokenProvider.getVisitorData()
 
         for (targetUrl in candidateUrls) {
             try {
@@ -627,13 +622,6 @@ class InlineFeedPlayerManager internal constructor(
                     .url(targetUrl)
                     .header("User-Agent", Constants.DEFAULT_USER_AGENT)
                     .header("Accept-Language", "en-US,en;q=0.9")
-
-                if (targetUrl.contains("youtube.com") || targetUrl.contains("googlevideo.com")) {
-                    requestBuilder.header("Cookie", Constants.YouTube.CONSENT_COOKIE)
-                    if (visitorData.isNotBlank()) {
-                        requestBuilder.header("X-Goog-Visitor-Id", visitorData)
-                    }
-                }
 
                 okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
                     if (response.isSuccessful) {

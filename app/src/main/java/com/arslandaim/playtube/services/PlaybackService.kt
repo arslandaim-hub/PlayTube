@@ -8,33 +8,32 @@ package com.arslandaim.playtube.services
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import androidx.annotation.OptIn
-import androidx.core.app.NotificationCompat
-import androidx.core.app.TaskStackBuilder
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionResult
 import com.arslandaim.playtube.MainActivity
 import com.arslandaim.playtube.R
 import com.arslandaim.playtube.data.local.PreferencesManager
 import com.arslandaim.playtube.ui.screens.player.QueueManager
+import com.arslandaim.playtube.ui.screens.player.shouldAllowBackgroundPlayback
 import com.arslandaim.playtube.utils.PTLog
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.collect.ImmutableList
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -52,7 +51,7 @@ class PlaybackService : MediaSessionService() {
     private val serviceJob = SupervisorJob()
     private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
 
-    private var isBackgroundPlayEnabled = true
+    private var isBackgroundPlayEnabled = false
 
     companion object {
         const val CHANNEL_ID = "playback_channel"
@@ -63,12 +62,19 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         
+        isBackgroundPlayEnabled = playbackManager.isAudioOnlyMode.value
         createNotificationChannel()
 
-        // Custom Notification Provider to ensure specific buttons are shown
-        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+        // Custom Notification Provider guarded so async artwork callbacks cannot post notifications
+        // after background play / audio-only mode has been disabled.
+        val baseNotificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(CHANNEL_ID)
+            .setChannelName(R.string.background_play)
+            .setNotificationId(NOTIFICATION_ID)
             .build()
+        val notificationProvider = GuardedMediaNotificationProvider(
+            delegate = baseNotificationProvider,
+        ) { isBackgroundPlayEnabled }
         
         setMediaNotificationProvider(notificationProvider)
 
@@ -128,17 +134,41 @@ class PlaybackService : MediaSessionService() {
             .setCallback(MediaSessionCallback())
             .build()
             
-        // Observe background play setting
+        // Keep foreground playback active when Background Play is enabled OR Audio-Only mode is active
         serviceScope.launch {
-            preferencesManager.isBackgroundPlayEnabled.collectLatest { enabled ->
-                isBackgroundPlayEnabled = enabled
-                if (!enabled) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-                    notificationManager.cancel(NOTIFICATION_ID)
-                }
+            combine(
+                preferencesManager.isBackgroundPlayEnabled,
+                playbackManager.isAudioOnlyMode
+            ) { backgroundPlaySetting, audioOnlyMode ->
+                shouldAllowBackgroundPlayback(
+                    isBackgroundPlaySettingEnabled = backgroundPlaySetting,
+                    isAudioOnlyMode = audioOnlyMode
+                )
             }
+                .distinctUntilChanged()
+                .collectLatest { enabled ->
+                    isBackgroundPlayEnabled = enabled
+                    if (enabled) {
+                        triggerNotificationUpdate()
+                    } else {
+                        clearPlaybackNotification()
+                    }
+                }
         }
+    }
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        if (!isBackgroundPlayEnabled) {
+            clearPlaybackNotification()
+            return
+        }
+        super.onUpdateNotification(session, startInForegroundRequired)
+    }
+
+    private fun clearPlaybackNotification() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.cancel(NOTIFICATION_ID)
     }
 
     private inner class MediaSessionCallback : MediaSession.Callback {
@@ -155,8 +185,11 @@ class PlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         shortsRepository.markSessionStale()
         val player = mediaSession?.player
-        // Only stop service if the activity is removed AND nothing is actually playing
-        if (player == null || (!player.isPlaying && player.playbackState != androidx.media3.common.Player.STATE_BUFFERING)) {
+        // Only keep the service alive if background play is permitted and playback is active
+        if (!isBackgroundPlayEnabled ||
+            player == null ||
+            (!player.isPlaying && player.playbackState != androidx.media3.common.Player.STATE_BUFFERING)
+        ) {
             stopSelf()
         }
     }
@@ -186,4 +219,41 @@ class PlaybackService : MediaSessionService() {
             notificationManager.createNotificationChannel(channel)
         }
     }
+}
+
+/**
+ * Wraps a [MediaNotification.Provider] so asynchronous notification refresh callbacks (such as
+ * delayed artwork bitmap loads) are dropped whenever background playback is not permitted.
+ */
+@OptIn(UnstableApi::class)
+internal class GuardedMediaNotificationProvider(
+    private val delegate: MediaNotification.Provider,
+    private val isNotificationAllowed: () -> Boolean
+) : MediaNotification.Provider {
+
+    override fun createNotification(
+        mediaSession: MediaSession,
+        mediaButtonPreferences: ImmutableList<CommandButton>,
+        actionFactory: MediaNotification.ActionFactory,
+        onNotificationChangedCallback: MediaNotification.Provider.Callback
+    ): MediaNotification {
+        return delegate.createNotification(
+            mediaSession,
+            mediaButtonPreferences,
+            actionFactory
+        ) { updatedNotification ->
+            if (isNotificationAllowed()) {
+                onNotificationChangedCallback.onNotificationChanged(updatedNotification)
+            }
+        }
+    }
+
+    override fun handleCustomCommand(
+        session: MediaSession,
+        action: String,
+        extras: Bundle
+    ): Boolean = delegate.handleCustomCommand(session, action, extras)
+
+    override fun getNotificationChannelInfo(): MediaNotification.Provider.NotificationChannelInfo =
+        delegate.notificationChannelInfo
 }

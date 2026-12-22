@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Recommend
@@ -113,6 +115,7 @@ fun SettingsScreen(
     val isPipEnabled by viewModel.isPipEnabled.collectAsStateWithLifecycle()
     val isBackgroundPlayEnabled by viewModel.isBackgroundPlayEnabled.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val contentCountry by viewModel.contentCountry.collectAsStateWithLifecycle()
     val availableLocales = viewModel.availableLocales
     val isAutoUpdateEnabled by updateViewModel.isAutoUpdateEnabled.collectAsStateWithLifecycle()
     val updateInfo by updateViewModel.updateInfo.collectAsStateWithLifecycle()
@@ -124,6 +127,7 @@ fun SettingsScreen(
         isPipEnabled = isPipEnabled,
         isBackgroundPlayEnabled = isBackgroundPlayEnabled,
         appLanguage = appLanguage,
+        contentCountry = contentCountry,
         availableLocales = availableLocales,
         isAutoUpdateEnabled = isAutoUpdateEnabled,
         updateInfo = updateInfo,
@@ -133,6 +137,7 @@ fun SettingsScreen(
         onSetPipEnabled = viewModel::setPipEnabled,
         onSetBackgroundPlayEnabled = viewModel::setBackgroundPlayEnabled,
         onSetAppLanguage = viewModel::setAppLanguage,
+        onSetContentCountry = viewModel::setContentCountry,
         onSetAutoUpdateEnabled = updateViewModel::setAutoUpdateEnabled,
         onSetSubscriptionNotificationsEnabled = viewModel::setSubscriptionNotificationsEnabled,
         onSetSubscriptionCheckIntervalMinutes = viewModel::setSubscriptionCheckIntervalMinutes,
@@ -152,6 +157,7 @@ private fun SettingsContent(
     isPipEnabled: Boolean,
     isBackgroundPlayEnabled: Boolean,
     appLanguage: String?,
+    contentCountry: String?,
     availableLocales: List<java.util.Locale>,
     isAutoUpdateEnabled: Boolean,
     updateInfo: com.arslandaim.playtube.domain.repository.UpdateInfo,
@@ -161,6 +167,7 @@ private fun SettingsContent(
     onSetPipEnabled: (Boolean) -> Unit,
     onSetBackgroundPlayEnabled: (Boolean) -> Unit,
     onSetAppLanguage: (String?) -> Unit,
+    onSetContentCountry: (String?) -> Unit,
     onSetAutoUpdateEnabled: (Boolean) -> Unit,
     onSetSubscriptionNotificationsEnabled: (Boolean) -> Unit,
     onSetSubscriptionCheckIntervalMinutes: (Int) -> Unit,
@@ -174,6 +181,7 @@ private fun SettingsContent(
     var showClearDownloadsDialog by remember { mutableStateOf(false) }
     var showDeveloperDialog by remember { mutableStateOf(false) }
     var showLanguageSheet by remember { mutableStateOf(false) }
+    var showCountryDialog by remember { mutableStateOf(false) }
     var showCheckIntervalDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
@@ -216,6 +224,81 @@ private fun SettingsContent(
             onLanguageSelected = { tag ->
                 onSetAppLanguage(tag)
                 showLanguageSheet = false
+            }
+        )
+    }
+
+    if (showCountryDialog) {
+        val supportedCountries = remember {
+            listOf(
+                "AU", "BR", "CA", "DE", "ES", "FR", "GB", "ID", "IN", "IT",
+                "JP", "KR", "MX", "NL", "PK", "PL", "RU", "SA", "TR", "UA", "US"
+            ).map { code ->
+                code to java.util.Locale.Builder().setRegion(code).build().displayCountry
+            }.sortedBy { it.second }
+        }
+        AlertDialog(
+            onDismissRequest = { showCountryDialog = false },
+            title = { Text(stringResource(R.string.select_content_country), fontWeight = FontWeight.Bold) },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    item(key = "system_default") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSetContentCountry(null)
+                                    showCountryDialog = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.system_default),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (contentCountry == null) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    items(supportedCountries.size, key = { supportedCountries[it].first }) { idx ->
+                        val (code, name) = supportedCountries[idx]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSetContentCountry(code)
+                                    showCountryDialog = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$name ($code)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (contentCountry.equals(code, ignoreCase = true)) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCountryDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
             }
         )
     }
@@ -439,6 +522,16 @@ private fun SettingsContent(
                         } ?: stringResource(R.string.system_default),
                         icon = Icons.Default.Language,
                         onClick = { showLanguageSheet = true }
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsItem(
+                        title = stringResource(R.string.content_country),
+                        subtitle = contentCountry?.let { code ->
+                            val displayName = java.util.Locale.Builder().setRegion(code).build().displayCountry
+                            if (displayName.isNotBlank()) "$displayName ($code)" else code
+                        } ?: stringResource(R.string.system_default),
+                        icon = Icons.Default.Public,
+                        onClick = { showCountryDialog = true }
                     )
                 }
             }

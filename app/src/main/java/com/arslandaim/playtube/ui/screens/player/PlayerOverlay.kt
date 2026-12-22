@@ -45,11 +45,12 @@ fun PlayerOverlay(
     onMinimize: () -> Unit,
     onChannelClick: (String) -> Unit,
     onVideoClick: (VideoItem) -> Unit,
-    onAddToPlaylistClick: (VideoItem) -> Unit,
-    content: @Composable (Modifier) -> Unit
+    onAddToPlaylistClick: (VideoItem) -> Unit
 ) {
     val visibility by viewModel.miniPlayerManager.visibilityState.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+    val isAudioOnlyMode by viewModel.isAudioOnlyMode.collectAsStateWithLifecycle()
+    val playerUiState by viewModel.uiState.collectAsStateWithLifecycle()
     
     // Track navigation state to force BackHandler re-registration
     val navBackStackEntry by navController?.currentBackStackEntryAsState() ?: remember { mutableStateOf(null) }
@@ -114,17 +115,19 @@ fun PlayerOverlay(
         }
     }
 
-    // Ensure mini player resets to corner when minimized
+    // Ensure mini player resets to corner when minimized and clears minimizing flag on expand
     LaunchedEffect(isExpanded) {
         if (isExpanded) {
             persistentMiniPlayerOffsetX = defaultMiniX
+            isMinimizing = false
         }
     }
 
     // Target offset and scale based on state
-    val bottomBarSpacing = 16.dp + bottomBarHeight
+    val effectiveMiniHeight = if (isAudioOnlyMode) 64.dp else miniPlayerHeight
+    val bottomBarSpacing = (if (isAudioOnlyMode) 8.dp else 16.dp) + bottomBarHeight
     
-    val targetY = if (isExpanded) 0f else screenHeight - with(density) { (navBarHeight + bottomBarSpacing + miniPlayerHeight).toPx() }
+    val targetY = if (isExpanded) 0f else screenHeight - with(density) { (navBarHeight + bottomBarSpacing + effectiveMiniHeight).toPx() }
     val targetX = if (isExpanded) 0f else persistentMiniPlayerOffsetX
 
     val animatedTargetY by animateFloatAsState(
@@ -226,6 +229,38 @@ fun PlayerOverlay(
                     onAddToPlaylistClick = onAddToPlaylistClick
                 )
             }
+        } else if (isAudioOnlyMode) {
+            // Full-Width Docked Audio Mini-Player Bar
+            val currentPosState = viewModel.currentPosition.collectAsStateWithLifecycle()
+            val totalDurState = viewModel.duration.collectAsStateWithLifecycle()
+            val activeSuccess = playerUiState as? PlayerUiState.Success
+            val displayTitle = activeSuccess?.title?.takeIf { it.isNotBlank() } ?: displayVideo.title
+            val displayUploader = activeSuccess?.uploader?.takeIf { it.isNotBlank() } ?: displayVideo.uploaderName
+            val displayThumbnail = activeSuccess?.bundle?.thumbnailUrl?.takeIf { it.isNotBlank() }
+                ?: displayVideo.thumbnailUrl
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = navBarHeight + bottomBarHeight + 8.dp)
+            ) {
+                AudioMiniPlayerBar(
+                    videoId = displayVideo.id,
+                    title = displayTitle,
+                    uploaderName = displayUploader,
+                    thumbnailUrl = displayThumbnail,
+                    isPlaying = isPlaying,
+                    isIncognito = isIncognito,
+                    progressProvider = {
+                        val totalDur = totalDurState.value
+                        if (totalDur > 0) (currentPosState.value.toFloat() / totalDur).coerceIn(0f, 1f) else 0f
+                    },
+                    onMaximize = onMaximize,
+                    onPlayPause = viewModel::togglePlayPause,
+                    onClose = onClose
+                )
+            }
         } else {
             // Mini Player - Rectangle - Horizontally Movable
             Box(
@@ -269,7 +304,7 @@ fun PlayerOverlay(
                                     onClose()
                                 } else {
                                     persistentMiniPlayerOffsetX = (targetX + offsetX).coerceIn(
-                                        horizontalMarginPx, 
+                                        horizontalMarginPx,
                                         screenWidth - miniPlayerWidthPx - horizontalMarginPx
                                     )
                                 }

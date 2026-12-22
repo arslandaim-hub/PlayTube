@@ -17,6 +17,7 @@ import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
 import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -92,7 +93,10 @@ sealed class PlayTubeError {
 
     companion object {
         private const val MAX_CAUSE_DEPTH = 12
-        private val HTTP_5XX_REGEX = Regex("\\b50[0-4]\\b")
+        private val HTTP_5XX_REGEX = Regex(
+            "\\b(?:http|status|code|response)\\s*(?:code)?\\s*[:=]?\\s*50[0-4]\\b|\\b50[0-4]\\s+(?:internal server error|bad gateway|service unavailable|gateway timeout|not implemented)\\b",
+            RegexOption.IGNORE_CASE
+        )
 
         @OptIn(UnstableApi::class)
         fun fromThrowable(t: Throwable): PlayTubeError {
@@ -134,6 +138,12 @@ sealed class PlayTubeError {
                         return ContentUnavailable("This video is private.", cause.message)
                     }
                     is ReCaptchaException -> return ApiThrottled
+                    is SignInConfirmNotBotException -> {
+                        return Extraction(
+                            errorMessage = "YouTube requested verification for this network. Wait a moment, try switching between Wi‑Fi and mobile data, or turn off any VPN.",
+                            debugMessage = cause.message
+                        )
+                    }
                     is ContentNotAvailableException -> {
                         return ContentUnavailable("This content is no longer available.", cause.message)
                     }
@@ -192,8 +202,19 @@ sealed class PlayTubeError {
             if (chain.any { it is IOException }) return Network
 
             // 10. NewPipe parsing / extraction failures — never expose raw internal parser text
-            if (chain.any { it is ParsingException || it is ExtractionException }) {
-                return ServerUnavailable
+            val extractionCause = chain.firstOrNull { it is ParsingException || it is ExtractionException }
+            if (extractionCause != null) {
+                val rawMsg = extractionCause.message.orEmpty()
+                val userMessage = when {
+                    rawMsg.contains("not a bot", ignoreCase = true) ||
+                        rawMsg.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+                        rawMsg.contains("Sign in to confirm", ignoreCase = true) ->
+                        "YouTube requested verification for this network. Wait a moment, try switching between Wi‑Fi and mobile data, or turn off any VPN."
+                    rawMsg.contains("player response is not valid", ignoreCase = true) ->
+                        "Couldn't load this video stream from YouTube. Please try again."
+                    else -> "Couldn't load this video right now. Please try again."
+                }
+                return Extraction(errorMessage = userMessage, debugMessage = extractionCause.message)
             }
 
             // 11. Safe user-facing fallback (keep raw exception text strictly in debugMessage)

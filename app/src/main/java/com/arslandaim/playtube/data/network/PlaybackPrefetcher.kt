@@ -26,11 +26,8 @@ import com.arslandaim.playtube.utils.PTLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Named
@@ -46,6 +43,7 @@ class PlaybackPrefetcher @Inject constructor(
     private val bandwidthSampleTracker: BandwidthSampleTracker,
     private val networkUtils: NetworkUtils,
     private val dashManifestGenerator: AdaptiveDashManifestGenerator,
+    private val clientGateTracker: ClientGateTracker,
     @ApplicationScope private val externalScope: CoroutineScope
 ) {
     companion object {
@@ -53,7 +51,6 @@ class PlaybackPrefetcher @Inject constructor(
         private const val PREWARM_AUDIO_BYTES = 96 * 1024L  // 96 KB initial audio clusters
     }
 
-    private val prefetchSemaphore = Semaphore(2)
     private val prewarmedVideoIds: MutableSet<String> =
         Collections.synchronizedSet(object : LinkedHashSet<String>() {
             override fun add(element: String): Boolean {
@@ -65,9 +62,6 @@ class PlaybackPrefetcher @Inject constructor(
             }
         })
 
-    @Volatile
-    private var activeBytePrewarmJob: Job? = null
-
     /**
      * Immediate Tap Intercept: Triggered the exact millisecond user taps a video card
      * BEFORE navigation or player sheet animation completes.
@@ -75,11 +69,17 @@ class PlaybackPrefetcher @Inject constructor(
     fun onVideoTapped(videoId: String) {
         if (videoId.isBlank()) return
         InstantPlaybackTracker.onVideoTapped(videoId)
+        if (clientGateTracker.isBotCheckCooldownActive()) {
+            PTLog.d("PlaybackPrefetcher", "Skipping tap prefetch for $videoId (bot-check cooldown active)")
+            return
+        }
         externalScope.launch(Dispatchers.IO) {
             try {
                 PTLog.d("PlaybackPrefetcher", "Immediate tap intercept prefetch for video $videoId")
                 val bundle = videoRepository.getStreamBundle(videoId, forceRefresh = false)
-                prewarmStreamBytesInternal(videoId, bundle)
+                if (!clientGateTracker.isBotCheckCooldownActive()) {
+                    prewarmStreamBytesInternal(videoId, bundle)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -89,49 +89,12 @@ class PlaybackPrefetcher @Inject constructor(
     }
 
     /**
-     * Viewport / Top-Items Prefetch: Automatically pre-fetches stream URLs for top visible items
-     * and pre-warms initial media bytes of the primary visible item into SimpleCache.
+     * Viewport prefetching is intentionally disabled to avoid bursts of unsolicited anonymous
+     * StreamInfo.getInfo calls during feed scrolling that trigger YouTube bot-check IP limits.
+     * Stream resolution begins only when the user explicitly selects a video via [onVideoTapped].
      */
-    fun prefetchViewport(videoIds: List<String>) {
-        if (videoIds.isEmpty()) return
-        val topIds = videoIds.filter { it.isNotBlank() }.take(3)
-        if (topIds.isEmpty()) return
-
-        val primaryId = topIds.first()
-        externalScope.launch(Dispatchers.IO) {
-            for ((index, id) in topIds.withIndex()) {
-                launch {
-                    prefetchSemaphore.withPermit {
-                        try {
-                            PTLog.d("PlaybackPrefetcher", "Viewport pre-fetching top feed video $id")
-                            val bundle = videoRepository.getStreamBundle(id, forceRefresh = false)
-                            if (index == 0 && id == primaryId) {
-                                prewarmPrimaryCandidateBytes(id, bundle)
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            PTLog.w("PlaybackPrefetcher", "Viewport prefetch failed for $id: ${e.message}")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun prewarmPrimaryCandidateBytes(videoId: String, bundle: StreamBundle) {
-        if (videoId in prewarmedVideoIds || bundle.isLive || bundle.isUpcoming) return
-        activeBytePrewarmJob?.cancel()
-        activeBytePrewarmJob = externalScope.launch(Dispatchers.IO) {
-            try {
-                ensureActive()
-                prewarmStreamBytesInternal(videoId, bundle)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                PTLog.w("PlaybackPrefetcher", "Byte prewarm skipped for $videoId: ${e.message}")
-            }
-        }
+    fun prefetchViewport(@Suppress("UNUSED_PARAMETER") videoIds: List<String>) {
+        // Intentional no-op to prevent YouTube anti-bot throttling on scroll/feed loads.
     }
 
     private fun CoroutineScope.prewarmStreamBytesInternal(videoId: String, bundle: StreamBundle) {

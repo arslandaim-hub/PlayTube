@@ -47,6 +47,8 @@ class VideoDownloadService : Service() {
     private val muxer = NativeMediaMuxer()
     
     private val activeMissions = java.util.concurrent.ConcurrentHashMap<Long, Job>()
+    private val networkPausedMissions = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    private var staleRecoveryJob: Job? = null
     private var foregroundMissionId: Long = -1L
 
     private val notificationManager by lazy {
@@ -60,7 +62,7 @@ class VideoDownloadService : Service() {
         registerNetworkCallback()
         
         // Recover from stale states (app crash/kill)
-        serviceScope.launch {
+        staleRecoveryJob = serviceScope.launch {
             try {
                 missionDao.getAllMissions().first().forEach { mission ->
                     if (!activeMissions.containsKey(mission.id) &&
@@ -82,18 +84,42 @@ class VideoDownloadService : Service() {
         val missionId = intent?.getLongExtra("missionId", -1L) ?: -1L
         
         when (action) {
-            ACTION_START -> if (missionId != -1L) startMission(missionId)
+            ACTION_START -> {
+                if (missionId != -1L) {
+                    startMission(missionId)
+                } else if (foregroundMissionId == -1L) {
+                    // Satisfy Android 12+ startForegroundService() contract even for invalid/redelivered intents
+                    startForeground(notificationIdForMission(0L), createInitialNotification())
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                }
+            }
             ACTION_STOP -> if (missionId != -1L) stopMission(missionId)
+            ACTION_PAUSE_FOR_NETWORK -> if (missionId != -1L) pauseMissionForNetwork(missionId)
+            else -> {
+                if (foregroundMissionId == -1L && activeMissions.isEmpty()) {
+                    startForeground(notificationIdForMission(0L), createInitialNotification())
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                }
+            }
         }
         
         return START_REDELIVER_INTENT
     }
 
     private fun startMission(missionId: Long) {
-        if (activeMissions.containsKey(missionId)) return
+        networkPausedMissions.remove(missionId)
+        if (activeMissions.containsKey(missionId)) {
+            if (foregroundMissionId == -1L) {
+                promoteToForeground(missionId)
+            }
+            return
+        }
 
-        val job = serviceScope.launch {
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) {
             try {
+                staleRecoveryJob?.join()
                 var mission = missionDao.getMissionById(missionId) ?: return@launch
                 
                 updateNotification(missionId, "Preparing...", 0)
@@ -144,10 +170,19 @@ class VideoDownloadService : Service() {
                 executeDownload(missionId, mission)
             } catch (e: Exception) {
                 if (e is CancellationException) {
-                    PTLog.d("VideoDownloadService", "Mission $missionId cancelled/paused")
-                    missionDao.updateStatus(missionId, MissionStatus.PAUSED)
-                    missionDao.getMissionById(missionId)?.let {
-                        downloadDao.setDownloadStatus(it.videoId, DownloadStatus.PAUSED)
+                    val pausedForNetwork = networkPausedMissions.remove(missionId)
+                    if (pausedForNetwork) {
+                        PTLog.d("VideoDownloadService", "Mission $missionId paused for network loss; queued for auto-resume")
+                        missionDao.updateStatus(missionId, MissionStatus.QUEUED)
+                        missionDao.getMissionById(missionId)?.let {
+                            downloadDao.setDownloadStatus(it.videoId, DownloadStatus.WAITING)
+                        }
+                    } else {
+                        PTLog.d("VideoDownloadService", "Mission $missionId cancelled/paused")
+                        missionDao.updateStatus(missionId, MissionStatus.PAUSED)
+                        missionDao.getMissionById(missionId)?.let {
+                            downloadDao.setDownloadStatus(it.videoId, DownloadStatus.PAUSED)
+                        }
                     }
                     return@launch
                 }
@@ -249,7 +284,7 @@ class VideoDownloadService : Service() {
                         stopSelf()
                     }
                 } else if (!hasQueuedForNetwork && !keepTerminalNotification) {
-                    notificationManager.cancel(NOTIFICATION_ID_BASE + missionId.toInt())
+                    notificationManager.cancel(notificationIdForMission(missionId))
                 }
             }
         }
@@ -257,10 +292,11 @@ class VideoDownloadService : Service() {
         activeMissions[missionId] = job
         if (foregroundMissionId == -1L) {
             foregroundMissionId = missionId
-            startForeground(NOTIFICATION_ID_BASE + missionId.toInt(), createInitialNotification())
+            startForeground(notificationIdForMission(missionId), createInitialNotification())
         } else {
-            notificationManager.notify(NOTIFICATION_ID_BASE + missionId.toInt(), createInitialNotification())
+            notificationManager.notify(notificationIdForMission(missionId), createInitialNotification())
         }
+        job.start()
     }
 
     private val lastUpdateMap = java.util.concurrent.ConcurrentHashMap<Long, Long>()
@@ -524,18 +560,46 @@ class VideoDownloadService : Service() {
         foregroundMissionId = missionId
         // Update notification to be ongoing and promoted
         val notification = createInitialNotification() // Or get current state if we cached it
-        startForeground(NOTIFICATION_ID_BASE + missionId.toInt(), notification)
+        startForeground(notificationIdForMission(missionId), notification)
     }
 
     private fun stopMission(missionId: Long) {
+        networkPausedMissions.remove(missionId)
         activeMissions[missionId]?.cancel()
         activeMissions.remove(missionId)
-        notificationManager.cancel(NOTIFICATION_ID_BASE + missionId.toInt())
+        notificationManager.cancel(notificationIdForMission(missionId))
         
         serviceScope.launch {
             missionDao.updateStatus(missionId, MissionStatus.PAUSED)
         }
         
+        if (foregroundMissionId == missionId) {
+            foregroundMissionId = -1L
+            val nextMissionId = activeMissions.keys.firstOrNull()
+            if (nextMissionId != null) {
+                promoteToForeground(nextMissionId)
+            } else {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+    }
+
+    private fun pauseMissionForNetwork(missionId: Long) {
+        val runningJob = activeMissions.remove(missionId)
+        if (runningJob != null) {
+            networkPausedMissions.add(missionId)
+            runningJob.cancel()
+        } else {
+            serviceScope.launch {
+                missionDao.updateStatus(missionId, MissionStatus.QUEUED)
+                missionDao.getMissionById(missionId)?.let {
+                    downloadDao.setDownloadStatus(it.videoId, DownloadStatus.WAITING)
+                }
+            }
+        }
+        notificationManager.cancel(notificationIdForMission(missionId))
+
         if (foregroundMissionId == missionId) {
             foregroundMissionId = -1L
             val nextMissionId = activeMissions.keys.firstOrNull()
@@ -557,7 +621,7 @@ class VideoDownloadService : Service() {
             .setOngoing(!finished)
             .setAutoCancel(finished)
             
-        notificationManager.notify(NOTIFICATION_ID_BASE + missionId.toInt(), builder.build())
+        notificationManager.notify(notificationIdForMission(missionId), builder.build())
     }
 
     private fun createInitialNotification(): Notification {
@@ -637,6 +701,12 @@ class VideoDownloadService : Service() {
     companion object {
         const val ACTION_START = "com.arslandaim.playtube.action.START_DOWNLOAD"
         const val ACTION_STOP = "com.arslandaim.playtube.action.STOP_DOWNLOAD"
-        const val NOTIFICATION_ID_BASE = 1000
+        const val ACTION_PAUSE_FOR_NETWORK = "com.arslandaim.playtube.action.PAUSE_FOR_NETWORK"
+        const val NOTIFICATION_ID_BASE = 20_000
+
+        internal fun notificationIdForMission(missionId: Long): Int {
+            val offset = (missionId.coerceAtLeast(0L) % 100_000L).toInt()
+            return NOTIFICATION_ID_BASE + offset
+        }
     }
 }

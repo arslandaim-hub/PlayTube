@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
@@ -53,9 +55,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -192,6 +197,7 @@ fun PlayerScreen(
     val activeReplyParent by viewModel.activeReplyParent.collectAsStateWithLifecycle()
     val currentPlaylist by viewModel.currentPlaylist.collectAsStateWithLifecycle()
     val playlistIndex by viewModel.playlistIndex.collectAsStateWithLifecycle()
+    val isRelatedVideosCompact by viewModel.isRelatedVideosCompact.collectAsStateWithLifecycle()
     val syncTransition = rememberSyncShimmerTransition()
 
     val activeCues by viewModel.currentCues.collectAsStateWithLifecycle()
@@ -306,6 +312,8 @@ fun PlayerScreen(
             onCloseReplies = viewModel::closeReplies,
             currentPlaylist = currentPlaylist,
             playlistIndex = playlistIndex,
+            isRelatedVideosCompact = isRelatedVideosCompact,
+            onToggleRelatedVideosLayout = viewModel::toggleRelatedVideosLayout,
             onPlaylistVideoClick = { video ->
                 currentPlaylist?.let { viewModel.loadVideo(video, it.id, it.title) }
             }
@@ -415,6 +423,8 @@ private fun PlayerContent(
     onCloseReplies: () -> Unit,
     currentPlaylist: com.arslandaim.playtube.domain.model.PlaylistDetails?,
     playlistIndex: Int,
+    isRelatedVideosCompact: Boolean,
+    onToggleRelatedVideosLayout: () -> Unit,
     onPlaylistVideoClick: (VideoItem) -> Unit
 ) {
     val context = LocalContext.current
@@ -629,6 +639,10 @@ private fun PlayerContent(
     if (showDescriptionSheet) {
         val state = uiState as? PlayerUiState.Success
         state?.let {
+            val hideViews = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideViewCounts
+            val hashtags = remember(it.bundle.tags, it.bundle.description) {
+                extractVideoHashtags(it.bundle.tags, it.bundle.description, maxCount = 5)
+            }
             ModalBottomSheet(
                 onDismissRequest = { showDescriptionSheet = false },
                 sheetState = rememberModalBottomSheetState()
@@ -636,19 +650,64 @@ private fun PlayerContent(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
                         text = stringResource(R.string.description),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = it.bundle.description ?: stringResource(R.string.no_description),
-                        style = MaterialTheme.typography.bodyMedium
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = it.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    val meta = buildList {
+                        if (!hideViews && it.bundle.viewCount >= 0L) {
+                            add("${VideoUtils.formatViewCount(it.bundle.viewCount)} views")
+                        }
+                        val date = VideoUtils.formatUploadDate(it.bundle.uploadDate).trim()
+                        if (date.isNotEmpty()) add(date)
+                    }.joinToString(" · ")
+                    if (meta.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (hashtags.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = hashtags.joinToString(" "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = it.bundle.description?.takeIf { desc -> desc.isNotBlank() }
+                                ?: stringResource(R.string.no_description),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            lineHeight = 22.sp,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(32.dp))
                 }
             }
@@ -746,6 +805,50 @@ private fun PlayerContent(
                     modifier = Modifier.clickable {
                         showSettingsSheet = false
                         showSpeedSheet = true
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.repeat_mode)) },
+                    supportingContent = {
+                        Text(
+                            when (repeatMode) {
+                                RepeatMode.OFF -> stringResource(R.string.repeat_off)
+                                RepeatMode.REPEAT_ONE -> stringResource(R.string.repeat_one)
+                                RepeatMode.PLAY_NEXT -> stringResource(R.string.repeat_play_next)
+                            }
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = if (repeatMode == RepeatMode.REPEAT_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            contentDescription = null
+                        )
+                    },
+                    modifier = Modifier.clickable { onRepeatClick() }
+                )
+                ListItem(
+                    headlineContent = { Text("Audio-Only Mode") },
+                    trailingContent = {
+                        Switch(
+                            checked = isAudioOnlyMode,
+                            onCheckedChange = { enabled ->
+                                onSetAudioOnlyMode(enabled)
+                                if (enabled) {
+                                    showSettingsSheet = false
+                                    onBack()
+                                }
+                            },
+                            colors = settingsSwitchColors()
+                        )
+                    },
+                    leadingContent = { Icon(Icons.Default.Headphones, null) },
+                    modifier = Modifier.clickable {
+                        val nextEnabled = !isAudioOnlyMode
+                        onSetAudioOnlyMode(nextEnabled)
+                        if (nextEnabled) {
+                            showSettingsSheet = false
+                            onBack()
+                        }
                     }
                 )
                 ListItem(
@@ -1080,6 +1183,7 @@ private fun PlayerContent(
                                     VideoPlayerView(
                                         player = player,
                                         resizeMode = resizeMode,
+                                        keepScreenOn = isPlaying,
                                         modifier = Modifier.fillMaxSize()
                                     )
 
@@ -1197,7 +1301,7 @@ private fun PlayerContent(
                                         isAutoGenerated = activeSub?.isAutoGenerated == true,
                                         fontSizeSp = subtitleFontSize,
                                         backgroundOpacity = subtitleBackgroundOpacity,
-                                        bottomPaddingDp = if (controlsVisible) 84f else 24f
+                                        bottomPaddingDp = if (controlsVisible) 56f else 16f
                                     )
                                 }
                             }
@@ -1230,16 +1334,28 @@ private fun PlayerContent(
                                     currentPosition = currentPosition,
                                     duration = duration,
                                     isLive = isLive,
+                                    qualityLabel = if (isAudioOnlyMode) "Audio Only" else displayQuality,
+                                    isAudioOnlyMode = isAudioOnlyMode,
                                     isCcEnabled = isCcEnabled,
                                     isIncognito = isIncognito,
                                     hasSubtitles = (uiState as? PlayerUiState.Success)?.bundle?.subtitles?.isNotEmpty() == true,
+                                    chapters = chapters,
                                     isAspectRatioEnabled = isLandscape,
                                     isLandscape = isLandscape,
                                     onPlayPause = onPlayPause,
                                     onSkipNext = onSkipNext,
                                     onSkipPrevious = onSkipPrevious,
+                                    onShowQuality = { showQualityDialog = true },
+                                    onToggleAudioOnly = {
+                                        val nextEnabled = !isAudioOnlyMode
+                                        onSetAudioOnlyMode(nextEnabled)
+                                        if (nextEnabled) {
+                                            onBack()
+                                        }
+                                    },
                                     onToggleSubtitles = onToggleSubtitles,
                                     onShowSubtitleSettings = { showSubtitleSheet = true },
+                                    onShowChapters = { showChaptersSheet = true },
                                     onShowSettings = { showSettingsSheet = true },
                                     onToggleAspectRatio = { cycleAspectRatio() },
                                     onToggleFullscreen = {
@@ -1272,6 +1388,8 @@ private fun PlayerContent(
                                 abLoopStartMs = abLoopState.pointA,
                                 abLoopEndMs = abLoopState.pointB,
                                 onChapterClick = if (chapters.isNotEmpty()) { { showChaptersSheet = true } } else null,
+                                showInlineChapterBadge = false,
+                                activeColor = MaterialTheme.colorScheme.primary,
                                 onSeek = { percentage: Float ->
                                     val totalDuration = duration()
                                     if (totalDuration > 0) {
@@ -1281,6 +1399,7 @@ private fun PlayerContent(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
+                                    .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier)
                             )
 
                             LaunchedEffect(controlsVisible, player.isPlaying) {
@@ -1453,6 +1572,7 @@ private fun PlayerContent(
                                         viewCount = uiState.bundle.viewCount,
                                         uploadDate = uiState.bundle.uploadDate,
                                         description = uiState.bundle.description,
+                                        tags = uiState.bundle.tags,
                                         uploaderName = uiState.uploader,
                                         uploaderThumbnailUrl = uiState.bundle.uploaderThumbnailUrl,
                                         uploaderUrl = uiState.bundle.uploaderUrl,
@@ -1462,13 +1582,11 @@ private fun PlayerContent(
                                         likeCount = uiState.bundle.likeCount,
                                         isSaved = isSaved,
                                         isDownloaded = downloadedIds.contains(videoId),
-                                        repeatMode = repeatMode,
-                                        isAudioOnlyMode = isAudioOnlyMode,
                                         comments = comments,
-                                        commentCount = null, // Extractor doesn't always provide count easily
+                                        commentCount = null,
                                         onToggleSubscription = onToggleSubscription,
                                         onToggleFavorite = { onToggleFavorite(null) },
-                                        onSaveClick = { 
+                                        onSaveClick = {
                                             uiState.bundle.let { bundle ->
                                                 onAddToPlaylistClick(
                                                     VideoItem(
@@ -1480,22 +1598,23 @@ private fun PlayerContent(
                                                         viewCount = bundle.viewCount,
                                                         uploadDate = bundle.uploadDate,
                                                         duration = duration() / 1000,
-                                                        isShort = false // Safely assume not short when building manual item
+                                                        isShort = false
                                                     )
                                                 )
                                             }
                                         },
                                         onDownloadClick = { if (!downloadedIds.contains(videoId)) onDownloadClick(null) },
                                         onShareClick = onShareVideo,
-                                        onRepeatClick = onRepeatClick,
-                                        onToggleAudioOnly = { onSetAudioOnlyMode(!isAudioOnlyMode) },
                                         onChannelClick = onChannelClick,
+                                        onDescriptionClick = { showDescriptionSheet = true },
                                         onCommentsClick = { showCommentsSheet = true }
                                     )
                                 }
 
                                 relatedVideosSection(
                                     relatedVideos = uiState.bundle.relatedVideos,
+                                    isCompactLayout = isRelatedVideosCompact,
+                                    onToggleLayout = onToggleRelatedVideosLayout,
                                     downloadedIds = downloadedIds,
                                     favoriteIds = favoriteIds,
                                     onVideoClick = onVideoClick,
@@ -1512,6 +1631,7 @@ private fun PlayerContent(
                                         viewCount = -1L,
                                         uploadDate = uiState.scheduledTime,
                                         description = null,
+                                        tags = emptyList(),
                                         uploaderName = uiState.uploader,
                                         uploaderThumbnailUrl = null,
                                         uploaderUrl = null,
@@ -1520,7 +1640,6 @@ private fun PlayerContent(
                                         isFavorite = isFavorite,
                                         isSaved = isSaved,
                                         isDownloaded = false,
-                                        repeatMode = repeatMode,
                                         comments = emptyList(),
                                         commentCount = null,
                                         onToggleSubscription = onToggleSubscription,
@@ -1542,8 +1661,9 @@ private fun PlayerContent(
                                         },
                                         onDownloadClick = { },
                                         onShareClick = onShareVideo,
-                                        onRepeatClick = onRepeatClick,
                                         onChannelClick = onChannelClick,
+                                        onDescriptionClick = { },
+                                        showMoreButton = false,
                                         onCommentsClick = { }
                                     )
                                 }
@@ -1677,6 +1797,7 @@ private fun ManualSubtitleView(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @UnstableApi
 @Composable
 private fun PlayerControlsOverlay(
@@ -1684,236 +1805,324 @@ private fun PlayerControlsOverlay(
     currentPosition: () -> Long,
     duration: () -> Long,
     isLive: Boolean,
+    qualityLabel: String,
+    isAudioOnlyMode: Boolean,
     isCcEnabled: Boolean,
     isIncognito: Boolean,
     hasSubtitles: Boolean,
+    chapters: List<VideoChapter>,
     isAspectRatioEnabled: Boolean = true,
     isLandscape: Boolean,
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
+    onShowQuality: () -> Unit,
+    onToggleAudioOnly: () -> Unit,
     onToggleSubtitles: () -> Unit,
     onShowSubtitleSettings: () -> Unit,
+    onShowChapters: () -> Unit,
     onShowSettings: () -> Unit,
     onToggleAspectRatio: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onBack: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val accentColor = MaterialTheme.colorScheme.primary
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.45f))
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.Black.copy(alpha = 0.72f),
+                    0.35f to Color.Black.copy(alpha = 0.24f),
+                    0.65f to Color.Black.copy(alpha = 0.24f),
+                    1.0f to Color.Black.copy(alpha = 0.80f)
+                )
+            )
     ) {
-        // Center Controls Section (Modern Layout)
+        // Top Overlay Bar: Minimize + Quality Pill on left; CC, Audio-Only, (Landscape Aspect), Settings on right
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .then(
+                    if (isLandscape) {
+                        Modifier
+                            .statusBarsPadding()
+                            .displayCutoutPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    } else {
+                        Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    }
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Minimize player",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            Surface(
+                onClick = onShowQuality,
+                color = Color.Black.copy(alpha = 0.52f),
+                shape = CircleShape,
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f))
+            ) {
+                Text(
+                    text = qualityLabel,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+
+            if (isIncognito) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    shape = CircleShape,
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.2f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VisibilityOff,
+                            contentDescription = stringResource(R.string.incognito_label),
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        if (isLandscape) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.incognito_label),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (hasSubtitles) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleSubtitles()
+                                },
+                                onLongClick = onShowSubtitleSettings
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            color = if (isCcEnabled) accentColor else Color.Transparent,
+                            shape = RoundedCornerShape(4.dp),
+                            border = if (isCcEnabled) null else BorderStroke(1.2.dp, Color.White.copy(alpha = 0.85f)),
+                            modifier = Modifier.size(width = 24.dp, height = 18.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "CC",
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    lineHeight = 9.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleAudioOnly()
+                    },
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Headphones,
+                        contentDescription = "Audio-Only Mode",
+                        tint = if (isAudioOnlyMode) accentColor else Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                if (isLandscape) {
+                    IconButton(
+                        onClick = onToggleAspectRatio,
+                        enabled = isAspectRatioEnabled,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AspectRatio,
+                            contentDescription = "Aspect Ratio",
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onShowSettings,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = stringResource(R.string.settings),
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+        }
+
+        // Center Transport Controls
         Row(
             modifier = Modifier.align(Alignment.Center),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(32.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 44.dp else 32.dp)
         ) {
-            Surface(
+            IconButton(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onSkipPrevious()
                 },
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.15f),
-                modifier = Modifier.size(52.dp)
+                modifier = Modifier.size(44.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.SkipPrevious, null, tint = Color.White, modifier = Modifier.size(28.dp))
-                }
+                Icon(
+                    imageVector = Icons.Default.SkipPrevious,
+                    contentDescription = "Previous",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (isLandscape) 34.dp else 28.dp)
+                )
             }
 
-            // Central Play/Pause with custom circular background
             Surface(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onPlayPause()
                 },
                 shape = CircleShape,
-                color = Color.White.copy(alpha = 0.25f),
-                modifier = Modifier
-                    .size(76.dp)
-                    .border(1.5.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                color = Color.Black.copy(alpha = 0.42f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                modifier = Modifier.size(if (isLandscape) 68.dp else 58.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = null,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color.White,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(if (isLandscape) 38.dp else 32.dp)
                     )
                 }
             }
 
-            Surface(
+            IconButton(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onSkipNext()
                 },
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.15f),
-                modifier = Modifier.size(52.dp)
+                modifier = Modifier.size(44.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.SkipNext, null, tint = Color.White, modifier = Modifier.size(28.dp))
-                }
+                Icon(
+                    imageVector = Icons.Default.SkipNext,
+                    contentDescription = "Next",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (isLandscape) 34.dp else 28.dp)
+                )
             }
         }
 
-        // Modern Bottom Bar Section (Timestamps only, Seekbar moved to border)
-        Column(
+        // Bottom Bar (Timestamp + Active Chapter on left, Fullscreen on right, directly above progress bar)
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .displayCutoutPadding()
-                .padding(bottom = 60.dp)
-        ) {
-            // Time Display / Live Badge & Fullscreen Button on bottom right
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isLive) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .background(Color.Red.copy(alpha = 0.8f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .background(Color.White, CircleShape)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "LIVE",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 0.5.sp,
-                                shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 4f)
-                            ),
-                            color = Color.White
-                        )
-                    }
-                } else {
-                    PlayerTimestampTexts(
-                        currentPosition = currentPosition,
-                        duration = duration
-                    )
-                }
-            }
-        }
-
-        // Top Action Pill glassmorphic design
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .displayCutoutPadding()
-                .padding(16.dp),
+                .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier)
+                .padding(start = 14.dp, end = 6.dp, bottom = 28.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .background(Color.Black.copy(alpha = 0.35f), CircleShape)
-                    .size(40.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White, modifier = Modifier.size(22.dp))
-            }
-
-            if (isIncognito) {
-                Spacer(modifier = Modifier.width(12.dp))
-                Surface(
-                    color = Color.Black.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.25f))
+            if (isLive) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .background(accentColor.copy(alpha = 0.9f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.VisibilityOff, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.incognito_label), 
-                            color = Color.White, 
-                            style = MaterialTheme.typography.labelSmall, 
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(Color.White, CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "LIVE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = Color.White
+                    )
                 }
+                Spacer(modifier = Modifier.weight(1f))
+            } else {
+                PlayerTimestampAndChapterRow(
+                    currentPosition = currentPosition,
+                    duration = duration,
+                    chapters = chapters,
+                    onChapterClick = onShowChapters,
+                    modifier = Modifier.weight(1f)
+                )
             }
-            
-            Spacer(modifier = Modifier.weight(1f))
 
-            // Unified Settings Pill
-            Surface(
-                color = Color.Black.copy(alpha = 0.35f),
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.2f))
+            IconButton(
+                onClick = onToggleFullscreen,
+                modifier = Modifier.size(36.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onToggleFullscreen,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = "Fullscreen",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    if (hasSubtitles) {
-                        IconButton(
-                            onClick = onToggleSubtitles,
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isCcEnabled) Icons.Default.ClosedCaption else Icons.Default.ClosedCaptionDisabled,
-                                contentDescription = null,
-                                tint = if (isCcEnabled) Color.Yellow else Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onToggleAspectRatio, 
-                        enabled = isAspectRatioEnabled,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AspectRatio, 
-                            contentDescription = null, 
-                            tint = if (isAspectRatioEnabled) Color.White else Color.White.copy(alpha = 0.38f), 
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    IconButton(onClick = onShowSettings, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Default.Settings, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    }
-                }
+                Icon(
+                    imageVector = if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                    contentDescription = "Fullscreen",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PlayerTimestampTexts(
+private fun PlayerTimestampAndChapterRow(
     currentPosition: () -> Long,
-    duration: () -> Long
+    duration: () -> Long,
+    chapters: List<VideoChapter>,
+    onChapterClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val currentSec by remember(currentPosition) {
         derivedStateOf { currentPosition() / 1000L }
@@ -1921,18 +2130,56 @@ private fun PlayerTimestampTexts(
     val durationSec by remember(duration) {
         derivedStateOf { duration() / 1000L }
     }
-    val textStyle = MaterialTheme.typography.labelMedium.copy(
-        fontWeight = FontWeight.Bold,
-        shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 4f)
-    )
-    Text(
-        text = VideoUtils.formatDuration(currentSec),
-        style = textStyle,
-        color = Color.White
-    )
-    Text(
-        text = VideoUtils.formatDuration(durationSec),
-        style = textStyle,
-        color = Color.White.copy(alpha = 0.8f)
-    )
+    val activeChapterTitle by remember(chapters, currentPosition) {
+        derivedStateOf {
+            if (chapters.isEmpty()) null
+            else {
+                val posMs = currentPosition()
+                chapters.lastOrNull { posMs >= it.startMs }?.title ?: chapters.first().title
+            }
+        }
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
+                    append(VideoUtils.formatDuration(currentSec))
+                }
+                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.68f), fontWeight = FontWeight.Normal)) {
+                    append(" / ")
+                    append(VideoUtils.formatDuration(durationSec))
+                }
+            },
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 12.sp,
+                shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 4f)
+            ),
+            maxLines = 1,
+            softWrap = false
+        )
+
+        if (!activeChapterTitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "· $activeChapterTitle ›",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 4f)
+                ),
+                color = Color.White.copy(alpha = 0.92f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onChapterClick)
+                    .padding(horizontal = 2.dp, vertical = 2.dp)
+            )
+        }
+    }
 }

@@ -60,17 +60,18 @@ fun PersistentProgressBar(
     abLoopStartMs: Long? = null,
     abLoopEndMs: Long? = null,
     onChapterClick: (() -> Unit)? = null,
-    activeColor: Color = Color.Red,
-    bufferedColor: Color = Color.White.copy(alpha = 0.3f),
-    backgroundColor: Color = Color.White.copy(alpha = 0.15f)
+    showInlineChapterBadge: Boolean = true,
+    activeColor: Color = Color(0xFFEA4335),
+    bufferedColor: Color = Color.White.copy(alpha = 0.35f),
+    backgroundColor: Color = Color.White.copy(alpha = 0.18f)
 ) {
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
     val isScrubbing = scrubFraction != null
 
     val animatedHeight by animateDpAsState(
         targetValue = when {
-            isScrubbing -> 8.dp
-            isInteractive -> 6.dp
+            isScrubbing -> 6.dp
+            isInteractive -> 4.dp
             else -> 2.dp
         },
         label = "ProgressBarHeight"
@@ -125,10 +126,17 @@ fun PersistentProgressBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 16.dp)
+            .then(
+                if (isInteractive || isScrubbing) {
+                    Modifier
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = 4.dp)
+                } else {
+                    Modifier
+                }
+            )
     ) {
-        val badgeText = scrubPreviewLabel ?: if (isInteractive && !currentChapterTitle.isNullOrBlank()) "• $currentChapterTitle" else null
+        val badgeText = scrubPreviewLabel ?: if (showInlineChapterBadge && isInteractive && !currentChapterTitle.isNullOrBlank()) "• $currentChapterTitle" else null
         if (!badgeText.isNullOrBlank()) {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Surface(
@@ -158,7 +166,7 @@ fun PersistentProgressBar(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isInteractive) 40.dp else animatedHeight)
+                .height(if (isInteractive) 28.dp else animatedHeight)
                 .then(
                     if (isInteractive) {
                         Modifier

@@ -6,9 +6,7 @@
 package com.arslandaim.playtube.di
 
 import android.content.Context
-import com.arslandaim.playtube.data.local.PreferencesManager
 import com.arslandaim.playtube.data.network.BoundedMemoryCookieJar
-import com.arslandaim.playtube.data.network.DynamicProxySelector
 import com.arslandaim.playtube.data.network.IPv4OnlyDns
 import com.arslandaim.playtube.utils.Constants
 import dagger.Module
@@ -29,10 +27,13 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun provideCookieJar(): BoundedMemoryCookieJar = BoundedMemoryCookieJar()
+
+    @Provides
+    @Singleton
     fun provideOkHttpClient(
         @ApplicationContext context: Context,
-        preferencesManager: PreferencesManager,
-        poTokenProvider: com.arslandaim.playtube.data.network.PoTokenProvider
+        cookieJar: BoundedMemoryCookieJar
     ): OkHttpClient {
         val cacheSize = 50L * 1024L * 1024L // 50MB
         val cacheDirectory = File(context.cacheDir, "http_cache")
@@ -45,25 +46,17 @@ object NetworkModule {
 
         val pool = okhttp3.ConnectionPool(30, 5, TimeUnit.MINUTES)
 
-        val cookieJar = BoundedMemoryCookieJar()
-
         return OkHttpClient.Builder()
             .cache(cache)
             .cookieJar(cookieJar)
             .connectionPool(pool)
             .dispatcher(dispatcher)
             .addInterceptor { chain ->
-                val requestBuilder = chain.request().newBuilder()
-                    .header("User-Agent", Constants.DEFAULT_USER_AGENT)
-
-                // Phase 3: PoToken Integration for streaming requests
-                if (chain.request().url.host.contains("googlevideo.com")) {
-                    val videoId = chain.request().url.queryParameter("id")
-                        ?: chain.request().url.queryParameter("v")
-                    val poToken = poTokenProvider.generatePoToken(videoId)
-                    if (poToken.isNotBlank()) {
-                        requestBuilder.header("X-Goog-Po-Token", poToken)
-                    }
+                val originalRequest = chain.request()
+                val requestBuilder = originalRequest.newBuilder()
+                // Preserve client-specific User-Agent headers set by NewPipeExtractor (e.g., WEB, VISIONOS)
+                if (originalRequest.header("User-Agent") == null) {
+                    requestBuilder.header("User-Agent", Constants.DEFAULT_USER_AGENT)
                 }
 
                 chain.proceed(requestBuilder.build())
@@ -74,7 +67,6 @@ object NetworkModule {
             .retryOnConnectionFailure(true)
             .fastFallback(true)
             .dns(IPv4OnlyDns())
-            .proxySelector(DynamicProxySelector(preferencesManager))
             .build()
     }
 

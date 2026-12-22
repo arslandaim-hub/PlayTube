@@ -23,7 +23,6 @@ import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.arslandaim.playtube.data.network.ClientGateTracker
-import com.arslandaim.playtube.data.network.PoTokenProvider
 import com.arslandaim.playtube.data.network.YouTubeCacheKeyFactory
 import com.arslandaim.playtube.data.network.YouTubeHttpDataSource
 import com.arslandaim.playtube.utils.Constants
@@ -64,7 +63,6 @@ object PlayerModule {
     @Named("HttpDataSourceFactory")
     fun provideHttpDataSourceFactory(
         okHttpClient: OkHttpClient,
-        poTokenProvider: PoTokenProvider,
         clientGateTracker: ClientGateTracker
     ): DataSource.Factory {
         val userAgent = Constants.DEFAULT_USER_AGENT
@@ -72,7 +70,6 @@ object PlayerModule {
             YouTubeHttpDataSource(
                 client = okHttpClient,
                 userAgent = userAgent,
-                poTokenProvider = poTokenProvider,
                 clientGateTracker = clientGateTracker
             )
         }

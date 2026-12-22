@@ -18,16 +18,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.ViewStream
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,28 +43,102 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import androidx.media3.common.util.UnstableApi
 import com.arslandaim.playtube.R
-import com.arslandaim.playtube.domain.model.VideoItem
-import com.arslandaim.playtube.domain.model.StreamBundle
-import com.arslandaim.playtube.ui.components.VideoItemRow
 import com.arslandaim.playtube.domain.model.CommentItem
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import com.arslandaim.playtube.utils.VideoUtils
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import com.arslandaim.playtube.domain.model.PlaylistDetails
+import com.arslandaim.playtube.domain.model.VideoItem
+import com.arslandaim.playtube.ui.components.ThumbnailImage
+import com.arslandaim.playtube.ui.components.ThumbnailQuality
+import com.arslandaim.playtube.ui.components.VideoItemRow
+import com.arslandaim.playtube.ui.components.WatchProgressBar
+import com.arslandaim.playtube.utils.VideoUtils
+
+private val DESCRIPTION_HASHTAG_REGEX = Regex("#([A-Za-z0-9_]{2,24})")
+private val QUALITY_RESOLUTION_TOKEN_REGEX = Regex("""(\d{3,4}p(?:60|50|48)?)""", RegexOption.IGNORE_CASE)
+
+/**
+ * Formats the player quality pill text (e.g., "1080p60 · Auto", "720p · Auto", "1080p", "Local · 1080p").
+ */
+internal fun formatDisplayQualityLabel(
+    preferredQuality: String,
+    currentQuality: String?,
+    activeStreamQuality: String?,
+    statsResolution: String
+): String {
+    val currentTrimmed = currentQuality?.trim().orEmpty()
+    if (currentTrimmed.startsWith("Local", ignoreCase = true)) {
+        val inner = currentTrimmed
+            .substringAfter("(", "")
+            .substringBefore(")")
+            .trim()
+        return if (inner.isNotEmpty()) "Local · $inner" else "Local"
+    }
+
+    if (preferredQuality.equals("Auto", ignoreCase = true)) {
+        val heightFromStats = statsResolution.substringAfter('x', "").trim().toIntOrNull()?.takeIf { it > 0 }
+        val activeCandidate = (activeStreamQuality ?: currentQuality)?.trim().orEmpty()
+        val tokenFromActive = QUALITY_RESOLUTION_TOKEN_REGEX.find(activeCandidate)?.groupValues?.getOrNull(1)
+        val activeHeight = VideoUtils.parseResolutionHeight(tokenFromActive ?: activeCandidate).takeIf { it > 0 }
+
+        val resolvedRes = when {
+            heightFromStats != null && activeHeight == heightFromStats && !tokenFromActive.isNullOrBlank() -> tokenFromActive
+            heightFromStats != null -> "${heightFromStats}p"
+            !tokenFromActive.isNullOrBlank() -> tokenFromActive
+            activeHeight != null -> "${activeHeight}p"
+            else -> ""
+        }
+        return if (resolvedRes.isNotEmpty()) "$resolvedRes · Auto" else "Auto"
+    }
+
+    return preferredQuality.trim().ifEmpty { "Auto" }
+}
+
+/**
+ * Extracts concise hashtag tokens (e.g., "#android", "#media3") from video tags or description text.
+ */
+internal fun extractVideoHashtags(
+    tags: List<String>,
+    description: String?,
+    maxCount: Int = 3
+): List<String> {
+    if (maxCount <= 0) return emptyList()
+    val seen = LinkedHashSet<String>()
+    val result = mutableListOf<String>()
+
+    fun tryAdd(raw: String) {
+        if (result.size >= maxCount) return
+        val cleaned = raw.trim().removePrefix("#")
+        if (cleaned.length !in 2..20) return
+        if (cleaned.any { it.isWhitespace() || (!it.isLetterOrDigit() && it != '_') }) return
+        val key = cleaned.lowercase()
+        if (seen.add(key)) {
+            result.add("#$cleaned")
+        }
+    }
+
+    if (!description.isNullOrBlank()) {
+        DESCRIPTION_HASHTAG_REGEX.findAll(description).forEach { match ->
+            tryAdd(match.groupValues[1])
+            if (result.size >= maxCount) return result
+        }
+    }
+
+    for (tag in tags) {
+        tryAdd(tag)
+        if (result.size >= maxCount) break
+    }
+
+    return result
+}
 
 @UnstableApi
 @Composable
@@ -70,6 +147,7 @@ fun UnifiedMetadataHub(
     viewCount: Long,
     uploadDate: String?,
     description: String?,
+    tags: List<String> = emptyList(),
     uploaderName: String,
     uploaderThumbnailUrl: String?,
     uploaderUrl: String?,
@@ -79,8 +157,6 @@ fun UnifiedMetadataHub(
     likeCount: Long = -1L,
     isSaved: Boolean,
     isDownloaded: Boolean,
-    repeatMode: RepeatMode,
-    isAudioOnlyMode: Boolean = false,
     comments: List<CommentItem>,
     commentCount: Int?,
     onToggleSubscription: () -> Unit,
@@ -88,27 +164,28 @@ fun UnifiedMetadataHub(
     onSaveClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onShareClick: () -> Unit,
-    onRepeatClick: () -> Unit,
-    onToggleAudioOnly: () -> Unit = {},
     onChannelClick: (String) -> Unit,
+    onDescriptionClick: () -> Unit = {},
+    showMoreButton: Boolean = true,
     onCommentsClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
     ) {
-        // 1. Title & Micro-stats
+        // 1. Single-line ellipsized Title & Metadata subtitle with "...more" button
         VideoHeaderSection(
             title = title,
             viewCount = viewCount,
             uploadDate = uploadDate,
-            description = description
+            showMoreButton = showMoreButton,
+            onMoreClick = onDescriptionClick
         )
-        
-        Spacer(modifier = Modifier.height(8.dp))
 
-        // 2. Channel Section
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 2. Flat Channel Row with Pill Subscribe Button
         ChannelInfoSection(
             uploaderName = uploaderName,
             uploaderThumbnailUrl = uploaderThumbnailUrl,
@@ -119,38 +196,27 @@ fun UnifiedMetadataHub(
             onChannelClick = onChannelClick
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // 3. Action Row
+        // 3. 4-Action Pill Bar (Like, Save, Download, Share)
         PlayerActionRow(
             isFavorite = isFavorite,
             likeCount = likeCount,
             isSaved = isSaved,
             isDownloaded = isDownloaded,
-            repeatMode = repeatMode,
-            isAudioOnlyMode = isAudioOnlyMode,
             onToggleFavorite = onToggleFavorite,
             onSaveClick = onSaveClick,
             onDownloadClick = onDownloadClick,
-            onShareClick = onShareClick,
-            onRepeatClick = onRepeatClick,
-            onToggleAudioOnly = onToggleAudioOnly
+            onShareClick = onShareClick
         )
-        
-        Spacer(modifier = Modifier.height(10.dp))
 
-        // 4. Comments Preview
+        // 4. Compact Comments Teaser Card
         if (!com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideComments) {
+            Spacer(modifier = Modifier.height(12.dp))
             CommentsPreviewCard(
                 comments = comments,
                 totalCount = commentCount,
                 onClick = onCommentsClick
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
             )
         }
     }
@@ -226,81 +292,71 @@ fun VideoHeaderSection(
     title: String,
     viewCount: Long,
     uploadDate: String?,
-    description: String? = null
+    showMoreButton: Boolean = true,
+    onMoreClick: () -> Unit = {}
 ) {
-    var isExpanded by remember { mutableStateOf(value = false) }
+    val hideViewCounts = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideViewCounts
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize()
-            .clickable { isExpanded = !isExpanded }
-    ) {
+    val metadataText = remember(viewCount, uploadDate, hideViewCounts) {
+        buildList {
+            if (!hideViewCounts && viewCount >= 0L) {
+                add("${VideoUtils.formatViewCount(viewCount)} views")
+            }
+            val formattedDate = VideoUtils.formatUploadDate(uploadDate).trim()
+            if (formattedDate.isNotEmpty()) {
+                add(formattedDate)
+            }
+        }.joinToString(" · ")
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Black,
-            maxLines = if (isExpanded) 15 else 2,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 18.sp,
+                lineHeight = 23.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp
+            ),
+            maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 24.sp,
-            letterSpacing = (-0.5).sp,
             color = MaterialTheme.colorScheme.onSurface
         )
-        
-        Spacer(modifier = Modifier.height(4.dp))
-        
-        val hideViewCounts = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideViewCounts
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f))
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            if (!hideViewCounts) {
-                Text(
-                    text = "${VideoUtils.formatViewCount(viewCount)} views",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Black
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "•",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-            }
-            Text(
-                text = VideoUtils.formatUploadDate(uploadDate),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = if (isExpanded) "less" else "...more",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.ExtraBold
-            )
-        }
 
-        if (isExpanded && !description.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(14.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(12.dp)
+        if (metadataText.isNotEmpty() || showMoreButton) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
-                    lineHeight = 22.sp,
-                    modifier = Modifier.padding(16.dp)
-                )
+                if (metadataText.isNotEmpty()) {
+                    Text(
+                        text = metadataText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                if (showMoreButton) {
+                    if (metadataText.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = "...more",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(role = Role.Button, onClick = onMoreClick)
+                            .padding(horizontal = 3.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
     }
@@ -317,75 +373,87 @@ fun ChannelInfoSection(
     onToggleSubscription: () -> Unit,
     onChannelClick: (String) -> Unit
 ) {
-    Surface(
+    val hideSubscribers = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideSubscriberCounts
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable { uploaderUrl?.let { onChannelClick(it) } },
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = !uploaderUrl.isNullOrBlank()) {
+                uploaderUrl?.let(onChannelClick)
+            }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = uploaderThumbnailUrl,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentScale = ContentScale.Crop
+            Text(
+                text = uploaderName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
             )
-            
-            Spacer(modifier = Modifier.width(14.dp))
-            
-            Column(modifier = Modifier.weight(1f)) {
+            if (!uploaderThumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = uploaderThumbnailUrl,
+                    contentDescription = uploaderName,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = uploaderName,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (!hideSubscribers && subscriberCount != null && subscriberCount > 0L) {
                 Text(
-                    text = uploaderName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Black,
+                    text = "${VideoUtils.formatNumber(subscriberCount)} subscribers",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                val hideSubscribers = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideSubscriberCounts
-                if (!hideSubscribers && (subscriberCount != null) && (subscriberCount > 0)) {
-                    Text(
-                        text = "${VideoUtils.formatNumber(subscriberCount)} subscribers",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            
-            Button(
-                onClick = onToggleSubscription,
-                colors = if (isSubscribed) {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.onSurface,
-                        contentColor = MaterialTheme.colorScheme.surface
-                    )
-                },
-                shape = RoundedCornerShape(2.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                modifier = Modifier.height(38.dp)
-            ) {
-                Text(
-                    text = if (isSubscribed) stringResource(R.string.subscribed) else stringResource(R.string.subscribe),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.5.sp
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Button(
+            onClick = onToggleSubscription,
+            colors = if (isSubscribed) {
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.onSurface,
+                    contentColor = MaterialTheme.colorScheme.surface
+                )
+            },
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+            modifier = Modifier.height(36.dp)
+        ) {
+            Text(
+                text = if (isSubscribed) stringResource(R.string.subscribed) else stringResource(R.string.subscribe),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
@@ -397,24 +465,20 @@ fun PlayerActionRow(
     likeCount: Long = -1L,
     isSaved: Boolean,
     isDownloaded: Boolean,
-    repeatMode: RepeatMode,
-    isAudioOnlyMode: Boolean = false,
     onToggleFavorite: () -> Unit,
     onSaveClick: () -> Unit,
     onDownloadClick: () -> Unit,
-    onShareClick: () -> Unit,
-    onRepeatClick: () -> Unit,
-    onToggleAudioOnly: () -> Unit = {}
+    onShareClick: () -> Unit
 ) {
     val hideLikes = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideLikeCounts
     val defaultLikeText = if (isFavorite) stringResource(R.string.liked) else stringResource(R.string.like)
-    val likeLabel = if (!hideLikes && likeCount > 0) VideoUtils.formatNumber(likeCount) else defaultLikeText
+    val likeLabel = if (!hideLikes && likeCount > 0L) VideoUtils.formatNumber(likeCount) else defaultLikeText
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         PlayerActionPill(
@@ -425,24 +489,6 @@ fun PlayerActionRow(
         )
 
         PlayerActionPill(
-            icon = Icons.Default.Headphones,
-            label = "Audio Only",
-            active = isAudioOnlyMode,
-            onClick = onToggleAudioOnly
-        )
-        
-        PlayerActionPill(
-            icon = if (repeatMode == RepeatMode.REPEAT_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-            label = when (repeatMode) {
-                RepeatMode.OFF -> stringResource(R.string.repeat_off)
-                RepeatMode.REPEAT_ONE -> stringResource(R.string.repeat_one)
-                RepeatMode.PLAY_NEXT -> stringResource(R.string.repeat_play_next)
-            },
-            active = repeatMode != RepeatMode.OFF,
-            onClick = onRepeatClick
-        )
-
-        PlayerActionPill(
             icon = if (isSaved) Icons.Default.CheckCircle else Icons.AutoMirrored.Filled.PlaylistAdd,
             label = if (isSaved) stringResource(R.string.saved) else stringResource(R.string.save),
             active = isSaved,
@@ -450,7 +496,7 @@ fun PlayerActionRow(
         )
 
         PlayerActionPill(
-            icon = if (isDownloaded) Icons.Default.CheckCircle else Icons.Default.Download,
+            icon = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
             label = if (isDownloaded) stringResource(R.string.downloaded) else stringResource(R.string.download),
             active = isDownloaded,
             onClick = onDownloadClick
@@ -475,21 +521,21 @@ fun PlayerActionPill(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    
+
     val backgroundColor by animateColorAsState(
-        targetValue = if (active) MaterialTheme.colorScheme.primary 
-                      else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        targetValue = if (active) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
         label = "PillBackground"
     )
-    
+
     val contentColor by animateColorAsState(
-        targetValue = if (active) Color.White 
-                      else MaterialTheme.colorScheme.onSurface,
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurface,
         label = "PillContent"
     )
 
     val iconScale by animateFloatAsState(
-        targetValue = if (active) 1.25f else 1.0f,
+        targetValue = if (active) 1.18f else 1.0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessLow
@@ -502,7 +548,7 @@ fun PlayerActionPill(
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             onClick()
         },
-        shape = RoundedCornerShape(2.dp),
+        shape = CircleShape,
         color = backgroundColor,
         modifier = modifier.height(36.dp)
     ) {
@@ -515,17 +561,18 @@ fun PlayerActionPill(
                 imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(16.dp)
                     .scale(iconScale),
                 tint = contentColor
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Medium,
                 color = contentColor,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -534,6 +581,8 @@ fun PlayerActionPill(
 @UnstableApi
 fun LazyListScope.relatedVideosSection(
     relatedVideos: List<VideoItem>,
+    isCompactLayout: Boolean,
+    onToggleLayout: () -> Unit,
     downloadedIds: Set<String>,
     favoriteIds: Set<String>,
     onVideoClick: (VideoItem) -> Unit,
@@ -542,31 +591,315 @@ fun LazyListScope.relatedVideosSection(
     onAddToPlaylistClick: (VideoItem) -> Unit,
     onDownloadClick: (VideoItem) -> Unit,
 ) {
-    item {
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            Spacer(modifier = Modifier.height(8.dp))
+    val uniqueRelatedVideos = relatedVideos.distinctBy { it.id }
+
+    item(key = "up_next_header") {
+        val haptic = LocalHapticFeedback.current
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = stringResource(R.string.related_videos),
+                text = stringResource(R.string.up_next),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                letterSpacing = 0.2.sp
+                color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.height(8.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleLayout()
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier.size(32.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                    )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isCompactLayout) Icons.Rounded.ViewStream else Icons.Rounded.GridView,
+                            contentDescription = if (isCompactLayout) {
+                                "Switch to full-width layout"
+                            } else {
+                                "Switch to compact card layout"
+                            },
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 
-    items(relatedVideos, key = { it.id }) { relatedVideo ->
-        VideoItemRow(
-            video = relatedVideo,
-            isDownloaded = downloadedIds.contains(relatedVideo.id),
-            isFavorite = favoriteIds.contains(relatedVideo.id),
-            onFavoriteClick = { onFavoriteClick(relatedVideo) },
-            onAddToPlaylistClick = { onAddToPlaylistClick(relatedVideo) },
-            onDownloadClick = { onDownloadClick(relatedVideo) },
-            onChannelClick = { onChannelClick(relatedVideo.uploaderUrl ?: "") },
-            onClick = { onVideoClick(relatedVideo) }
-        )
+    items(
+        items = uniqueRelatedVideos,
+        key = { it.id },
+        contentType = { if (isCompactLayout) "related_compact" else "related_full" }
+    ) { relatedVideo ->
+        if (isCompactLayout) {
+            RelatedVideoCompactCard(
+                video = relatedVideo,
+                isDownloaded = downloadedIds.contains(relatedVideo.id),
+                isFavorite = favoriteIds.contains(relatedVideo.id),
+                onFavoriteClick = { onFavoriteClick(relatedVideo) },
+                onAddToPlaylistClick = { onAddToPlaylistClick(relatedVideo) },
+                onDownloadClick = { onDownloadClick(relatedVideo) },
+                onChannelClick = {
+                    relatedVideo.uploaderUrl?.takeIf { it.isNotBlank() }?.let(onChannelClick)
+                },
+                onClick = { onVideoClick(relatedVideo) }
+            )
+        } else {
+            VideoItemRow(
+                video = relatedVideo,
+                isDownloaded = downloadedIds.contains(relatedVideo.id),
+                isFavorite = favoriteIds.contains(relatedVideo.id),
+                onFavoriteClick = { onFavoriteClick(relatedVideo) },
+                onAddToPlaylistClick = { onAddToPlaylistClick(relatedVideo) },
+                onDownloadClick = { onDownloadClick(relatedVideo) },
+                onChannelClick = { onChannelClick(relatedVideo.uploaderUrl ?: "") },
+                onClick = { onVideoClick(relatedVideo) }
+            )
+        }
+    }
+}
+
+@Composable
+fun RelatedVideoCompactCard(
+    video: VideoItem,
+    isDownloaded: Boolean,
+    isFavorite: Boolean,
+    onFavoriteClick: () -> Unit,
+    onAddToPlaylistClick: () -> Unit,
+    onDownloadClick: () -> Unit,
+    onChannelClick: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showMenu by remember { mutableStateOf(false) }
+    val hideViewCounts = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideViewCounts
+    val subtitleText = remember(video.uploaderName, video.viewCount, video.uploadDate, hideViewCounts) {
+        buildList {
+            if (video.uploaderName.isNotBlank()) add(video.uploaderName)
+            if (!hideViewCounts && video.viewCount > 0L) {
+                add("${VideoUtils.formatViewCount(video.viewCount)} views")
+            } else {
+                val date = VideoUtils.formatUploadDate(video.uploadDate).trim()
+                if (date.isNotEmpty()) add(date)
+            }
+        }.joinToString(" · ")
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(134.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                ThumbnailImage(
+                    videoId = video.id,
+                    thumbnailUrl = video.thumbnailUrl,
+                    quality = ThumbnailQuality.Medium,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.Medium
+                )
+
+                if (isDownloaded) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(5.dp)
+                            .size(20.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.DownloadDone,
+                                contentDescription = stringResource(R.string.downloaded),
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (video.isLive) {
+                    Surface(
+                        color = Color(0xFFD32F2F),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(5.dp)
+                    ) {
+                        Text(
+                            text = "LIVE",
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                } else if (video.duration > 0L) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(5.dp)
+                    ) {
+                        Text(
+                            text = VideoUtils.formatDuration(video.duration),
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+
+                val watchProg = video.watchProgress
+                if (watchProg != null && watchProg > 0.02f) {
+                    WatchProgressBar(
+                        progress = watchProg,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = video.title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (subtitleText.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Box(modifier = Modifier.align(Alignment.Top)) {
+                IconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "More options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(if (isFavorite) stringResource(R.string.liked) else stringResource(R.string.like)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onFavoriteClick()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.save)) },
+                        leadingIcon = {
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null)
+                        },
+                        onClick = {
+                            showMenu = false
+                            onAddToPlaylistClick()
+                        }
+                    )
+                    if (!isDownloaded) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.download)) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Download, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onDownloadClick()
+                            }
+                        )
+                    }
+                    if (!video.uploaderUrl.isNullOrBlank()) {
+                        DropdownMenuItem(
+                            text = { Text(video.uploaderName.ifBlank { "Channel" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Person, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onChannelClick()
+                            }
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

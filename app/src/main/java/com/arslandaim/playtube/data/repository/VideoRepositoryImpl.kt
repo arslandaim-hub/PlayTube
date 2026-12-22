@@ -28,8 +28,12 @@ import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.*
+import com.arslandaim.playtube.data.network.BoundedMemoryCookieJar
+import com.arslandaim.playtube.data.network.ClientGateTracker
 import com.arslandaim.playtube.data.network.InFlightRequestCoalescer
 import com.arslandaim.playtube.data.network.ResolvedStreamCache
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -38,7 +42,9 @@ class VideoRepositoryImpl @Inject constructor(
     private val preferencesManager: PreferencesManager,
     private val initializer: NewPipeInitializer,
     private val resolvedStreamCache: ResolvedStreamCache,
-    private val inFlightRequestCoalescer: InFlightRequestCoalescer
+    private val inFlightRequestCoalescer: InFlightRequestCoalescer,
+    private val clientGateTracker: ClientGateTracker,
+    private val cookieJar: BoundedMemoryCookieJar
 ) : VideoRepository {
     private val commentsCache = LruCache<String, CommentsInfoItem>(100)
     private val videoDurationCache = LruCache<String, Long>(4000)
@@ -86,7 +92,11 @@ class VideoRepositoryImpl @Inject constructor(
                     val videoStreams = videoStreamsDeferred.await()
                     val dashVideoStreams = dashVideoStreamsDeferred.await()
                     val durationMs = resolveDurationMs(streamInfo)
-                    val isUpcoming = (isLive && videoStreams.isEmpty()) || streamInfo.viewCount == -1L
+                    val isUpcoming = isUpcomingStream(
+                        isLive = isLive,
+                        hasPlayableStreams = videoStreams.isNotEmpty() || dashVideoStreams.isNotEmpty(),
+                        viewCount = streamInfo.viewCount
+                    )
                     val scheduledStartTime = if (isUpcoming) {
                         streamInfo.uploadDate?.offsetDateTime()?.toString() ?: streamInfo.textualUploadDate
                     } else null
@@ -127,11 +137,29 @@ class VideoRepositoryImpl @Inject constructor(
                     )
                     
                     if (!isIncognito) resolvedStreamCache.put(videoId, bundle)
+                    clientGateTracker.clearBotCheckCooldown()
                     bundle
                 } catch (e: Exception) {
+                    if (isBotCheckError(e)) {
+                        clientGateTracker.recordBotCheck()
+                        cookieJar.clearCookiesForDomain("youtube.com")
+                    }
                     PTLog.e("VideoRepository", "Error fetching stream bundle for $videoId", e)
                     throw e
                 }
+            }
+        }
+    }
+
+    private fun isBotCheckError(error: Throwable): Boolean {
+        return generateSequence(error) { it.cause }.take(8).any { cause ->
+            if (cause is SignInConfirmNotBotException || cause is ReCaptchaException) {
+                true
+            } else {
+                val msg = cause.message.orEmpty()
+                msg.contains("not a bot", ignoreCase = true) ||
+                    msg.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+                    msg.contains("Sign in to confirm", ignoreCase = true)
             }
         }
     }
@@ -423,6 +451,10 @@ class VideoRepositoryImpl @Inject constructor(
 
     override suspend fun preloadStreamBundle(videoId: String) {
         if (videoId.isBlank()) return
+        if (clientGateTracker.isBotCheckCooldownActive()) {
+            PTLog.d("VideoRepository", "Skipping preload for $videoId (bot-check cooldown active)")
+            return
+        }
         if (resolvedStreamCache.get(videoId) != null) return
         try { getStreamBundle(videoId, forceRefresh = false) } catch (e: Exception) { PTLog.w("VideoRepository", "Preload failed for $videoId: ${e.message}") }
     }
@@ -812,5 +844,15 @@ class VideoRepositoryImpl @Inject constructor(
             replyCount = item.replyCount,
             commentId = item.commentId ?: ""
         )
+    }
+
+    companion object {
+        internal fun isUpcomingStream(
+            isLive: Boolean,
+            hasPlayableStreams: Boolean,
+            viewCount: Long
+        ): Boolean {
+            return !hasPlayableStreams && (isLive || viewCount == -1L)
+        }
     }
 }

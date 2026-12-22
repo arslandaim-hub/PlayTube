@@ -145,14 +145,18 @@ class PlayTubeApp : Application(), Configuration.Provider, SingletonImageLoader.
     private fun observeConnectivity() {
         connectivityObserver.observe()
             .onEach { status ->
-                when (status) {
-                    ConnectivityObserver.Status.Available -> {
-                        downloadRepository.resumeAllPausedDownloads()
+                try {
+                    when (status) {
+                        ConnectivityObserver.Status.Available -> {
+                            downloadRepository.resumeAllPausedDownloads()
+                        }
+                        ConnectivityObserver.Status.Lost, ConnectivityObserver.Status.Unavailable -> {
+                            downloadRepository.pauseAllActiveDownloads()
+                        }
+                        else -> {}
                     }
-                    ConnectivityObserver.Status.Lost, ConnectivityObserver.Status.Unavailable -> {
-                        downloadRepository.pauseAllActiveDownloads()
-                    }
-                    else -> {}
+                } catch (e: Exception) {
+                    PTLog.w("PlayTubeApp", "Connectivity state handler failed: ${e.message}")
                 }
             }
             .launchIn(applicationScope)

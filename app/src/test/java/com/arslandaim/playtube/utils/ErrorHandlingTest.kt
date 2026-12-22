@@ -25,8 +25,10 @@ import org.junit.Test
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
+import org.schabi.newpipe.extractor.exceptions.ParsingException
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -149,6 +151,55 @@ class ErrorHandlingTest {
         assertTrue(mapped is PlayTubeError.Unknown)
         assertEquals("Something went wrong. Please try again.", mapped.getMessage())
         assertEquals(raw.message, (mapped as PlayTubeError.Unknown).debugMessage)
+    }
+
+    @Test
+    fun `fromThrowable maps extraction and parsing errors separately from ServerUnavailable`() {
+        val parsing = PlayTubeError.fromThrowable(ParsingException("Could not parse video details"))
+        assertTrue(parsing is PlayTubeError.Extraction)
+        assertTrue(parsing.isRetryable)
+        assertFalse(parsing.getMessage().contains("Could not parse"))
+        assertEquals("Could not parse video details", (parsing as PlayTubeError.Extraction).debugMessage)
+
+        val invalidResponse = PlayTubeError.fromThrowable(ExtractionException("VISIONOS player response is not valid"))
+        assertTrue(invalidResponse is PlayTubeError.Extraction)
+        assertFalse(invalidResponse.getMessage().contains("VISIONOS"))
+        assertEquals(
+            "VISIONOS player response is not valid",
+            (invalidResponse as PlayTubeError.Extraction).debugMessage
+        )
+
+        val botCheck = PlayTubeError.fromThrowable(SignInConfirmNotBotException("Sign in to confirm you're not a bot"))
+        assertTrue(botCheck is PlayTubeError.Extraction)
+        assertTrue(botCheck.getMessage().contains("verification", ignoreCase = true))
+        assertTrue(botCheck.getMessage().contains("VPN", ignoreCase = true))
+        assertEquals(
+            "Sign in to confirm you're not a bot",
+            (botCheck as PlayTubeError.Extraction).debugMessage
+        )
+
+        val wrappedBotCheck = PlayTubeError.fromThrowable(ExtractionException("LOGIN_REQUIRED: Sign in to confirm"))
+        assertTrue(wrappedBotCheck is PlayTubeError.Extraction)
+        assertTrue(wrappedBotCheck.getMessage().contains("verification", ignoreCase = true))
+    }
+
+    @Test
+    fun `fromThrowable maps only real HTTP 5xx errors to ServerUnavailable`() {
+        val invalid503 = HttpDataSource.InvalidResponseCodeException(
+            503,
+            "Service Unavailable",
+            null,
+            emptyMap(),
+            DataSpec.Builder().setUri("https://rr1.googlevideo.com/v").build(),
+            ByteArray(0)
+        )
+        assertTrue(PlayTubeError.fromThrowable(invalid503) is PlayTubeError.ServerUnavailable)
+        assertTrue(PlayTubeError.fromThrowable(Exception("HTTP 503 Service Unavailable")) is PlayTubeError.ServerUnavailable)
+
+        val nonHttp502 = RuntimeException("Failed parsing video item at index 502")
+        val mapped = PlayTubeError.fromThrowable(nonHttp502)
+        assertTrue(mapped is PlayTubeError.Unknown)
+        assertFalse(mapped is PlayTubeError.ServerUnavailable)
     }
 
     @Test

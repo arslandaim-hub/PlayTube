@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.*
@@ -134,6 +133,12 @@ fun CommentItemRow(
     }
 }
 
+private val COMMENT_PREVIEW_WHITESPACE_REGEX = Regex("\\s+")
+
+internal fun formatSingleLineCommentPreview(rawText: String): String {
+    return rawText.replace(COMMENT_PREVIEW_WHITESPACE_REGEX, " ").trim()
+}
+
 @Composable
 fun CommentsPreviewCard(
     comments: List<CommentItem>,
@@ -144,11 +149,12 @@ fun CommentsPreviewCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-        shape = RoundedCornerShape(12.dp)
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(14.dp)
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -156,52 +162,42 @@ fun CommentsPreviewCard(
                 Text(
                     text = "Comments",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Black
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                if (totalCount != null && totalCount > 0) {
+                val displayedCount = totalCount?.takeIf { it > 0 } ?: comments.size.takeIf { it > 0 }
+                if (displayedCount != null) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = VideoUtils.formatNumber(totalCount.toLong()),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = VideoUtils.formatNumber(displayedCount.toLong()),
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(modifier = Modifier.weight(1f))
-                Icon(
-                    imageVector = Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
-            
+
+            Spacer(modifier = Modifier.height(4.dp))
+
             if (comments.isNotEmpty()) {
-                val topComment = comments.first()
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.Top) {
-                    AsyncImage(
-                        model = topComment.authorThumbnailUrl,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = topComment.commentText,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                        lineHeight = 15.sp
-                    )
+                val previewText = remember(comments.first().commentText) {
+                    formatSingleLineCommentPreview(comments.first().commentText)
                 }
-            } else {
-                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "No comments yet. Tap to view.",
+                    text = previewText.ifEmpty { "Tap to view comments" },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    text = "Tap to view comments",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

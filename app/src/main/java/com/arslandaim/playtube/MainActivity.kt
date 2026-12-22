@@ -22,27 +22,45 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.util.Consumer
@@ -73,6 +91,7 @@ import com.arslandaim.playtube.ui.navigation.Destination
 import com.arslandaim.playtube.ui.navigation.toDestination
 import com.arslandaim.playtube.ui.screens.player.MiniPlayerManager
 import com.arslandaim.playtube.ui.screens.player.PlayerOverlay
+import com.arslandaim.playtube.ui.screens.player.shouldAllowBackgroundPlayback
 import com.arslandaim.playtube.ui.screens.settings.UpdateViewModel
 import com.arslandaim.playtube.ui.theme.IncognitoPurple
 import com.arslandaim.playtube.ui.theme.PlayTubeTheme
@@ -91,7 +110,7 @@ import javax.inject.Inject
 class MainActivity : AppCompatActivity() {
     companion object {
         val TOP_BAR_HEIGHT = 56.dp
-        val BOTTOM_BAR_HEIGHT = 52.dp
+        val BOTTOM_BAR_HEIGHT = 62.dp
     }
 
     @Inject lateinit var connectivityObserver: ConnectivityObserver
@@ -130,28 +149,6 @@ class MainActivity : AppCompatActivity() {
             val elapsed = System.currentTimeMillis() - startTime
             val statusKnown = mainViewModel.isOnboardingCompleted.value != null
             !statusKnown && elapsed < 3000
-        }
-
-        // Local Network Protection check (Android 16+ / API 36+)
-        if (Build.VERSION.SDK_INT >= 36) {
-            val permission = if (Build.VERSION.SDK_INT >= 37) {
-                "android.permission.ACCESS_LOCAL_NETWORK"
-            } else {
-                Manifest.permission.NEARBY_WIFI_DEVICES
-            }
-
-            try {
-                if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
-                    // Only request if not previously denied in this session or check rationale
-                    if (shouldShowRequestPermissionRationale(permission)) {
-                        PTLog.d("MainActivity", "Local Network permission rationale needed.")
-                        // For simplicity in startup, we just launch, but a dialog would be better
-                    }
-                    requestPermissionLauncher.launch(permission)
-                }
-            } catch (e: Exception) {
-                PTLog.e("MainActivity", "Failed to request local network permission", e)
-            }
         }
 
         // Observe critical events
@@ -268,10 +265,6 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val currentVideo by miniPlayerManager.currentVideo.collectAsStateWithLifecycle()
-                
-                androidx.activity.compose.BackHandler(enabled = isExpanded) {
-                    currentVideo?.let { miniPlayerManager.minimize(it) } ?: miniPlayerManager.close()
-                }
 
                 val isIncognitoMode by mainViewModel.isIncognitoMode.collectAsStateWithLifecycle()
                 val isOffline by mainViewModel.isOffline.collectAsStateWithLifecycle()
@@ -312,9 +305,9 @@ class MainActivity : AppCompatActivity() {
                 
                 val barsVisibilityProgress by animateFloatAsState(
                     targetValue = if (showBars && uiState.isBarsVisible) 1f else 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
+                    animationSpec = tween(
+                        durationMillis = 260,
+                        easing = FastOutSlowInEasing
                     ),
                     label = "BarsVisibility"
                 )
@@ -358,34 +351,33 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                Scaffold(
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    topBar = {
-                        if (showTopBarActual) {
-                            val barsProgress = barsVisibilityProgress
-                            var heightPx by remember { mutableFloatStateOf(0f) }
-                            
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onSizeChanged { heightPx = it.height.toFloat() }
-                                    .graphicsLayer {
-                                        translationY = -heightPx * (1f - barsProgress)
-                                        alpha = barsProgress
-                                    }
-                            ) {
-                                GlassSurface(
-                                    tonalElevation = 0.dp,
-                                    shadowElevation = 0.dp,
-                                    border = null,
-                                    containerColor = MaterialTheme.colorScheme.background
-                                ) {
-                                    Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-                                        RestorationBanner(isOffline)
-                                        if (uiState.isBarsVisible || barsProgress > 0f) {
-                                            Box(modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(TOP_BAR_HEIGHT)
+                val density = LocalDensity.current
+                val statusBarHeightPx = WindowInsets.statusBars.getTop(density)
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .clipToBounds()
+                ) {
+                    Layout(
+                        modifier = Modifier.fillMaxSize(),
+                        content = {
+                            // 0: Collapsible top chrome (kept composed while showTopBarActual is true so height never snaps)
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (showTopBarActual) {
+                                    GlassSurface(
+                                        tonalElevation = 0.dp,
+                                        shadowElevation = 0.dp,
+                                        border = null,
+                                        containerColor = MaterialTheme.colorScheme.background
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            RestorationBanner(isOffline)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(TOP_BAR_HEIGHT)
                                             ) {
                                                 PlayTubeTopAppBar(
                                                     isIncognitoMode = isIncognitoMode,
@@ -427,64 +419,93 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 }
                             }
-                        }
-                    }
-                ) { innerPadding ->
-                    val barsProgress = barsVisibilityProgress
-                    val topPadding = innerPadding.calculateTopPadding()
-                    val density = LocalDensity.current
-                    val statusBarHeightPx = WindowInsets.statusBars.getTop(density).toFloat()
 
-                    Box(modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = topPadding, bottom = innerPadding.calculateBottomPadding())
-                        .graphicsLayer {
-                            val topPaddingPx = topPadding.toPx()
-                            if (topPaddingPx > 0) {
-                                translationY = -(topPaddingPx - statusBarHeightPx) * (1f - barsProgress)
-                            }
-                        }
-                    ) {
-                        NavGraph(
-                            navController = navController,
-                            startDestination = startDestination,
-                            actionTabsPagerState = actionTabsPagerState,
-                            activeOverflowCategory = activeOverflowCategory,
-                            showMoreCategoryFeed = showMoreCategoryFeed,
-                            onOverflowCategorySelected = { category ->
-                                activeOverflowCategory = category
-                                showMoreCategoryFeed = true
-                                homeViewModel.selectCategory(category)
-                            },
-                            onShowMoreOptions = {
-                                showMoreCategoryFeed = false
-                            },
-                            onBarsVisibilityChange = { mainViewModel.setBarsVisibility(it) }
-                        )
-
-                        if (showBars || barsVisibilityProgress > 0f) {
-                            var bottomBarHeightPx by remember { mutableFloatStateOf(0f) }
+                            // 1: Status bar mask so sliding top chrome cleanly tucks beneath system status icons
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .onSizeChanged { bottomBarHeightPx = it.height.toFloat() }
-                                    .graphicsLayer {
-                                        translationY = if (bottomBarHeightPx > 0f) {
-                                            bottomBarHeightPx * (1f - barsVisibilityProgress)
-                                        } else {
-                                            150.dp.toPx() * (1f - barsVisibilityProgress)
-                                        }
-                                        alpha = barsVisibilityProgress
-                                    }
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.background)
+                            )
+
+                            // 2: Main screen content anchored firmly to the bottom of the screen
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                NavGraph(
+                                    navController = navController,
+                                    startDestination = startDestination,
+                                    actionTabsPagerState = actionTabsPagerState,
+                                    activeOverflowCategory = activeOverflowCategory,
+                                    showMoreCategoryFeed = showMoreCategoryFeed,
+                                    onOverflowCategorySelected = { category ->
+                                        activeOverflowCategory = category
+                                        showMoreCategoryFeed = true
+                                        homeViewModel.selectCategory(category)
+                                    },
+                                    onShowMoreOptions = {
+                                        showMoreCategoryFeed = false
+                                    },
+                                    onBarsVisibilityChange = { mainViewModel.setBarsVisibility(it) }
+                                )
+                            }
+                        }
+                    ) { measurables, constraints ->
+                        val topBarPlaceable = measurables[0].measure(
+                            constraints.copy(minWidth = 0, minHeight = 0)
+                        )
+                        val hasTopBar = showTopBarActual && topBarPlaceable.height > 0
+                        val effectiveStatusBarHeight = if (hasTopBar) statusBarHeightPx else 0
+                        val statusBarScrimPlaceable = measurables[1].measure(
+                            constraints.copy(
+                                minHeight = effectiveStatusBarHeight,
+                                maxHeight = effectiveStatusBarHeight
+                            )
+                        )
+                        val currentTopInset = if (hasTopBar) {
+                            (effectiveStatusBarHeight + (topBarPlaceable.height * barsVisibilityProgress).roundToInt())
+                                .coerceIn(0, constraints.maxHeight)
+                        } else {
+                            0
+                        }
+                        val contentHeight = (constraints.maxHeight - currentTopInset).coerceAtLeast(0)
+                        val contentPlaceable = measurables[2].measure(
+                            constraints.copy(minHeight = contentHeight, maxHeight = contentHeight)
+                        )
+
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            contentPlaceable.placeRelative(0, currentTopInset)
+                            if (hasTopBar && barsVisibilityProgress > 0.001f) {
+                                topBarPlaceable.placeRelativeWithLayer(0, effectiveStatusBarHeight) {
+                                    translationY = -topBarPlaceable.height * (1f - barsVisibilityProgress)
+                                }
+                            }
+                            if (effectiveStatusBarHeight > 0) {
+                                statusBarScrimPlaceable.placeRelative(0, 0)
+                            }
+                        }
+                    }
+
+                    // Independent bottom navigation bar layer: slides straight down off-screen at full opacity without flicker
+                    if (showBars) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .graphicsLayer {
+                                    translationY = size.height * (1f - barsVisibilityProgress)
+                                }
+                        ) {
+                            GlassSurface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RectangleShape,
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                                border = null,
+                                containerColor = MaterialTheme.colorScheme.background
                             ) {
-                                GlassSurface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = androidx.compose.ui.graphics.RectangleShape,
-                                    tonalElevation = 0.dp,
-                                    shadowElevation = 0.dp,
-                                    border = null,
-                                    containerColor = MaterialTheme.colorScheme.background
-                                ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                    )
                                     Box(
                                         modifier = Modifier
                                             .navigationBarsPadding()
@@ -492,6 +513,7 @@ class MainActivity : AppCompatActivity() {
                                     ) {
                                         PlayTubeBottomBar(
                                             navController = navController,
+                                            isInteractive = barsVisibilityProgress > 0.1f,
                                             onHomeReselected = {
                                                 if (actionTabsPagerState.currentPage != ACTION_TAB_HOME_INDEX) {
                                                     homeViewModel.stopInlinePlayback()
@@ -518,15 +540,14 @@ class MainActivity : AppCompatActivity() {
                         viewModel = playerViewModel,
                         navController = navController,
                         onClose = { miniPlayerManager.close { playerViewModel.stopPlayback() } },
-                        onMaximize = { miniPlayerManager.maximize() },
+                        onMaximize = { playerViewModel.expandFromMiniPlayer() },
                         onMinimize = { currentVideo?.let { miniPlayerManager.minimize(it) } },
                         onChannelClick = { url ->
                             currentVideo?.let { miniPlayerManager.minimize(it) }
                             navController.navigate(Destination.Channel(url))
                         },
                         onVideoClick = { playerViewModel.loadVideo(it) },
-                        onAddToPlaylistClick = { mainViewModel.showPlaylistSelection(it) },
-                        content = {}
+                        onAddToPlaylistClick = { mainViewModel.showPlaylistSelection(it) }
                     )
                 }
 
@@ -543,7 +564,13 @@ class MainActivity : AppCompatActivity() {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = if (showBars) BOTTOM_BAR_HEIGHT + 24.dp else 16.dp)
+                            .padding(
+                                bottom = if (showBars) {
+                                    (BOTTOM_BAR_HEIGHT * barsVisibilityProgress) + 20.dp
+                                } else {
+                                    16.dp
+                                }
+                            )
                             .then(if (isMiniPlayerActive) Modifier.padding(bottom = 80.dp) else Modifier)
                             .navigationBarsPadding(),
                         contentAlignment = Alignment.BottomCenter
@@ -689,8 +716,11 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         inlineFeedPlayerManager.setAppInForeground(false)
         val isInPictureInPictureMode = isInPictureInPictureMode
-        val isBackgroundPlayEnabled = mainViewModel.isBackgroundPlayEnabled.value
-        if (!isInPictureInPictureMode && !isChangingConfigurations && !isBackgroundPlayEnabled) {
+        val allowBackgroundPlayback = shouldAllowBackgroundPlayback(
+            isBackgroundPlaySettingEnabled = mainViewModel.isBackgroundPlayEnabled.value,
+            isAudioOnlyMode = playerViewModel.isAudioOnlyMode.value
+        )
+        if (!isInPictureInPictureMode && !isChangingConfigurations && !allowBackgroundPlayback) {
             playerViewModel.player.pause()
         }
     }
@@ -720,7 +750,8 @@ class MainActivity : AppCompatActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            if (mainViewModel.isPipEnabled.value && playerViewModel.player.isPlaying) {
+            val isExpanded = miniPlayerManager.visibilityState.value == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Expanded
+            if (mainViewModel.isPipEnabled.value && playerViewModel.player.isPlaying && isExpanded) {
                 updatePipParams()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     try {
@@ -747,7 +778,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleDeepLink(intent: Intent, navController: NavHostController) {
         if (intent.getBooleanExtra("OPEN_PLAYER", false)) {
-            miniPlayerManager.maximize()
+            playerViewModel.expandFromMiniPlayer()
             intent.removeExtra("OPEN_PLAYER")
         }
 
@@ -826,88 +857,172 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
+private data class BottomNavTab(
+    val destination: Destination,
+    val selectedIcon: ImageVector?,
+    val unselectedIcon: ImageVector?,
+    val labelRes: Int
+)
+
 @Composable
 fun PlayTubeBottomBar(
     navController: androidx.navigation.NavHostController,
+    isInteractive: Boolean = true,
     onHomeReselected: () -> Unit = {},
     onShortsReselected: () -> Unit = {}
 ) {
     val shortsOutlined = androidx.compose.ui.res.painterResource(R.drawable.ic_shorts)
     val shortsFilled = androidx.compose.ui.res.painterResource(R.drawable.ic_shorts_filled)
+    val haptic = LocalHapticFeedback.current
 
-    val items: List<Triple<Destination, androidx.compose.ui.graphics.vector.ImageVector?, String>> = listOf(
-        Triple(Destination.Home, Icons.Default.Home, stringResource(R.string.tab_home)),
-        Triple(Destination.Shorts(), null, stringResource(R.string.shorts)),
-        Triple(Destination.Search(""), Icons.Default.Search, stringResource(R.string.search)),
-        Triple(Destination.Library, Icons.Default.LibraryMusic, stringResource(R.string.library))
-    )
-    
-    NavigationBar(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = Color.Transparent,
-        tonalElevation = 0.dp,
-        windowInsets = WindowInsets(0, 0, 0, 0)
+    val items = remember {
+        listOf(
+            BottomNavTab(Destination.Home, Icons.Rounded.Home, Icons.Outlined.Home, R.string.tab_home),
+            BottomNavTab(Destination.Shorts(), null, null, R.string.shorts),
+            BottomNavTab(Destination.Search(""), Icons.Rounded.Search, Icons.Outlined.Search, R.string.search),
+            BottomNavTab(Destination.Library, Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, R.string.library)
+        )
+    }
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = navBackStackEntry?.destination
+    val isOnSubscriptions = currentDestination?.hierarchy?.any {
+        it.route?.contains(Destination.Subscriptions.routeRoot, ignoreCase = true) == true
+    } == true
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        val navBackStackEntry by navController.currentBackStackEntryAsState()
-        val currentDestination = navBackStackEntry?.destination
-        val isOnSubscriptions = currentDestination?.hierarchy?.any {
-            it.route?.contains(Destination.Subscriptions.routeRoot, ignoreCase = true) == true
-        } == true
-        
-        items.forEach { (destination, icon, label) ->
-            val isRouteMatch = currentDestination?.hierarchy?.any { 
-                it.route?.contains(destination.routeRoot, ignoreCase = true) == true 
+        items.forEach { tab ->
+            val destination = tab.destination
+            val label = stringResource(tab.labelRes)
+            val isRouteMatch = currentDestination?.hierarchy?.any {
+                it.route?.contains(destination.routeRoot, ignoreCase = true) == true
             } == true
             val isSelected = isRouteMatch || (destination is Destination.Home && isOnSubscriptions)
-            
-            NavigationBarItem(
-                icon = {
-                    if (icon != null) {
+
+            val contentColor by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                },
+                animationSpec = tween(durationMillis = 180),
+                label = "BottomNavColor"
+            )
+            val indicatorColor by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = tween(durationMillis = 200),
+                label = "BottomNavIndicator"
+            )
+            val indicatorScaleX by animateFloatAsState(
+                targetValue = if (isSelected) 1f else 0.75f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "BottomNavIndicatorScale"
+            )
+            val iconScale by animateFloatAsState(
+                targetValue = if (isSelected) 1.06f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "BottomNavIconScale"
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .selectable(
+                        selected = isSelected,
+                        enabled = isInteractive,
+                        role = Role.Tab,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (!isRouteMatch) {
+                                navController.navigate(destination) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            } else if (destination is Destination.Home) {
+                                onHomeReselected()
+                            } else if (destination is Destination.Shorts) {
+                                onShortsReselected()
+                            }
+                        }
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(52.dp)
+                        .height(30.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { scaleX = indicatorScaleX }
+                            .clip(CircleShape)
+                            .background(indicatorColor)
+                    )
+
+                    val iconModifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
+
+                    val vectorIcon = if (isSelected) tab.selectedIcon else tab.unselectedIcon
+                    if (vectorIcon != null) {
                         Icon(
-                            imageVector = icon,
+                            imageVector = vectorIcon,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp)
+                            tint = contentColor,
+                            modifier = iconModifier
                         )
                     } else {
                         Icon(
                             painter = if (isSelected) shortsFilled else shortsOutlined,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp)
+                            tint = contentColor,
+                            modifier = iconModifier
                         )
                     }
-                },
-                label = { 
-                    Text(
-                        text = label, 
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1
-                    ) 
-                },
-                selected = isSelected,
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    indicatorColor = Color.Transparent
-                ),
-                onClick = {
-                    if (!isRouteMatch) {
-                        navController.navigate(destination) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    } else if (destination is Destination.Home) {
-                        onHomeReselected()
-                    } else if (destination is Destination.Shorts) {
-                        onShortsReselected()
-                    }
                 }
-            )
+
+                Spacer(modifier = Modifier.height(3.dp))
+
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        letterSpacing = 0.1.sp
+                    ),
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

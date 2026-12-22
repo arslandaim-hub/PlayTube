@@ -58,7 +58,6 @@ class PlayerViewModel @Inject constructor(
     private val connectivityObserver: ConnectivityObserver,
     private val playbackManager: PlaybackManager,
     private val playbackPrefetcher: com.arslandaim.playtube.data.network.PlaybackPrefetcher,
-    private val poTokenProvider: com.arslandaim.playtube.data.network.PoTokenProvider,
     private val okHttpClient: okhttp3.OkHttpClient,
     @ApplicationScope private val externalScope: CoroutineScope,
     val miniPlayerManager: MiniPlayerManager,
@@ -181,15 +180,16 @@ class PlayerViewModel @Inject constructor(
         playbackManager.activeStreamQuality,
         playbackStats
     ) { preferred, current, activeQual, stats ->
-        if (preferred == "Auto") {
-            val heightFromStats = stats.resolution.substringAfter('x', "").toIntOrNull()
-            val heightFromQuality = VideoUtils.parseResolutionHeight(activeQual ?: current).takeIf { it > 0 }
-            val res = (heightFromStats ?: heightFromQuality)?.let { "${it}p" } ?: ""
-            if (res.isNotEmpty()) "Auto ($res)" else "Auto"
-        } else {
-            preferred
-        }
+        formatDisplayQualityLabel(
+            preferredQuality = preferred,
+            currentQuality = current,
+            activeStreamQuality = activeQual,
+            statsResolution = stats.resolution
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "Auto")
+
+    val isRelatedVideosCompact: StateFlow<Boolean> = preferencesManager.isRelatedVideosCompact
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     private val _playbackSpeed = MutableStateFlow(1f)
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
@@ -519,7 +519,8 @@ class PlayerViewModel @Inject constructor(
         playlistId: String? = null,
         playlistTitle: String? = null,
         startPositionOverrideMs: Long? = null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        preserveMiniPlayerState: Boolean = false
     ) {
         val videoId = video.id
         if (videoId.isBlank()) return
@@ -530,7 +531,9 @@ class PlayerViewModel @Inject constructor(
         
         val isSameVideo = currentVideoId == videoId && playbackManager.player.mediaItemCount > 0
         if (!forceRefresh && isSameVideo && _uiState.value is PlayerUiState.Success && !(uiState.value as PlayerUiState.Success).bundle.videoStreams.isEmpty()) {
-            miniPlayerManager.maximize()
+            if (!preserveMiniPlayerState) {
+                expandFromMiniPlayer()
+            }
             if (!playbackManager.isPlaying.value && playbackManager.player.playWhenReady) playbackManager.resume()
             return
         }
@@ -539,6 +542,9 @@ class PlayerViewModel @Inject constructor(
             // Persist outgoing video progress while currentVideoId and ExoPlayer still match the outgoing item
             saveWatchProgress()
             playbackManager.stop()
+            if (!preserveMiniPlayerState && playbackManager.isAudioOnlyMode.value) {
+                playbackManager.setAudioOnlyMode(false)
+            }
         }
 
         // If we are navigating within the same playlist, don't clear the playlist state to avoid UI flicker
@@ -552,7 +558,11 @@ class PlayerViewModel @Inject constructor(
         }
 
         if (!isSameVideo) {
-            miniPlayerManager.onNewVideoSelected(video)
+            if (preserveMiniPlayerState && miniPlayerManager.isMinimized.value) {
+                miniPlayerManager.updateMetadata(video)
+            } else {
+                miniPlayerManager.onNewVideoSelected(video)
+            }
         }
         _isLoadingVideo.value = !isSameVideo || playbackManager.player.playbackState == Player.STATE_IDLE
         
@@ -579,7 +589,13 @@ class PlayerViewModel @Inject constructor(
         }
         
         viewModelScope.launch {
-            if (preferencesManager.isBackgroundPlayEnabled.first()) context.startService(Intent(context, PlaybackService::class.java))
+            if (shouldAllowBackgroundPlayback(
+                    isBackgroundPlaySettingEnabled = preferencesManager.isBackgroundPlayEnabled.first(),
+                    isAudioOnlyMode = playbackManager.isAudioOnlyMode.value
+                )
+            ) {
+                runCatching { context.startService(Intent(context, PlaybackService::class.java)) }
+            }
         }
         
         loadingJob = viewModelScope.launch {
@@ -1266,6 +1282,20 @@ class PlayerViewModel @Inject constructor(
     }
     fun setAudioOnlyMode(enabled: Boolean) {
         playbackManager.setAudioOnlyMode(enabled)
+        if (enabled) {
+            runCatching {
+                context.startService(Intent(context, PlaybackService::class.java))
+            }.onFailure { error ->
+                PTLog.w("PlayerViewModel", "Failed to start PlaybackService for audio-only mode: ${error.message}")
+            }
+        }
+    }
+
+    fun expandFromMiniPlayer() {
+        if (playbackManager.isAudioOnlyMode.value) {
+            playbackManager.setAudioOnlyMode(false)
+        }
+        miniPlayerManager.maximize()
     }
     fun setQuality(stream: StreamItem?) {
         val videoId = currentVideoId ?: return
@@ -1292,6 +1322,12 @@ class PlayerViewModel @Inject constructor(
 
     fun toggleStatsForNerds() {
         _showStatsForNerds.value = !_showStatsForNerds.value
+    }
+
+    fun toggleRelatedVideosLayout() {
+        viewModelScope.launch {
+            preferencesManager.setRelatedVideosCompact(!isRelatedVideosCompact.value)
+        }
     }
 
     private fun selectAutoQuality(streams: List<StreamItem>): StreamItem? {
@@ -1383,7 +1419,6 @@ class PlayerViewModel @Inject constructor(
 
             val (normalizedUrl, _) = CaptionTrackResolver.normalizeSubtitleUrl(sub.url, sub.format)
             val candidateUrls = listOf(normalizedUrl, sub.url).filter { it.isNotBlank() }.distinct()
-            val visitorData = poTokenProvider.getVisitorData()
 
             for (targetUrl in candidateUrls) {
                 try {
@@ -1391,13 +1426,6 @@ class PlayerViewModel @Inject constructor(
                         .url(targetUrl)
                         .header("User-Agent", Constants.DEFAULT_USER_AGENT)
                         .header("Accept-Language", "en-US,en;q=0.9")
-
-                    if (targetUrl.contains("youtube.com") || targetUrl.contains("googlevideo.com")) {
-                        requestBuilder.header("Cookie", Constants.YouTube.CONSENT_COOKIE)
-                        if (visitorData.isNotBlank()) {
-                            requestBuilder.header("X-Goog-Visitor-Id", visitorData)
-                        }
-                    }
 
                     okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
                         if (response.isSuccessful) {
@@ -1741,29 +1769,31 @@ class PlayerViewModel @Inject constructor(
     fun playNext() {
         val playlist = _currentPlaylist.value
         val index = _playlistIndex.value
+        val keepMinimized = miniPlayerManager.isMinimized.value
         
         if (playlist != null && index != -1) {
             if (index < playlist.videos.size - 1) {
-                loadVideo(playlist.videos[index + 1], playlist.id, playlist.title)
+                loadVideo(playlist.videos[index + 1], playlist.id, playlist.title, preserveMiniPlayerState = keepMinimized)
             } else if (_repeatMode.value == RepeatMode.PLAY_NEXT && playlist.videos.isNotEmpty()) {
-                loadVideo(playlist.videos[0], playlist.id, playlist.title)
+                loadVideo(playlist.videos[0], playlist.id, playlist.title, preserveMiniPlayerState = keepMinimized)
             }
         } else if (playbackManager.player.hasNextMediaItem()) {
             saveWatchProgress()
             playbackManager.player.seekToNextMediaItem()
         } else {
-            getNextAutoplayVideo()?.let { loadVideo(it) }
+            getNextAutoplayVideo()?.let { loadVideo(it, preserveMiniPlayerState = keepMinimized) }
         }
     }
 
     fun playPrevious() {
         val playlist = _currentPlaylist.value
         val index = _playlistIndex.value
+        val keepMinimized = miniPlayerManager.isMinimized.value
 
         if (playbackManager.player.currentPosition > 5000) {
             playbackManager.seekTo(0)
         } else if (playlist != null && index != -1 && index > 0) {
-            loadVideo(playlist.videos[index - 1], playlist.id, playlist.title)
+            loadVideo(playlist.videos[index - 1], playlist.id, playlist.title, preserveMiniPlayerState = keepMinimized)
         } else {
             _snackbarMessage.tryEmit(context.getString(R.string.no_previous_video))
         }
@@ -1808,6 +1838,9 @@ class PlayerViewModel @Inject constructor(
         retryJob?.cancel()
         preloadingJob?.cancel()
         playbackManager.stop()
+        if (playbackManager.isAudioOnlyMode.value) {
+            playbackManager.setAudioOnlyMode(false)
+        }
         currentVideoId = null
         currentBundle = null
         isStalledDueToNetwork = false

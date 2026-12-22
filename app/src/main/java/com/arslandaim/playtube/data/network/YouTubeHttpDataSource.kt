@@ -36,7 +36,6 @@ import javax.net.ssl.SSLException
 class YouTubeHttpDataSource(
     private val client: OkHttpClient,
     private val userAgent: String,
-    private val poTokenProvider: PoTokenProvider,
     private val clientGateTracker: ClientGateTracker
 ) : BaseDataSource(true), HttpDataSource {
 
@@ -65,14 +64,12 @@ class YouTubeHttpDataSource(
             .header("User-Agent", userAgent)
             .header("Accept-Language", "en-US,en;q=0.9")
 
-        if (targetUrl.contains("youtube.com") || targetUrl.contains("googlevideo.com")) {
-            requestBuilder.header("Cookie", com.arslandaim.playtube.utils.Constants.YouTube.CONSENT_COOKIE)
+        // Apply configured request properties and per-DataSpec headers (DataSpec overrides defaults)
+        for ((name, value) in requestProperties.snapshot) {
+            requestBuilder.header(name, value)
         }
-
-        // Attach PoToken and VisitorData
-        val visitorData = poTokenProvider.getVisitorData()
-        if (visitorData.isNotBlank()) {
-            requestBuilder.header("X-Goog-Visitor-Id", visitorData)
+        for ((name, value) in dataSpec.httpRequestHeaders) {
+            requestBuilder.header(name, value)
         }
 
         // Handle Range Requests
@@ -82,6 +79,7 @@ class YouTubeHttpDataSource(
         }
 
         val request = requestBuilder.build()
+        transferInitializing(dataSpec)
         try {
             val callResponse = client.newCall(request).execute()
             this.response = callResponse
@@ -92,8 +90,7 @@ class YouTubeHttpDataSource(
                 val message = callResponse.message
                 val responseHeaders = callResponse.headers.toMultimap()
                 val errorBytes = runCatching { callResponse.body.bytes() }.getOrDefault(ByteArray(0))
-                runCatching { callResponse.close() }
-                this.response = null
+                closeConnectionQuietly()
                 throw HttpDataSource.InvalidResponseCodeException(
                     code,
                     message,
@@ -106,31 +103,72 @@ class YouTubeHttpDataSource(
 
             clientGateTracker.recordSuccess("ANDROID")
             val body = callResponse.body
-            inputStream = body.byteStream()
-            
+            val stream = body.byteStream()
+            inputStream = stream
+
             val contentLength = body.contentLength()
-            bytesRemaining = if (callResponse.code == 206 && dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                if (contentLength != -1L) contentLength.coerceAtMost(dataSpec.length) else dataSpec.length
+            val bytesToSkip = if (callResponse.code == 200 && dataSpec.position > 0L) {
+                dataSpec.position
+            } else {
+                0L
+            }
+
+            bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                if (contentLength != -1L) {
+                    (contentLength - bytesToSkip).coerceAtLeast(0L).coerceAtMost(dataSpec.length)
+                } else {
+                    dataSpec.length
+                }
             } else if (contentLength != -1L) {
-                contentLength
+                (contentLength - bytesToSkip).coerceAtLeast(0L)
             } else {
                 C.LENGTH_UNSET.toLong()
+            }
+
+            if (bytesToSkip > 0L) {
+                skipBytes(stream, bytesToSkip, dataSpec)
             }
 
             opened = true
             transferStarted(dataSpec)
             return bytesRemaining
         } catch (e: Exception) {
-            val type = if (e is HttpDataSource.HttpDataSourceException) e.type else HttpDataSource.HttpDataSourceException.TYPE_OPEN
+            closeConnectionQuietly()
             if (e is HttpDataSource.HttpDataSourceException) throw e
             throw HttpDataSource.HttpDataSourceException(
                 e.message ?: "Open failed",
                 e as? IOException ?: IOException(e),
                 dataSpec,
                 classifyIoErrorCode(e),
-                type
+                HttpDataSource.HttpDataSourceException.TYPE_OPEN
             )
         }
+    }
+
+    private fun skipBytes(stream: InputStream, bytesToSkip: Long, dataSpec: DataSpec) {
+        var remaining = bytesToSkip
+        val skipBuffer = ByteArray(4096)
+        while (remaining > 0L) {
+            val toRead = remaining.coerceAtMost(skipBuffer.size.toLong()).toInt()
+            val read = stream.read(skipBuffer, 0, toRead)
+            if (read == -1) {
+                throw HttpDataSource.HttpDataSourceException(
+                    "Unexpected EOF while skipping $bytesToSkip bytes",
+                    IOException("Unexpected EOF while skipping to position ${dataSpec.position}"),
+                    dataSpec,
+                    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                    HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                )
+            }
+            remaining -= read
+        }
+    }
+
+    private fun closeConnectionQuietly() {
+        runCatching { inputStream?.close() }
+        runCatching { response?.close() }
+        inputStream = null
+        response = null
     }
 
     private fun classifyIoErrorCode(e: Throwable): Int {

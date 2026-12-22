@@ -21,6 +21,37 @@ class ClientGateTracker @Inject constructor() {
 
     private val gates = ConcurrentHashMap<String, GateState>()
     private val COOLDOWN_DURATION_MS = 5 * 60 * 1000L // 5 minutes
+    @Volatile private var botCheckCooldownUntilMs: Long = 0L
+    internal var clockMs: () -> Long = { System.currentTimeMillis() }
+
+    companion object {
+        const val BOT_CHECK_COOLDOWN_MS = 10 * 60 * 1000L // 10 minutes
+    }
+
+    fun recordBotCheck(durationMs: Long = BOT_CHECK_COOLDOWN_MS) {
+        val now = clockMs()
+        botCheckCooldownUntilMs = maxOf(botCheckCooldownUntilMs, now + durationMs)
+        PTLog.w(
+            "ClientGateTracker",
+            "YouTube bot-check detected; pausing background stream prefetches for ${durationMs / 1000}s"
+        )
+    }
+
+    fun isBotCheckCooldownActive(): Boolean {
+        val until = botCheckCooldownUntilMs
+        if (until <= 0L) return false
+        if (clockMs() < until) return true
+        botCheckCooldownUntilMs = 0L
+        PTLog.d("ClientGateTracker", "YouTube bot-check cooldown expired.")
+        return false
+    }
+
+    fun clearBotCheckCooldown() {
+        if (botCheckCooldownUntilMs > 0L) {
+            botCheckCooldownUntilMs = 0L
+            PTLog.d("ClientGateTracker", "YouTube bot-check cooldown cleared after successful stream extraction.")
+        }
+    }
 
     fun recordSuccess(clientProfile: String) {
         if (clientProfile.isBlank()) return
@@ -36,7 +67,7 @@ class ClientGateTracker @Inject constructor() {
         if (clientProfile.isBlank()) return
         val state = gates.getOrPut(clientProfile) { GateState() }
         val failures = state.consecutiveFailures.incrementAndGet()
-        val now = System.currentTimeMillis()
+        val now = clockMs()
 
         if (statusCode == 403 || statusCode == 429 || failures >= 2) {
             state.demotedUntilMs = now + COOLDOWN_DURATION_MS
@@ -50,7 +81,7 @@ class ClientGateTracker @Inject constructor() {
     fun isClientHealthy(clientProfile: String): Boolean {
         if (clientProfile.isBlank()) return true
         val state = gates[clientProfile] ?: return true
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         if (state.demotedUntilMs > 0L) {
             if (now < state.demotedUntilMs) {
                 return false

@@ -84,7 +84,7 @@
     <string name="discover_new">Откройте для себя что-то новое</string>
     <string name="recent_searches">Недавние поиски</string>
     <string name="clear_all">Очистить всё</string>
-    <string name="sort_relevance">Все</string>
+    <string name="sort_relevance">По релевантности</string>
     <string name="sort_newest">Новые</string>
     <string name="sort_most_viewed">По просмотрам</string>
     <string name="sort_top_rated">Высокий рейтинг</string>
@@ -348,4 +348,7 @@
     <string name="interval_3_hours">Каждые 3 часа</string>
     <string name="interval_6_hours">Каждые 6 часов</string>
     <string name="notification_permission_required">Разрешите уведомления для получения оповещений</string>
+    <string name="content_country">Страна контента</string>
+    <string name="content_country_desc">Регион для трендов и результатов поиска</string>
+    <string name="select_content_country">Выберите страну контента</string>
 </resources>

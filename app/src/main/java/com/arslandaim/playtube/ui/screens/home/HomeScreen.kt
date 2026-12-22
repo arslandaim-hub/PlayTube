@@ -52,11 +52,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.geometry.Offset
+import com.arslandaim.playtube.utils.rememberScrollVisibilityConnection
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.Color
@@ -186,16 +185,7 @@ fun HomeScreen(
         }
     }
 
-    val barsConnection = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val delta = available.y
-                if (delta < -15f) onBarsVisibilityChange(false)
-                if (delta > 15f) onBarsVisibilityChange(true)
-                return Offset.Zero
-            }
-        }
-    }
+    val barsConnection = rememberScrollVisibilityConnection(onBarsVisibilityChange)
 
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(

@@ -18,7 +18,8 @@ import androidx.media3.common.util.UnstableApi
 fun VideoPlayerView(
     player: Player,
     modifier: Modifier = Modifier,
-    resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+    keepScreenOn: Boolean = false
 ) {
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
@@ -41,7 +42,7 @@ fun VideoPlayerView(
         factory = { context ->
             PlayerView(context).apply {
                 this.player = player
-                this.keepScreenOn = true
+                this.keepScreenOn = keepScreenOn
                 this.resizeMode = resizeMode
                 useController = false
                 setKeepContentOnPlayerReset(true)
@@ -55,12 +56,16 @@ fun VideoPlayerView(
             if (view.player != player) {
                 view.player = player
             }
+            if (view.keepScreenOn != keepScreenOn) {
+                view.keepScreenOn = keepScreenOn
+            }
             if (view.resizeMode != resizeMode) {
                 view.resizeMode = resizeMode
             }
             view.subtitleView?.visibility = android.view.View.GONE
         },
         onRelease = { view ->
+            view.keepScreenOn = false
             view.player = null
             playerView = null
         },

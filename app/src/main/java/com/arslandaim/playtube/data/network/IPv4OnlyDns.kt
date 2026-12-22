@@ -18,7 +18,7 @@ class IPv4OnlyDns : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
         val allAddresses = Dns.SYSTEM.lookup(hostname)
         val ipv4Addresses = allAddresses.filterIsInstance<Inet4Address>()
-        
+
         // Return IPv4 addresses if found, otherwise fall back to all (to avoid total failure)
         return ipv4Addresses.ifEmpty { allAddresses }
     }

@@ -33,6 +33,26 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
 
+    internal fun addColumnIfMissing(
+        db: SupportSQLiteDatabase,
+        table: String,
+        column: String,
+        columnDefinition: String
+    ) {
+        val existingColumns = mutableSetOf<String>()
+        db.query("PRAGMA table_info(`$table`)").use { cursor ->
+            val nameIdx = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (nameIdx >= 0) {
+                    existingColumns.add(cursor.getString(nameIdx))
+                }
+            }
+        }
+        if (column !in existingColumns) {
+            db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $columnDefinition")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): PlayTubeDatabase {
@@ -69,13 +89,11 @@ object DatabaseModule {
 
         val migration15To16 = object : Migration(15, 16) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                try {
-                    db.execSQL("ALTER TABLE `downloads` ADD COLUMN `subtitlePath` TEXT")
-                    db.execSQL("ALTER TABLE `downloads` ADD COLUMN `subtitleLanguage` TEXT")
-                    db.execSQL("ALTER TABLE `download_missions` ADD COLUMN `subtitleUrl` TEXT")
-                    db.execSQL("ALTER TABLE `download_missions` ADD COLUMN `subtitlePath` TEXT")
-                    db.execSQL("ALTER TABLE `download_missions` ADD COLUMN `subtitleLanguage` TEXT")
-                } catch (_: Exception) { }
+                addColumnIfMissing(db, "downloads", "subtitlePath", "TEXT")
+                addColumnIfMissing(db, "downloads", "subtitleLanguage", "TEXT")
+                addColumnIfMissing(db, "download_missions", "subtitleUrl", "TEXT")
+                addColumnIfMissing(db, "download_missions", "subtitlePath", "TEXT")
+                addColumnIfMissing(db, "download_missions", "subtitleLanguage", "TEXT")
             }
         }
 
@@ -89,9 +107,7 @@ object DatabaseModule {
 
         val migration17To18 = object : Migration(17, 18) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                try {
-                    db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `notificationsEnabled` INTEGER NOT NULL DEFAULT 1")
-                } catch (_: Exception) { }
+                addColumnIfMissing(db, "subscriptions", "notificationsEnabled", "INTEGER NOT NULL DEFAULT 1")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `channel_notification_state` (`channelId` TEXT NOT NULL, `lastSeenPublishedAt` INTEGER NOT NULL, `lastSeenVideoId` TEXT, `lastCheckedAt` INTEGER NOT NULL, PRIMARY KEY(`channelId`))")
                 db.execSQL("CREATE TABLE IF NOT EXISTS `notified_videos` (`videoId` TEXT NOT NULL, `channelId` TEXT NOT NULL, `notifiedAt` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_notified_videos_notifiedAt` ON `notified_videos` (`notifiedAt`)")
@@ -117,15 +133,9 @@ object DatabaseModule {
 
         val migration20To21 = object : Migration(20, 21) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                try {
-                    db.execSQL("ALTER TABLE `favorites` ADD COLUMN `duration` INTEGER NOT NULL DEFAULT 0")
-                } catch (_: Exception) { }
-                try {
-                    db.execSQL("ALTER TABLE `favorites` ADD COLUMN `viewCount` INTEGER NOT NULL DEFAULT 0")
-                } catch (_: Exception) { }
-                try {
-                    db.execSQL("ALTER TABLE `favorites` ADD COLUMN `uploadDate` TEXT")
-                } catch (_: Exception) { }
+                addColumnIfMissing(db, "favorites", "duration", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "favorites", "viewCount", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "favorites", "uploadDate", "TEXT")
             }
         }
 
@@ -133,18 +143,15 @@ object DatabaseModule {
             object : Migration(startVersion, 21) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     createAllTablesIfNotExists(db)
-                    try {
-                        db.execSQL("ALTER TABLE `subscriptions` ADD COLUMN `notificationsEnabled` INTEGER NOT NULL DEFAULT 1")
-                    } catch (_: Exception) { }
-                    try {
-                        db.execSQL("ALTER TABLE `favorites` ADD COLUMN `duration` INTEGER NOT NULL DEFAULT 0")
-                    } catch (_: Exception) { }
-                    try {
-                        db.execSQL("ALTER TABLE `favorites` ADD COLUMN `viewCount` INTEGER NOT NULL DEFAULT 0")
-                    } catch (_: Exception) { }
-                    try {
-                        db.execSQL("ALTER TABLE `favorites` ADD COLUMN `uploadDate` TEXT")
-                    } catch (_: Exception) { }
+                    addColumnIfMissing(db, "downloads", "subtitlePath", "TEXT")
+                    addColumnIfMissing(db, "downloads", "subtitleLanguage", "TEXT")
+                    addColumnIfMissing(db, "download_missions", "subtitleUrl", "TEXT")
+                    addColumnIfMissing(db, "download_missions", "subtitlePath", "TEXT")
+                    addColumnIfMissing(db, "download_missions", "subtitleLanguage", "TEXT")
+                    addColumnIfMissing(db, "subscriptions", "notificationsEnabled", "INTEGER NOT NULL DEFAULT 1")
+                    addColumnIfMissing(db, "favorites", "duration", "INTEGER NOT NULL DEFAULT 0")
+                    addColumnIfMissing(db, "favorites", "viewCount", "INTEGER NOT NULL DEFAULT 0")
+                    addColumnIfMissing(db, "favorites", "uploadDate", "TEXT")
                     db.execSQL("DROP INDEX IF EXISTS `index_shorts_history_timestamp`")
                     db.execSQL("DROP TABLE IF EXISTS `shorts_history`")
                 }

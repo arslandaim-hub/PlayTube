@@ -100,7 +100,7 @@
     <string name="discover_new">Yeni bir şeyler keşfet</string>
     <string name="recent_searches">Son aramalar</string>
     <string name="clear_all">Tümünü temizle</string>
-    <string name="sort_relevance">Tümü</string>
+    <string name="sort_relevance">Alaka Düzeyi</string>
     <string name="sort_newest">En Yeni</string>
     <string name="sort_most_viewed">En Çok İzlenen</string>
     <string name="sort_top_rated">En Yüksek Puanlı</string>
@@ -350,4 +350,7 @@
     <string name="interval_3_hours">Her 3 saatte bir</string>
     <string name="interval_6_hours">Her 6 saatte bir</string>
     <string name="notification_permission_required">Uyarıları almak için bildirim izni verin</string>
+    <string name="content_country">İçerik Ülkesi</string>
+    <string name="content_country_desc">Trendler ve arama sonuçları için kullanılan bölge</string>
+    <string name="select_content_country">İçerik Ülkesi Seçin</string>
 </resources>

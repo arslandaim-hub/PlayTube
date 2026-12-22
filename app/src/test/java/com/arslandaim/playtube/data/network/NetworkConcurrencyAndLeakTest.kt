@@ -5,8 +5,11 @@
 */
 package com.arslandaim.playtube.data.network
 
+import android.util.Log
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import okhttp3.Call
 import okhttp3.Cookie
@@ -20,6 +23,9 @@ import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -85,31 +91,6 @@ class NetworkConcurrencyAndLeakTest {
     }
 
     @Test
-    fun poTokenProviderIsThreadSafeUnderConcurrentReadsAndWrites() {
-        val provider = PoTokenProvider()
-        val executor = Executors.newFixedThreadPool(12)
-
-        try {
-            val tasks = (0 until 12).map { threadIdx ->
-                Callable {
-                    for (i in 0 until 200) {
-                        val id = "vid_${(threadIdx * 31 + i) % 25}"
-                        provider.setPoToken(id, "token_${threadIdx}_$i")
-                        provider.setVisitorData("visitor_$threadIdx")
-                        provider.generatePoToken(id)
-                        provider.getVisitorData()
-                    }
-                }
-            }
-            executor.invokeAll(tasks).forEach { it.get() }
-        } finally {
-            executor.shutdownNow()
-        }
-
-        assertTrue(provider.getVisitorData().startsWith("visitor_"))
-    }
-
-    @Test
     fun youTubeDownloaderAlwaysClosesOkHttpResponseOnSuccessAndBodyReadFailure() {
         val okHttpClient = mockk<OkHttpClient>()
         val call = mockk<Call>()
@@ -158,5 +139,151 @@ class NetworkConcurrencyAndLeakTest {
         val result = downloader.execute(npRequest)
         assertEquals(200, result.responseCode())
         assertEquals("<html>ok</html>", result.responseBody())
+    }
+
+    @Test
+    fun boundedMemoryCookieJarClearsOnlyMatchingDomainAndSubdomains() {
+        val now = 1_000_000L
+        val jar = BoundedMemoryCookieJar(maxHosts = 16, clockMs = { now })
+
+        fun addCookie(host: String, name: String) {
+            val url = "https://$host/".toHttpUrl()
+            val cookie = Cookie.Builder()
+                .domain(host)
+                .path("/")
+                .name(name)
+                .value("v")
+                .expiresAt(now + 60_000L)
+                .build()
+            jar.saveFromResponse(url, listOf(cookie))
+        }
+
+        addCookie("youtube.com", "a")
+        addCookie("www.youtube.com", "b")
+        addCookie("m.youtube.com", "c")
+        addCookie("example.com", "d")
+
+        jar.clearCookiesForDomain("youtube.com")
+
+        assertEquals(0, jar.loadForRequest("https://youtube.com/".toHttpUrl()).size)
+        assertEquals(0, jar.loadForRequest("https://www.youtube.com/".toHttpUrl()).size)
+        assertEquals(0, jar.loadForRequest("https://m.youtube.com/".toHttpUrl()).size)
+        assertEquals(1, jar.loadForRequest("https://example.com/".toHttpUrl()).size)
+    }
+
+    @Test
+    fun clientGateTrackerEnforcesAndExpiresBotCheckCooldown() {
+        mockkStatic(Log::class)
+        every { Log.d(any(), any()) } returns 0
+        every { Log.w(any(), any<String>()) } returns 0
+        every { Log.w(any(), any<String>(), any()) } returns 0
+        try {
+            var now = 10_000L
+            val tracker = ClientGateTracker().apply { clockMs = { now } }
+
+            assertFalse(tracker.isBotCheckCooldownActive())
+            tracker.recordBotCheck(durationMs = 5_000L)
+            assertTrue(tracker.isBotCheckCooldownActive())
+
+            now += 4_999L
+            assertTrue(tracker.isBotCheckCooldownActive())
+
+            now += 1L
+            assertFalse(tracker.isBotCheckCooldownActive())
+
+            tracker.recordBotCheck(durationMs = 60_000L)
+            assertTrue(tracker.isBotCheckCooldownActive())
+            tracker.clearBotCheckCooldown()
+            assertFalse(tracker.isBotCheckCooldownActive())
+        } finally {
+            unmockkStatic(Log::class)
+        }
+    }
+
+    @Test
+    fun youTubeDownloaderDoesNotRetry429AndRecordsBotCheckCooldown() {
+        mockkStatic(Log::class)
+        every { Log.d(any(), any()) } returns 0
+        every { Log.w(any(), any<String>()) } returns 0
+        every { Log.w(any(), any<String>(), any()) } returns 0
+        try {
+            val okHttpClient = mockk<OkHttpClient>()
+            val call = mockk<Call>()
+            val tracker = ClientGateTracker()
+            val req = Request.Builder().url("https://www.youtube.com/youtubei/v1/player").build()
+            val resp429 = Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(429)
+                .message("Too Many Requests")
+                .body("".toResponseBody("application/json".toMediaType()))
+                .build()
+
+            every { okHttpClient.newCall(any()) } returns call
+            every { call.execute() } returns resp429
+
+            val downloader = YouTubeDownloader(okHttpClient, tracker)
+            val npRequest = NewPipeRequest.Builder()
+                .httpMethod("POST")
+                .url("https://www.youtube.com/youtubei/v1/player")
+                .dataToSend("{}".toByteArray())
+                .build()
+
+            val result = downloader.execute(npRequest)
+            assertEquals(429, result.responseCode())
+            assertTrue(tracker.isBotCheckCooldownActive())
+            verify(exactly = 1) { call.execute() }
+        } finally {
+            unmockkStatic(Log::class)
+        }
+    }
+
+    @Test
+    fun youTubeDownloaderAttachesSocsCookieOnlyOnHtmlPages() {
+        val okHttpClient = mockk<OkHttpClient>()
+        val call = mockk<Call>()
+        val captured = mutableListOf<Request>()
+
+        every { okHttpClient.newCall(capture(captured)) } returns call
+        every { call.execute() } answers {
+            val req = captured.last()
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body("ok".toResponseBody("text/plain".toMediaType()))
+                .build()
+        }
+
+        val downloader = YouTubeDownloader(okHttpClient)
+
+        downloader.execute(
+            NewPipeRequest.Builder()
+                .httpMethod("GET")
+                .url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+                .build()
+        )
+        downloader.execute(
+            NewPipeRequest.Builder()
+                .httpMethod("POST")
+                .url("https://www.youtube.com/youtubei/v1/player")
+                .dataToSend("{}".toByteArray())
+                .build()
+        )
+        downloader.execute(
+            NewPipeRequest.Builder()
+                .httpMethod("GET")
+                .url("https://rr1.googlevideo.com/videoplayback?id=abc")
+                .build()
+        )
+
+        val htmlCookie = captured[0].header("Cookie")
+        assertNotNull(htmlCookie)
+        assertTrue(htmlCookie!!.contains("SOCS="))
+        assertFalse(htmlCookie.contains("CONSENT=YES"))
+
+        assertNull(captured[1].header("Cookie"))
+        assertNull(captured[2].header("Cookie"))
     }
 }

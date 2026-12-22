@@ -191,70 +191,76 @@ private fun LibraryDashboard(
                 }
             }
 
-            // 5. Playlists Section
-            if (playlists.isNotEmpty() || localPlaylists.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.PlaylistPlay, 
-                                null, 
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Text(
-                                text = stringResource(R.string.playlists),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 0.5.sp
-                            )
-                        }
-                        
-                        var showCreateDialog by remember { mutableStateOf(false) }
-                        IconButton(
-                            onClick = { showCreateDialog = true },
-                            modifier = Modifier
-                                .size(32.dp)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape)
-                        ) {
-                            Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
-                        }
-
-                        if (showCreateDialog) {
-                            var name by remember { mutableStateOf("") }
-                            AlertDialog(
-                                onDismissRequest = { showCreateDialog = false },
-                                title = { Text("Create New Playlist") },
-                                text = {
-                                    TextField(
-                                        value = name,
-                                        onValueChange = { name = it },
-                                        placeholder = { Text("Playlist name") },
-                                        singleLine = true
-                                    )
-                                },
-                                confirmButton = {
-                                    TextButton(
-                                        onClick = {
-                                            if (name.isNotBlank()) onCreateLocalPlaylist(name)
-                                            showCreateDialog = false
-                                        }
-                                    ) { Text("Create") }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = { showCreateDialog = false }) { Text("Cancel") }
-                                }
-                            )
-                        }
+            // 5. Playlists Section (always visible so users can create their first playlist)
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.PlaylistPlay,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = stringResource(R.string.playlists),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.5.sp
+                        )
                     }
-                    
+
+                    var showCreateDialog by remember { mutableStateOf(false) }
+                    IconButton(
+                        onClick = { showCreateDialog = true },
+                        modifier = Modifier
+                            .size(32.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), CircleShape)
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = stringResource(R.string.create_new_playlist),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    if (showCreateDialog) {
+                        var name by remember { mutableStateOf("") }
+                        AlertDialog(
+                            onDismissRequest = { showCreateDialog = false },
+                            title = { Text(stringResource(R.string.create_new_playlist)) },
+                            text = {
+                                TextField(
+                                    value = name,
+                                    onValueChange = { name = it },
+                                    placeholder = { Text(stringResource(R.string.playlist_name)) },
+                                    singleLine = true
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        if (name.isNotBlank()) onCreateLocalPlaylist(name.trim())
+                                        showCreateDialog = false
+                                    }
+                                ) { Text(stringResource(R.string.create)) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showCreateDialog = false }) { Text(stringResource(R.string.cancel)) }
+                            }
+                        )
+                    }
+                }
+
+                if (playlists.isEmpty() && localPlaylists.isEmpty()) {
+                    EmptySectionPlaceholder(stringResource(R.string.no_playlists))
+                } else {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 24.dp),
@@ -281,8 +287,8 @@ private fun LibraryDashboard(
                             ModernPlaylistCard(playlist = playlist, onClick = { onPlaylistClick(playlist.playlistId) })
                         }
                     }
-                    Spacer(modifier = Modifier.height(20.dp))
                 }
+                Spacer(modifier = Modifier.height(20.dp))
             }
 
             // 6. Downloads Section

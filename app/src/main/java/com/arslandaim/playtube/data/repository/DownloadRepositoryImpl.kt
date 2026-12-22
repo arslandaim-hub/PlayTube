@@ -29,7 +29,9 @@ class DownloadRepositoryImpl @Inject constructor(
     private val missionDao: MissionDao
 ) : DownloadRepository {
 
-    private val workManager = WorkManager.getInstance(context)
+    private val workManager: WorkManager? by lazy {
+        runCatching { WorkManager.getInstance(context) }.getOrNull()
+    }
 
     override fun getAllDownloads(): Flow<List<DownloadEntity>> = downloadDao.getAllDownloads()
 
@@ -154,7 +156,7 @@ class DownloadRepositoryImpl @Inject constructor(
             missionDao.deleteMission(it)
         }
         
-        workManager.cancelUniqueWork(videoId)
+        workManager?.cancelUniqueWork(videoId)
         downloadDao.updateProgress(videoId, DownloadStatus.FAILED, 0, 0)
         
         // Clean up partial files
@@ -183,7 +185,7 @@ class DownloadRepositoryImpl @Inject constructor(
             missionDao.updateStatus(it.id, MissionStatus.PAUSED)
         }
         
-        workManager.cancelUniqueWork(videoId)
+        workManager?.cancelUniqueWork(videoId)
         val entity = downloadDao.getDownloadById(videoId)
         entity?.let {
             downloadDao.updateDownload(it.copy(status = DownloadStatus.PAUSED))
@@ -259,15 +261,41 @@ class DownloadRepositoryImpl @Inject constructor(
 
     override suspend fun pauseAllActiveDownloads() {
         val active = downloadDao.getActiveDownloads()
-        active.forEach { 
-            pauseDownload(it.videoId)
+        active.forEach { entity ->
+            pauseDownloadForNetwork(entity.videoId)
+        }
+    }
+
+    private suspend fun pauseDownloadForNetwork(videoId: String) {
+        val mission = missionDao.getMissionByVideoId(videoId)
+        mission?.let {
+            runCatching {
+                val intent = Intent(context, VideoDownloadService::class.java).apply {
+                    action = VideoDownloadService.ACTION_PAUSE_FOR_NETWORK
+                    putExtra("missionId", it.id)
+                }
+                context.startService(intent)
+            }
+            missionDao.updateStatus(it.id, MissionStatus.QUEUED)
+        }
+
+        workManager?.cancelUniqueWork(videoId)
+        val entity = downloadDao.getDownloadById(videoId)
+        entity?.let {
+            downloadDao.updateDownload(it.copy(status = DownloadStatus.WAITING))
         }
     }
 
     override suspend fun resumeAllPausedDownloads() {
-        val paused = downloadDao.getPausedDownloads()
-        paused.forEach {
-            resumeDownload(it.videoId)
+        // Only auto-resume downloads interrupted by network loss (WAITING),
+        // preserving downloads explicitly paused by the user (PAUSED).
+        val waiting = downloadDao.getWaitingDownloads()
+        waiting.forEach { entity ->
+            try {
+                resumeDownload(entity.videoId)
+            } catch (e: Exception) {
+                PTLog.w("DownloadRepository", "Deferring auto-resume for ${entity.videoId}: ${e.message}")
+            }
         }
     }
 
@@ -281,7 +309,7 @@ class DownloadRepositoryImpl @Inject constructor(
     }
 
     override suspend fun clearAllDownloads() {
-        workManager.cancelAllWork()
+        workManager?.cancelAllWork()
         val allDownloads = downloadDao.getAllDownloadsList()
         allDownloads.forEach { entity ->
             try {

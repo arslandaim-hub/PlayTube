@@ -104,7 +104,9 @@ class MainViewModel @Inject constructor(
     }
 
     fun setBarsVisibility(visible: Boolean) {
-        _uiState.update { it.copy(isBarsVisible = visible) }
+        _uiState.update { current ->
+            if (current.isBarsVisible == visible) current else current.copy(isBarsVisible = visible)
+        }
     }
 
     fun setPipMode(enabled: Boolean) {

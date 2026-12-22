@@ -5,9 +5,11 @@
 */
 package com.arslandaim.playtube.data.network
 
+import com.arslandaim.playtube.data.local.PreferencesManager
 import com.arslandaim.playtube.utils.PTLog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -15,53 +17,57 @@ import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
-import org.schabi.newpipe.extractor.services.youtube.PoTokenResult
-import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class NewPipeInitializer @Inject constructor(
     private val okHttpClient: OkHttpClient,
-    private val poTokenProvider: PoTokenProvider
+    private val clientGateTracker: ClientGateTracker,
+    private val preferencesManager: PreferencesManager
 ) {
     private val initializationDeferred = CompletableDeferred<Unit>()
     private val mutex = Mutex()
+    @Volatile
     private var isInitialized = false
 
     suspend fun ensureInitialized() {
         if (isInitialized) return
-        
+
         mutex.withLock {
             if (isInitialized) return
-            
+
             try {
+                val savedCountry = runCatching { preferencesManager.contentCountry.first() }.getOrNull()
+                val countryCode = PreferencesManager.resolveContentCountryCode(savedCountry)
                 withContext(Dispatchers.IO) {
                     NewPipe.init(
-                        YouTubeDownloader(okHttpClient),
+                        YouTubeDownloader(okHttpClient, clientGateTracker),
                         Localization.DEFAULT,
-                        ContentCountry("US")
+                        ContentCountry(countryCode)
                     )
-
-                    val poTokenImpl = object : org.schabi.newpipe.extractor.services.youtube.PoTokenProvider {
-                        override fun getWebClientPoToken(s: String): PoTokenResult? {
-                            val vData = poTokenProvider.getVisitorData()
-                            val token = poTokenProvider.generatePoToken(s)
-                            if (vData.isNullOrBlank() || token.isNullOrBlank()) {
-                                return null
-                            }
-                            return PoTokenResult(vData, token, token)
-                        }
-                    }
-                    
-                    YoutubeStreamExtractor.setPoTokenProvider(poTokenImpl)
                 }
                 isInitialized = true
                 initializationDeferred.complete(Unit)
-                PTLog.d("NewPipeInitializer", "NewPipe initialized successfully")
+                PTLog.d("NewPipeInitializer", "NewPipe initialized successfully (country=$countryCode)")
             } catch (e: Exception) {
                 PTLog.e("NewPipeInitializer", "NewPipe initialization failed", e)
                 throw e
+            }
+        }
+    }
+
+    suspend fun updateContentCountry(countryCode: String?) {
+        val resolved = PreferencesManager.resolveContentCountryCode(countryCode)
+        mutex.withLock {
+            if (!isInitialized) return
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    NewPipe.setPreferredContentCountry(ContentCountry(resolved))
+                    PTLog.d("NewPipeInitializer", "Updated NewPipe content country to $resolved")
+                }.onFailure { e ->
+                    PTLog.w("NewPipeInitializer", "Failed to update content country: ${e.message}")
+                }
             }
         }
     }

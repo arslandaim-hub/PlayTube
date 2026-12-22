@@ -85,7 +85,7 @@
     <string name="discover_new">Descubre algo nuevo</string>
     <string name="recent_searches">Búsquedas recientes</string>
     <string name="clear_all">Borrar todo</string>
-    <string name="sort_relevance">Todo</string>
+    <string name="sort_relevance">Relevancia</string>
     <string name="sort_newest">Más recientes</string>
     <string name="sort_most_viewed">Más vistos</string>
     <string name="sort_top_rated">Mejor valorados</string>
@@ -349,4 +349,7 @@
     <string name="interval_3_hours">Cada 3 horas</string>
     <string name="interval_6_hours">Cada 6 horas</string>
     <string name="notification_permission_required">Concede permiso de notificaciones para recibir alertas</string>
+    <string name="content_country">País del contenido</string>
+    <string name="content_country_desc">Región utilizada para tendencias y resultados de búsqueda</string>
+    <string name="select_content_country">Seleccionar país del contenido</string>
 </resources>

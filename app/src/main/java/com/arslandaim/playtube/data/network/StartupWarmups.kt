@@ -24,7 +24,6 @@ import javax.inject.Singleton
 class StartupWarmups @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val newPipeInitializer: NewPipeInitializer,
-    private val poTokenProvider: PoTokenProvider,
     private val homeFeedPreloader: HomeFeedPreloader,
     private val networkUtils: com.arslandaim.playtube.utils.NetworkUtils
 ) {
@@ -82,8 +81,7 @@ class StartupWarmups @Inject constructor(
     private suspend fun prewarmExtractor() {
         try {
             newPipeInitializer.ensureInitialized()
-            val visitorData = poTokenProvider.getVisitorData()
-            PTLog.d("StartupWarmups", "Extractor & visitorData pre-warmed (visitorData len: ${visitorData.length})")
+            PTLog.d("StartupWarmups", "Extractor pre-warmed")
         } catch (e: Exception) {
             PTLog.w("StartupWarmups", "Extractor pre-warming non-fatal error: ${e.message}")
         }

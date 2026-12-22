@@ -36,7 +36,7 @@ fun VideoPlayerGestureDetector(
     content: @Composable () -> Unit,
 ) {
     val doubleTapTimeout = 300L
-    
+
     val currentOnDoubleTapLeft by rememberUpdatedState(onDoubleTapLeft)
     val currentOnDoubleTapRight by rememberUpdatedState(onDoubleTapRight)
     val currentOnSingleTap by rememberUpdatedState(onSingleTap)
@@ -120,13 +120,13 @@ fun VideoPlayerGestureDetector(
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
                         totalDrag += dragAmount
-                        
+
                         if (areVolumeBrightnessGesturesEnabled) {
                             val screenHeight = size.height
                             val screenWidth = size.width
                             val dragPercentage = -dragAmount / screenHeight
                             val sideMargin = screenWidth * 0.30f // 30% from each side
-                            
+
                             if (change.position.x < sideMargin) {
                                 currentOnVerticalSwipeLeft(dragPercentage)
                             } else if (change.position.x > screenWidth - sideMargin) {
@@ -137,7 +137,7 @@ fun VideoPlayerGestureDetector(
                     onDragEnd = {
                         val screenWidth = size.width
                         val sideMargin = screenWidth * 0.30f
-                        
+
                         // Only trigger minimize/maximize if the drag started in the center "dead zone"
                         // to avoid conflicts with volume/brightness adjustments on the sides.
                         val startedInCenter = dragStartX in sideMargin..(screenWidth - sideMargin)

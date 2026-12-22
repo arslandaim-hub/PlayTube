@@ -23,13 +23,6 @@ import org.junit.Test
 class DownloadAndImportSafetyTest {
 
     @Test
-    fun downloadWorker416RangeResetIsStrictlyBounded() {
-        assertTrue(DownloadWorker.shouldResetRangeOn416(allowRangeReset = true, existingSize = 1024L))
-        assertFalse(DownloadWorker.shouldResetRangeOn416(allowRangeReset = false, existingSize = 1024L))
-        assertFalse(DownloadWorker.shouldResetRangeOn416(allowRangeReset = true, existingSize = 0L))
-    }
-
-    @Test
     fun importManagerResetsProcessingFlagEvenWithNoSnackbarCollector() = runBlocking {
         val repo = mockk<DataManagerRepository>()
         val uri = mockk<Uri>()

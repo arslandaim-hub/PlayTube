@@ -165,6 +165,7 @@ class PlaybackManager internal constructor(
     private var loadedSubtitleTrackKey: String? = null
 
     private var sponsorSegments: List<com.arslandaim.playtube.domain.model.SponsorSegment> = emptyList()
+    private val skippedSponsorSegmentIds = mutableSetOf<String>()
     private val _sponsorSegmentsFlow = MutableStateFlow<List<com.arslandaim.playtube.domain.model.SponsorSegment>>(emptyList())
     val sponsorSegmentsFlow: StateFlow<List<com.arslandaim.playtube.domain.model.SponsorSegment>> = _sponsorSegmentsFlow.asStateFlow()
 
@@ -378,6 +379,7 @@ class PlaybackManager internal constructor(
             if (newMediaId != loadedSubtitleVideoId) {
                 clearExternalSubtitleCues()
             }
+            skippedSponsorSegmentIds.clear()
             if (mediaItem != null) {
                 if (newMediaId != null && newMediaId == queuedNextDashVideoId) {
                     isActiveDashAbr = queuedNextDashVideoStreams.isNotEmpty()
@@ -706,6 +708,16 @@ class PlaybackManager internal constructor(
         return buildSingleStreamMediaSource(videoId, bundle, stream, mediaSourceFactory)
     }
 
+    private fun applyVideoTrackDisabled(disabled: Boolean) {
+        val currentParams = player.trackSelectionParameters ?: return
+        val isCurrentlyDisabled = currentParams.disabledTrackTypes?.contains(C.TRACK_TYPE_VIDEO) == true
+        if (isCurrentlyDisabled == disabled) return
+        player.trackSelectionParameters = currentParams
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disabled)
+            .build()
+    }
+
     private fun applyTrackParametersForCurrentSource(targetStream: StreamItem) {
         if (isActiveDashAbr) {
             if (isAutoQualityEnabled) {
@@ -750,6 +762,7 @@ class PlaybackManager internal constructor(
         stopProgressUpdate()
         stopHeartbeat()
         stopBufferingWatchdog()
+        skippedSponsorSegmentIds.clear()
         if (videoId != loadedSubtitleVideoId) {
             clearExternalSubtitleCues()
         }
@@ -766,6 +779,9 @@ class PlaybackManager internal constructor(
         isActiveDashAbr = builtSource.isDashAbr
         activeDashVideoStreams = builtSource.dashVideoStreams
         applyTrackParametersForCurrentSource(stream)
+        val shouldDisableVideoTrack = _isAudioOnlyMode.value &&
+            (bundle.isLive || bundle.bestAudioStreamUrl.isNullOrBlank())
+        applyVideoTrackDisabled(shouldDisableVideoTrack)
         player.setMediaSource(builtSource.mediaSource, effectiveStartMs)
         
         player.prepare()
@@ -879,6 +895,7 @@ class PlaybackManager internal constructor(
         stopProgressUpdate()
         stopBufferingWatchdog()
         stopHeartbeat()
+        skippedSponsorSegmentIds.clear()
         if (videoId != loadedSubtitleVideoId) {
             clearExternalSubtitleCues()
         }
@@ -890,13 +907,19 @@ class PlaybackManager internal constructor(
         _duration.value = 0L
         _bufferedPosition.value = effectiveStartMs
         _currentCues.value = emptyList()
+        applyVideoTrackDisabled(_isAudioOnlyMode.value)
         player.setMediaSource(finalMediaSource, effectiveStartMs)
         player.prepare()
         player.playWhenReady = true
 
         if (bundle != null && bundle.subtitles.isNotEmpty()) {
             val activeSub = bundle.subtitles.first()
-            updateCcState(true, activeSub.languageTag, activeSub)
+            updateCcState(currentCcEnabled, activeSub.languageTag, activeSub)
+        } else {
+            val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
+            trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+            refreshActiveSubtitleCue(effectiveStartMs)
+            syncSubtitleTicker()
         }
     }
 
@@ -904,6 +927,7 @@ class PlaybackManager internal constructor(
         stopProgressUpdate()
         stopBufferingWatchdog()
         stopHeartbeat()
+        skippedSponsorSegmentIds.clear()
         clearExternalSubtitleCues()
         awaitingFirstFrameReset = true
         _renderedVideoId.value = null
@@ -995,7 +1019,7 @@ class PlaybackManager internal constructor(
         val clamped = position.coerceAtLeast(0L)
         refreshActiveSubtitleCue(clamped)
         // Fast ±350ms keyframe tolerance cuts seek decode latency dramatically without noticeable drift
-        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters(350_000L, 350_000L))
+        player.setSeekParameters(FAST_SEEK_PARAMETERS)
         player.seekTo(clamped)
     }
 
@@ -1140,7 +1164,27 @@ class PlaybackManager internal constructor(
 
     fun setSponsorSegments(segments: List<com.arslandaim.playtube.domain.model.SponsorSegment>) {
         sponsorSegments = segments
+        skippedSponsorSegmentIds.clear()
         _sponsorSegmentsFlow.value = segments
+    }
+
+    internal fun checkAndSkipSponsorSegment(currentPos: Long): com.arslandaim.playtube.domain.model.SponsorSegment? {
+        if (sponsorSegments.isEmpty()) return null
+        val matchingSegment = sponsorSegments.firstOrNull { segment ->
+            val durationMs = segment.endMs - segment.startMs
+            if (durationMs <= 0L) return@firstOrNull false
+            val effectiveEndMs = if (durationMs > 500L) segment.endMs - 250L else segment.endMs
+            currentPos >= segment.startMs &&
+                currentPos < effectiveEndMs &&
+                segment.UUID !in skippedSponsorSegmentIds
+        } ?: return null
+
+        skippedSponsorSegmentIds.add(matchingSegment.UUID)
+        PTLog.d("PlaybackManager", "Skipping sponsor segment: ${matchingSegment.category}")
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+        player.seekTo(matchingSegment.endMs)
+        player.setSeekParameters(FAST_SEEK_PARAMETERS)
+        return matchingSegment
     }
 
     @OptIn(UnstableApi::class)
@@ -1204,25 +1248,48 @@ class PlaybackManager internal constructor(
     fun setAudioOnlyMode(enabled: Boolean) {
         if (_isAudioOnlyMode.value == enabled) return
         _isAudioOnlyMode.value = enabled
-        val bundle = currentBundle ?: return
-        val stream = currentStream ?: return
-        val videoId = player.currentMediaItem?.mediaId ?: return
-        if (bundle.isLive || bundle.videoStreams.isEmpty()) return
+
+        val bundle = currentBundle
+        val stream = currentStream
+        val videoId = player.currentMediaItem?.mediaId
+
+        val canSwapDedicatedAudioSource =
+            bundle != null &&
+                stream != null &&
+                !videoId.isNullOrBlank() &&
+                !bundle.isLive &&
+                bundle.videoStreams.isNotEmpty() &&
+                !bundle.bestAudioStreamUrl.isNullOrBlank()
+
+        if (!canSwapDedicatedAudioSource) {
+            // Local files, live streams, or muxed streams without a dedicated audio URL:
+            // toggle video track decoding in-place for instant, gapless continuity.
+            if (!enabled) {
+                awaitingFirstFrameReset = true
+                _renderedVideoId.value = null
+            }
+            applyVideoTrackDisabled(enabled)
+            return
+        }
 
         val pos = player.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = player.isPlaying
+        val shouldPlay = player.isPlaying || player.playWhenReady
         val isManifest = stream.format == "m3u8" || stream.format == "mpd"
         val mediaSourceFactory = createMediaSourceFactory(isManifest)
         val builtSource = buildPlaybackSource(videoId, bundle, stream, mediaSourceFactory)
         isActiveDashAbr = builtSource.isDashAbr
         activeDashVideoStreams = builtSource.dashVideoStreams
         applyTrackParametersForCurrentSource(stream)
+        applyVideoTrackDisabled(false)
+
+        awaitingFirstFrameReset = !enabled
+        _renderedVideoId.value = null
 
         lastPlaybackDisruptionTime = System.currentTimeMillis()
         consecutiveLowBufferTicks = 0
         player.setMediaSource(builtSource.mediaSource, pos)
         player.prepare()
-        if (wasPlaying) player.play()
+        player.playWhenReady = shouldPlay
         val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
         trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
         refreshActiveSubtitleCue(pos)
@@ -1386,16 +1453,8 @@ class PlaybackManager internal constructor(
                 }
 
                 // SponsorBlock Skipping Logic
-                if (sponsorSegments.isNotEmpty()) {
-                    val matchingSegment = sponsorSegments.find { 
-                        currentPos >= it.startMs && currentPos < it.endMs 
-                    }
-                    if (matchingSegment != null) {
-                        PTLog.d("PlaybackManager", "Skipping sponsor segment: ${matchingSegment.category}")
-                        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
-                        player.seekTo(matchingSegment.endMs)
-                        _onSponsorSkipped.emit(matchingSegment)
-                    }
+                checkAndSkipSponsorSegment(currentPos)?.let { matchingSegment ->
+                    _onSponsorSkipped.emit(matchingSegment)
                 }
 
                 // AB Loop Enforcement
@@ -1406,6 +1465,7 @@ class PlaybackManager internal constructor(
                     if (currentPos >= end || currentPos < start) {
                         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
                         player.seekTo(start)
+                        player.setSeekParameters(FAST_SEEK_PARAMETERS)
                     }
                 }
 
@@ -1465,7 +1525,22 @@ class PlaybackManager internal constructor(
         // Both PlaybackManager and ExoPlayer are Singletons. 
         // Releasing the singleton player makes it unusable for the rest of the process lifetime.
     }
+
+    companion object {
+        @UnstableApi
+        internal val FAST_SEEK_PARAMETERS = androidx.media3.exoplayer.SeekParameters(350_000L, 350_000L)
+    }
 }
+
+/**
+ * Single source of truth for whether playback is permitted to continue when PlayTube is minimized.
+ * Audio-Only mode always enables background playback automatically without altering the user's
+ * persisted Background Play setting for standard video playback (which defaults to disabled).
+ */
+fun shouldAllowBackgroundPlayback(
+    isBackgroundPlaySettingEnabled: Boolean,
+    isAudioOnlyMode: Boolean
+): Boolean = isBackgroundPlaySettingEnabled || isAudioOnlyMode
 
 data class PlaybackStats(
     val width: Int = 0,

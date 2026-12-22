@@ -22,18 +22,22 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -60,7 +64,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun SearchScreen(
@@ -68,6 +74,7 @@ fun SearchScreen(
     mainViewModel: MainViewModel,
     updateViewModel: UpdateViewModel,
     libraryViewModel: LibraryViewModel,
+    autoFocus: Boolean = true,
     onBarsVisibilityChange: (Boolean) -> Unit,
     onVideoClick: (VideoItem) -> Unit,
     onShortClick: (String) -> Unit = {},
@@ -100,6 +107,7 @@ fun SearchScreen(
     }
 
     SearchContent(
+        autoFocus = autoFocus,
         searchQuery = searchQuery,
         searchSort = searchSort,
         searchTypeFilter = searchTypeFilter,
@@ -193,6 +201,7 @@ fun SearchScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchContent(
+    autoFocus: Boolean,
     searchQuery: String,
     searchSort: SearchSort,
     searchTypeFilter: SearchTypeFilter,
@@ -233,13 +242,24 @@ private fun SearchContent(
     onBack: () -> Unit
 ) {
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
     var isSearchFocused by remember { mutableStateOf(false) }
     val scrollVisibilityConnection = rememberScrollVisibilityConnection(onBarsVisibilityChange)
 
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
-    
+
+    // Auto-focus search input and open keyboard on fresh entry
+    LaunchedEffect(Unit) {
+        if (autoFocus && searchQuery.isEmpty() && uiState is SearchUiState.Initial) {
+            delay(100.milliseconds)
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
+
     // Reset scroll state when a new search query is initiated
     LaunchedEffect(searchQuery) {
         if (searchQuery.isNotEmpty()) {
@@ -278,16 +298,26 @@ private fun SearchContent(
                                         isSearchFocused = false
                                         onSearch(query)
                                         focusManager.clearFocus()
+                                        keyboardController?.hide()
                                     }
                                 },
                                 isFocused = isSearchFocused,
                                 onFocusChange = { isSearchFocused = it },
+                                focusRequester = focusRequester,
                                 onBack = {
-                                    if (isSearchFocused || searchQuery.isNotEmpty()) {
+                                    if (searchQuery.isNotEmpty()) {
                                         onQueryChange("")
                                         isSearchFocused = false
                                         focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                    } else if (uiState !is SearchUiState.Initial && isSearchFocused) {
+                                        isSearchFocused = false
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
                                     } else {
+                                        isSearchFocused = false
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
                                         onBack()
                                     }
                                 },
@@ -328,7 +358,7 @@ private fun SearchContent(
                             }
                         }
                         
-                        // Type Filter & Sort Chips Row (#33) - Type chips always visible before/after searching
+                        // Type Filter & Sort Select Box Row (#33) - Type chips always visible before/after searching
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -385,40 +415,11 @@ private fun SearchContent(
                                 )
                             }
 
-                            if (uiState is SearchUiState.Success) {
-                                VerticalDivider(
-                                    modifier = Modifier.height(20.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            if (uiState is SearchUiState.Success || uiState is SearchUiState.Loading) {
+                                SearchSortDropdown(
+                                    selectedSort = searchSort,
+                                    onSortSelected = onSortChange
                                 )
-
-                                SearchSort.entries.forEach { sort ->
-                                    val isSelected = searchSort == sort
-                                    FilterChip(
-                                        selected = isSelected,
-                                        onClick = { onSortChange(sort) },
-                                        label = {
-                                            Text(
-                                                text = when (sort) {
-                                                    SearchSort.RELEVANCE -> stringResource(R.string.sort_relevance)
-                                                    SearchSort.UPLOAD_DATE -> stringResource(R.string.sort_newest)
-                                                    SearchSort.VIEW_COUNT -> stringResource(R.string.sort_most_viewed)
-                                                    SearchSort.RATING -> stringResource(R.string.sort_top_rated)
-                                                },
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(2.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                        ),
-                                        border = null,
-                                        modifier = Modifier.height(32.dp)
-                                    )
-                                }
                             }
                         }
                     }
@@ -653,6 +654,7 @@ private fun SearchContent(
                             onQueryChange(suggestion)
                             onSearch(suggestion)
                             focusManager.clearFocus()
+                            keyboardController?.hide()
                         },
                         onDeleteHistory = { onDeleteHistory(it) },
                         onClearHistory = onClearHistory
@@ -786,6 +788,106 @@ private fun SearchItemRenderer(
 }
 
 @Composable
+private fun SearchSortDropdown(
+    selectedSort: SearchSort,
+    onSortSelected: (SearchSort) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val isCustomSort = selectedSort != SearchSort.RELEVANCE
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "SortDropdownArrowRotation"
+    )
+
+    val selectedLabel = searchSortLabel(selectedSort)
+
+    Box(modifier = modifier) {
+        FilterChip(
+            selected = isCustomSort,
+            onClick = { expanded = !expanded },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            },
+            label = {
+                Text(
+                    text = selectedLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (isCustomSort) FontWeight.Black else FontWeight.Bold
+                )
+            },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = arrowRotation }
+                )
+            },
+            shape = RoundedCornerShape(2.dp),
+            colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                selectedTrailingIconColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                iconColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ),
+            border = null,
+            modifier = Modifier.height(32.dp)
+        )
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            SearchSort.entries.forEach { sort ->
+                val isSelected = sort == selectedSort
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = searchSortLabel(sort),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSortSelected(sort)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun searchSortLabel(sort: SearchSort): String = when (sort) {
+    SearchSort.RELEVANCE -> stringResource(R.string.sort_relevance)
+    SearchSort.UPLOAD_DATE -> stringResource(R.string.sort_newest)
+    SearchSort.VIEW_COUNT -> stringResource(R.string.sort_most_viewed)
+    SearchSort.RATING -> stringResource(R.string.sort_top_rated)
+}
+
+@Composable
 fun ModernSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
@@ -793,7 +895,8 @@ fun ModernSearchBar(
     isFocused: Boolean,
     onFocusChange: (Boolean) -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester = remember { FocusRequester() }
 ) {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
@@ -817,6 +920,7 @@ fun ModernSearchBar(
             onValueChange = onQueryChange,
             modifier = Modifier
                 .fillMaxWidth()
+                .focusRequester(focusRequester)
                 .onFocusChanged { onFocusChange(it.isFocused) },
             placeholder = { 
                 Text(

@@ -20,7 +20,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.arslandaim.playtube.data.local.PreferencesManager
 import com.arslandaim.playtube.data.network.AdaptiveDashManifestGenerator
 import com.arslandaim.playtube.data.network.PlaybackPrefetcher
-import com.arslandaim.playtube.data.network.PoTokenProvider
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.model.VideoItem
@@ -298,7 +297,6 @@ class PlayerOfflineRecoveryTest {
             connectivityObserver = connectivityObserver,
             playbackManager = playbackManager,
             playbackPrefetcher = mockk<PlaybackPrefetcher>(relaxed = true),
-            poTokenProvider = mockk<PoTokenProvider>(relaxed = true),
             okHttpClient = mockk<OkHttpClient>(relaxed = true),
             externalScope = testScope,
             miniPlayerManager = mockk<MiniPlayerManager>(relaxed = true),

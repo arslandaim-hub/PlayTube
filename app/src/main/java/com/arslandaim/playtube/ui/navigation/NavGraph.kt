@@ -380,6 +380,7 @@ fun NavGraph(
                 mainViewModel = mainViewModel,
                 updateViewModel = updateViewModel,
                 libraryViewModel = libraryViewModel,
+                autoFocus = search.query.isNullOrBlank(),
                 onBarsVisibilityChange = onBarsVisibilityChange,
                 onVideoClick = { video ->
                     playerViewModel.loadVideo(video)

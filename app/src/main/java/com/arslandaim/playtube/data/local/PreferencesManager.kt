@@ -12,9 +12,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.IOException
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,302 +25,60 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 open class PreferencesManager @Inject constructor(@ApplicationContext context: Context) {
     private val dataStore = context.dataStore
 
-    open val isHistoryEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[HISTORY_ENABLED] ?: true
+    /**
+     * Unified DataStore stream that recovers gracefully from IOException across every preference.
+     */
+    private val safeData: Flow<Preferences> = dataStore.data.catch { exception ->
+        if (exception is IOException) {
+            emit(emptyPreferences())
+        } else {
+            throw exception
         }
+    }
 
-    open val isSearchHistoryPaused: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[SEARCH_HISTORY_PAUSED] ?: false
-        }
+    open val isHistoryEnabled: Flow<Boolean> = safeData.map { it[HISTORY_ENABLED] ?: true }
+    open val isSearchHistoryPaused: Flow<Boolean> = safeData.map { it[SEARCH_HISTORY_PAUSED] ?: false }
+    open val isPipEnabled: Flow<Boolean> = safeData.map { it[PIP_ENABLED] ?: false }
+    open val isBackgroundPlayEnabled: Flow<Boolean> =
+        safeData.map { it[BACKGROUND_PLAY_ENABLED] ?: false }.distinctUntilChanged()
+    open val isSubtitlesEnabled: Flow<Boolean> = safeData.map { it[SUBTITLES_ENABLED] ?: false }
+    open val isOnboardingCompleted: Flow<Boolean> = safeData.map { it[ONBOARDING_COMPLETED] ?: false }
+    open val isSearchGridView: Flow<Boolean> = safeData.map { it[SEARCH_GRID_VIEW] ?: false }
+    open val isRelatedVideosCompact: Flow<Boolean> = safeData.map { it[RELATED_VIDEOS_COMPACT] ?: true }
+    open val isAutoUpdateEnabled: Flow<Boolean> = safeData.map { it[AUTO_UPDATE_ENABLED] ?: false }
+    open val lastNotifiedUpdateVersion: Flow<String?> = safeData.map { it[LAST_NOTIFIED_UPDATE_VERSION] }
+    open val isSubscriptionNotificationsEnabled: Flow<Boolean> =
+        safeData.map { it[SUBSCRIPTION_NOTIFICATIONS_ENABLED] ?: true }
+    open val subscriptionCheckIntervalMinutes: Flow<Int> =
+        safeData.map { it[SUBSCRIPTION_CHECK_INTERVAL_MINUTES] ?: DEFAULT_SUBSCRIPTION_CHECK_INTERVAL_MINUTES }
+    open val isDynamicColorEnabled: Flow<Boolean> = safeData.map { it[DYNAMIC_COLOR_ENABLED] ?: false }
+    open val isBlockAiContentEnabled: Flow<Boolean> = safeData.map { it[BLOCK_AI_CONTENT_ENABLED] ?: false }
+    open val isHideViewCountsEnabled: Flow<Boolean> = safeData.map { it[HIDE_VIEW_COUNTS] ?: false }
+    open val isHideLikeCountsEnabled: Flow<Boolean> = safeData.map { it[HIDE_LIKE_COUNTS] ?: false }
+    open val isHideSubscriberCountsEnabled: Flow<Boolean> = safeData.map { it[HIDE_SUBSCRIBER_COUNTS] ?: false }
+    open val isHideCommentsEnabled: Flow<Boolean> = safeData.map { it[HIDE_COMMENTS] ?: false }
+    open val appThemeColor: Flow<String> = safeData.map { it[APP_THEME_COLOR] ?: "RED" }
+    open val appThemeMode: Flow<String> = safeData.map { it[APP_THEME_MODE] ?: "SYSTEM" }
+    open val isRecommendationsPaused: Flow<Boolean> = safeData.map { it[RECOMMENDATIONS_PAUSED] ?: false }
+    open val isAutoplayEnabled: Flow<Boolean> = safeData.map { it[AUTOPLAY_ENABLED] ?: true }
+    open val isIncognitoMode: Flow<Boolean> = safeData.map { it[INCOGNITO_MODE] ?: false }
+    open val isPlayerGesturesEnabled: Flow<Boolean> = safeData.map { it[PLAYER_GESTURES_ENABLED] ?: true }
+    open val isInlinePlaybackEnabled: Flow<Boolean> = safeData.map { it[INLINE_PLAYBACK_ENABLED] ?: true }
+    open val preferredSubtitleLanguage: Flow<String?> = safeData.map { it[PREFERRED_SUBTITLE_LANGUAGE] }
+    open val preferredQuality: Flow<String> = safeData.map { it[PREFERRED_QUALITY] ?: "Auto" }
+    open val subtitleFontSize: Flow<Float> = safeData.map { it[SUBTITLE_FONT_SIZE] ?: 16f }
+    open val subtitleBackgroundOpacity: Flow<Float> = safeData.map { it[SUBTITLE_BACKGROUND_OPACITY] ?: 0.65f }
+    open val appLanguage: Flow<String?> = safeData.map { it[APP_LANGUAGE] }
+    open val contentCountry: Flow<String?> = safeData.map { it[CONTENT_COUNTRY] }
+    open val lastAppVersion: Flow<Int> = safeData.map { it[LAST_APP_VERSION] ?: 0 }
 
-    open val isPipEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[PIP_ENABLED] ?: false
-        }
+    open val lastPlayedVideoId: Flow<String?> = safeData.map { it[LAST_PLAYED_VIDEO_ID] }
+    open val lastPlayedPosition: Flow<Long> = safeData.map { it[LAST_PLAYED_POSITION] ?: 0L }
+    open val lastPlayedIsLocal: Flow<Boolean> = safeData.map { it[LAST_PLAYED_IS_LOCAL] ?: false }
 
-    open val isBackgroundPlayEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[BACKGROUND_PLAY_ENABLED] ?: false
-        }
-
-    open val isSubtitlesEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[SUBTITLES_ENABLED] ?: false
-        }
-
-    open val isOnboardingCompleted: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[ONBOARDING_COMPLETED] ?: false
-        }
-
-    open val isSearchGridView: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[SEARCH_GRID_VIEW] ?: false
-        }
-
-    open val isAutoUpdateEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[AUTO_UPDATE_ENABLED] ?: false
-        }
-
-    open val lastNotifiedUpdateVersion: Flow<String?> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[LAST_NOTIFIED_UPDATE_VERSION]
-        }
-
-    open val isSubscriptionNotificationsEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[SUBSCRIPTION_NOTIFICATIONS_ENABLED] ?: true
-        }
-
-    open val subscriptionCheckIntervalMinutes: Flow<Int> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[SUBSCRIPTION_CHECK_INTERVAL_MINUTES] ?: DEFAULT_SUBSCRIPTION_CHECK_INTERVAL_MINUTES
-        }
-
-    open val isDynamicColorEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[DYNAMIC_COLOR_ENABLED] ?: false
-        }
-
-    open val isBlockAiContentEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[BLOCK_AI_CONTENT_ENABLED] ?: true
-        }
-
-    open val isHideViewCountsEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[HIDE_VIEW_COUNTS] ?: false
-        }
-
-    open val isHideLikeCountsEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[HIDE_LIKE_COUNTS] ?: false
-        }
-
-    open val isHideSubscriberCountsEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[HIDE_SUBSCRIBER_COUNTS] ?: false
-        }
-
-    open val isHideCommentsEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[HIDE_COMMENTS] ?: false
-        }
-
-    open val appThemeColor: Flow<String> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[APP_THEME_COLOR] ?: "RED"
-        }
-
-    open val appThemeMode: Flow<String> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[APP_THEME_MODE] ?: "SYSTEM"
-        }
-
-    open val isRecommendationsPaused: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[RECOMMENDATIONS_PAUSED] ?: false
-        }
-
-    open val isAutoplayEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[AUTOPLAY_ENABLED] ?: true
-        }
-
-    open val isIncognitoMode: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[INCOGNITO_MODE] ?: false
-        }
-
-    open val isPlayerGesturesEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[PLAYER_GESTURES_ENABLED] ?: true
-        }
-
-    open val isInlinePlaybackEnabled: Flow<Boolean> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[INLINE_PLAYBACK_ENABLED] ?: true
-        }
-
-    open val preferredSubtitleLanguage: Flow<String?> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[PREFERRED_SUBTITLE_LANGUAGE]
-        }
-
-    open val preferredQuality: Flow<String> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw exception
-            }
-        }.map { preferences ->
-            preferences[PREFERRED_QUALITY] ?: "Auto"
-        }
-
-    open val subtitleFontSize: Flow<Float> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[SUBTITLE_FONT_SIZE] ?: 16f
-        }
-
-    open val subtitleBackgroundOpacity: Flow<Float> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[SUBTITLE_BACKGROUND_OPACITY] ?: 0.65f
-        }
-
-    open val appLanguage: Flow<String?> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[APP_LANGUAGE]
-        }
-
-    open val lastAppVersion: Flow<Int> = dataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences())
-            else throw exception
-        }.map { preferences ->
-            preferences[LAST_APP_VERSION] ?: 0
-        }
-
-    open val lastPlayedVideoId: Flow<String?> = dataStore.data.map { it[LAST_PLAYED_VIDEO_ID] }
-    open val lastPlayedPosition: Flow<Long> = dataStore.data.map { it[LAST_PLAYED_POSITION] ?: 0L }
-    open val lastPlayedIsLocal: Flow<Boolean> = dataStore.data.map { it[LAST_PLAYED_IS_LOCAL] ?: false }
-
-    open val playbackSpeed: Flow<Float> = dataStore.data.map { it[PLAYBACK_SPEED] ?: 1.0f }
-    open val playbackPitch: Flow<Float> = dataStore.data.map { it[PLAYBACK_PITCH] ?: 1.0f }
-
-    open val isProxyEnabled: Flow<Boolean> = dataStore.data.map { it[PROXY_ENABLED] ?: false }
-    open val proxyHost: Flow<String> = dataStore.data.map { it[PROXY_HOST] ?: "" }
-    open val proxyPort: Flow<Int> = dataStore.data.map { it[PROXY_PORT] ?: 8080 }
-    open val repeatMode: Flow<String> = dataStore.data.map { it[REPEAT_MODE] ?: "OFF" }
+    open val playbackSpeed: Flow<Float> = safeData.map { it[PLAYBACK_SPEED] ?: 1.0f }
+    open val playbackPitch: Flow<Float> = safeData.map { it[PLAYBACK_PITCH] ?: 1.0f }
+    open val repeatMode: Flow<String> = safeData.map { it[REPEAT_MODE] ?: "OFF" }
 
     suspend fun setHistoryEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
@@ -360,6 +119,12 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
     suspend fun setSearchGridView(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[SEARCH_GRID_VIEW] = enabled
+        }
+    }
+
+    suspend fun setRelatedVideosCompact(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[RELATED_VIDEOS_COMPACT] = enabled
         }
     }
 
@@ -473,6 +238,14 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         }
     }
 
+    suspend fun setContentCountry(countryCode: String?) {
+        val normalized = normalizeCountryCode(countryCode)
+        dataStore.edit { preferences ->
+            if (normalized == null) preferences.remove(CONTENT_COUNTRY)
+            else preferences[CONTENT_COUNTRY] = normalized
+        }
+    }
+
     suspend fun setLastAppVersion(version: Int) {
         dataStore.edit { preferences ->
             preferences[LAST_APP_VERSION] = version
@@ -502,14 +275,6 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
     suspend fun setRepeatMode(mode: String) {
         dataStore.edit { preferences ->
             preferences[REPEAT_MODE] = mode
-        }
-    }
-
-    suspend fun setProxySettings(enabled: Boolean, host: String, port: Int) {
-        dataStore.edit { preferences ->
-            preferences[PROXY_ENABLED] = enabled
-            preferences[PROXY_HOST] = host
-            preferences[PROXY_PORT] = port
         }
     }
 
@@ -545,6 +310,7 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         val SUBTITLES_ENABLED = booleanPreferencesKey("subtitles_enabled")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val SEARCH_GRID_VIEW = booleanPreferencesKey("search_grid_view")
+        val RELATED_VIDEOS_COMPACT = booleanPreferencesKey("related_videos_compact")
         val AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
         val LAST_NOTIFIED_UPDATE_VERSION = stringPreferencesKey("last_notified_update_version")
         val SUBSCRIPTION_NOTIFICATIONS_ENABLED = booleanPreferencesKey("subscription_notifications_enabled")
@@ -568,8 +334,9 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         val SUBTITLE_FONT_SIZE = floatPreferencesKey("subtitle_font_size")
         val SUBTITLE_BACKGROUND_OPACITY = floatPreferencesKey("subtitle_background_opacity")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val CONTENT_COUNTRY = stringPreferencesKey("content_country")
         val LAST_APP_VERSION = intPreferencesKey("last_app_version")
-        
+
         val LAST_PLAYED_VIDEO_ID = stringPreferencesKey("last_played_video_id")
         val LAST_PLAYED_POSITION = longPreferencesKey("last_played_position")
         val LAST_PLAYED_IS_LOCAL = booleanPreferencesKey("last_played_is_local")
@@ -578,8 +345,20 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         val PLAYBACK_PITCH = floatPreferencesKey("playback_pitch")
         val REPEAT_MODE = stringPreferencesKey("repeat_mode")
 
-        val PROXY_ENABLED = booleanPreferencesKey("proxy_enabled")
-        val PROXY_HOST = stringPreferencesKey("proxy_host")
-        val PROXY_PORT = intPreferencesKey("proxy_port")
+        const val FALLBACK_CONTENT_COUNTRY = "US"
+
+        fun normalizeCountryCode(code: String?): String? {
+            val trimmed = code?.trim()?.uppercase(Locale.ROOT) ?: return null
+            return if (trimmed.length == 2 && trimmed.all { it in 'A'..'Z' }) trimmed else null
+        }
+
+        fun resolveContentCountryCode(
+            savedCode: String?,
+            defaultLocaleCountry: String = Locale.getDefault().country
+        ): String {
+            return normalizeCountryCode(savedCode)
+                ?: normalizeCountryCode(defaultLocaleCountry)
+                ?: FALLBACK_CONTENT_COUNTRY
+        }
     }
 }

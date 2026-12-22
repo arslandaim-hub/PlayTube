@@ -10,7 +10,6 @@ import android.media.AudioManager
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import com.arslandaim.playtube.data.local.PreferencesManager
-import com.arslandaim.playtube.data.network.PoTokenProvider
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.model.SubtitleItem
@@ -98,7 +97,6 @@ class InlineFeedPlayerManagerTest {
             miniPlayerManager = miniPlayerManager,
             connectivityObserver = connectivityObserver,
             okHttpClient = mockk<OkHttpClient>(relaxed = true),
-            poTokenProvider = PoTokenProvider(),
             mainDispatcher = Dispatchers.Unconfined
         )
     }

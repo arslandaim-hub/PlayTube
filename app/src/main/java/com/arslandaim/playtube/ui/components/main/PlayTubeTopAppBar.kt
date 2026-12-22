@@ -5,11 +5,19 @@
 */
 package com.arslandaim.playtube.ui.components.main
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,7 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +53,9 @@ fun PlayTubeTopAppBar(
     updateViewModel: UpdateViewModel,
     modifier: Modifier = Modifier
 ) {
+    val updateInfo by updateViewModel.updateInfo.collectAsStateWithLifecycle()
+    val isAutoUpdateEnabled by updateViewModel.isAutoUpdateEnabled.collectAsStateWithLifecycle()
+
     TopAppBar(
         modifier = modifier,
         windowInsets = WindowInsets(0, 0, 0, 0),
@@ -64,7 +77,7 @@ fun PlayTubeTopAppBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.PlayArrow,
+                        imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(20.dp)
@@ -118,57 +131,41 @@ fun PlayTubeTopAppBar(
             }
         },
         actions = {
-            if (currentRoute?.contains("Search") == false) {
-                IconButton(onClick = {
-                    navController.navigate(Destination.Search()) {
-                        launchSingleTop = true
-                    }
-                }) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
+            Row(
+                modifier = Modifier.padding(end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (currentRoute?.contains("Search") == false) {
+                    TopBarActionChip(
+                        icon = Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.search),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-
-            val updateInfo by updateViewModel.updateInfo.collectAsStateWithLifecycle()
-            val isAutoUpdateEnabled by updateViewModel.isAutoUpdateEnabled.collectAsStateWithLifecycle()
-
-            IconButton(onClick = { mainViewModel.toggleIncognitoMode() }) {
-                Icon(
-                    imageVector = if (isIncognitoMode) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    contentDescription = stringResource(R.string.incognito_label),
-                    tint = if (isIncognitoMode) IncognitoPurple else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            IconButton(onClick = {
-                navController.navigate(Destination.Settings) {
-                    launchSingleTop = true
-                }
-            }) {
-                BadgedBox(
-                    badge = {
-                        if (isAutoUpdateEnabled && updateInfo.hasUpdate) {
-                            Badge(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError
-                            ) {
-                                Text("!")
+                        onClick = {
+                            navController.navigate(Destination.Search()) {
+                                launchSingleTop = true
                             }
                         }
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = stringResource(R.string.settings),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
                     )
                 }
+
+                TopBarActionChip(
+                    icon = if (isIncognitoMode) Icons.Rounded.VisibilityOff else Icons.Outlined.Visibility,
+                    contentDescription = stringResource(R.string.incognito_label),
+                    isActive = isIncognitoMode,
+                    activeTint = IncognitoPurple,
+                    onClick = { mainViewModel.toggleIncognitoMode() }
+                )
+
+                TopBarActionChip(
+                    icon = Icons.Outlined.Settings,
+                    contentDescription = stringResource(R.string.settings),
+                    showNotificationDot = isAutoUpdateEnabled && updateInfo.hasUpdate,
+                    onClick = {
+                        navController.navigate(Destination.Settings) {
+                            launchSingleTop = true
+                        }
+                    }
+                )
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
@@ -176,4 +173,62 @@ fun PlayTubeTopAppBar(
             titleContentColor = MaterialTheme.colorScheme.onSurface
         )
     )
+}
+
+@Composable
+private fun TopBarActionChip(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    isActive: Boolean = false,
+    activeTint: Color = MaterialTheme.colorScheme.primary,
+    showNotificationDot: Boolean = false
+) {
+    val containerColor = if (isActive) {
+        activeTint.copy(alpha = 0.16f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+    }
+    val borderColor = if (isActive) {
+        activeTint.copy(alpha = 0.35f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
+    }
+    val iconTint = if (isActive) activeTint else MaterialTheme.colorScheme.onSurface
+
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.size(36.dp),
+            shape = CircleShape,
+            color = containerColor,
+            border = BorderStroke(0.5.dp, borderColor)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (showNotificationDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 4.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.error)
+                    .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape)
+            )
+        }
+    }
 }

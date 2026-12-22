@@ -84,7 +84,7 @@
     <string name="discover_new">Discover something new</string>
     <string name="recent_searches">Recent searches</string>
     <string name="clear_all">Clear all</string>
-    <string name="sort_relevance">All</string>
+    <string name="sort_relevance">Relevance</string>
     <string name="sort_newest">Newest</string>
     <string name="sort_most_viewed">Most Viewed</string>
     <string name="sort_top_rated">Top Rated</string>
@@ -135,6 +135,9 @@
     <string name="playlist_download_quality">Playlist Download Quality</string>
     <string name="auto_generated">Auto-generated</string>
     <string name="app_language">App Language</string>
+    <string name="content_country">Content Country</string>
+    <string name="content_country_desc">Region used for trending feeds and search results</string>
+    <string name="select_content_country">Select Content Country</string>
     <string name="language_auto_generated">%1$s (%2$s)</string>
 
     <!-- Sleep Timer -->

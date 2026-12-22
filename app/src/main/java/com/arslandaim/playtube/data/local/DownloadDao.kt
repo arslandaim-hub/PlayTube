@@ -40,6 +40,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE status = 'DOWNLOADING' OR status = 'PENDING'")
     suspend fun getActiveDownloads(): List<DownloadEntity>
 
+    @Query("SELECT * FROM downloads WHERE status = 'WAITING'")
+    suspend fun getWaitingDownloads(): List<DownloadEntity>
+
     @Query("SELECT * FROM downloads WHERE status = 'PAUSED'")
     suspend fun getPausedDownloads(): List<DownloadEntity>
 

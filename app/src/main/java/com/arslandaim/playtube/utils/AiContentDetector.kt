@@ -8,22 +8,38 @@ package com.arslandaim.playtube.utils
 import com.arslandaim.playtube.domain.model.VideoItem
 
 /**
- * High-precision detector for identifying AI-generated videos and AI channels.
+ * High-precision opt-in detector for identifying explicitly AI-generated / synthetic slop videos
+ * and channels without hiding legitimate tech tutorials, coding videos, or AI news/reviews.
  */
 object AiContentDetector {
 
     private val AI_TITLE_REGEX = Regex(
-        "(?i)\\b(ai\\s+generated|a\\.i\\.\\s+generated|ai-generated|a\\.i\\.-generated|generated\\s+by\\s+ai|generated\\s+with\\s+ai|created\\s+with\\s+ai|created\\s+by\\s+ai|made\\s+by\\s+ai|made\\s+with\\s+ai|ai\\s+created|ai-created|ai\\s+cover|a\\.i\\.\\s+cover|ai\\s+song|a\\.i\\.\\s+song|ai\\s+music|a\\.i\\.\\s+music|ai\\s+video|a\\.i\\.\\s+video|ai\\s+art|ai\\s+animation|ai\\s+avatar|ai\\s+voice|a\\.i\\.\\s+voice|ai\\s+voiceover|a\\.i\\.\\s+voiceover|ai\\s+shorts|ai\\s+film|ai\\s+movie|ai\\s+news|ai\\s+story|ai\\s+stories|sora\\s+ai|midjourney|suno\\s+ai|suno|udio\\s+ai|udio|runwayml|runway\\s+gen|pika\\s+ai|elevenlabs|dall-e|dalle|stable\\s+diffusion|chatgpt|gpt-4|claude\\s+ai|luma\\s+dream|kling\\s+ai|veo\\s+2|flux\\.1)\\b|#aigenerated|#aigeneratedcontent|#aicover|#aimusic|#aivideo|#aishorts|#aiart|#sunoai|#udioai"
+        "(?i)\\b(" +
+            "ai\\s+generated|a\\.i\\.\\s+generated|ai-generated|a\\.i\\.-generated|" +
+            "generated\\s+by\\s+ai|generated\\s+with\\s+ai|" +
+            "created\\s+with\\s+ai|created\\s+by\\s+ai|" +
+            "made\\s+by\\s+ai|made\\s+with\\s+ai|" +
+            "ai\\s+created|ai-created|" +
+            "ai\\s+cover|a\\.i\\.\\s+cover|ai\\s+voice\\s+cover|" +
+            "ai\\s+song|a\\.i\\.\\s+song|ai\\s+music|a\\.i\\.\\s+music|" +
+            "ai\\s+voiceover|a\\.i\\.\\s+voiceover|" +
+            "ai\\s+slop|ai-slop" +
+            ")\\b|" +
+            "(?i)#(aigenerated|aigeneratedcontent|aicover|aimusic|aishorts|aislop|madewithai|sunoai|udioai)\\b"
     )
 
     private val AI_CHANNEL_REGEX = Regex(
-        "(?i)\\b(ai|a\\.i\\.)\\b.*\\b(generated|cover|music|song|songs|video|videos|animation|animations|art|voice|voices|voiceover|story|stories|shorts|studio|studioworks|creations|lab|labs|channel|world|zone|realm|media|content|news|films|hub|daily|digest|central|tv|official|plus|club|universe)\\b|\\b(generated|cover|music|song|songs|video|videos|animation|animations|art|voice|voices|voiceover|story|stories|shorts|studio|studioworks|creations|lab|labs|channel|world|zone|realm|media|content|news|films|hub|daily|digest|central|tv|official|plus|club|universe)\\b.*\\b(ai|a\\.i\\.)\\b|(?i)\\b(ai\\s+generated|a\\.i\\.\\s+generated|midjourney|sora|suno|udio|runwayml|pika\\s+ai|elevenlabs|dall-e|stable\\s+diffusion)\\b"
+        "(?i)\\b(" +
+            "ai\\s+generated|a\\.i\\.\\s+generated|ai-generated|" +
+            "ai\\s+covers?|a\\.i\\.\\s+covers?|" +
+            "ai\\s+music|ai\\s+songs?|" +
+            "ai\\s+stories|ai\\s+shorts|" +
+            "ai\\s+voiceovers?|ai\\s+slop" +
+            ")\\b"
     )
 
     fun isAiContent(video: VideoItem): Boolean {
-        if (isAiTitle(video.title)) return true
-        if (isAiChannel(video.uploaderName)) return true
-        return false
+        return isAiTitle(video.title) || isAiChannel(video.uploaderName)
     }
 
     fun isAiTitle(title: String): Boolean {

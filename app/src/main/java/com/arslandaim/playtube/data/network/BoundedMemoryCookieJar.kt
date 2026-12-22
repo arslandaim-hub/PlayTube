@@ -71,5 +71,17 @@ class BoundedMemoryCookieJar(
         return valid
     }
 
+    /**
+     * Clears stored cookies for [domainSuffix] and any of its subdomains (e.g., "youtube.com").
+     */
+    fun clearCookiesForDomain(domainSuffix: String) {
+        val normalized = domainSuffix.trim().lowercase().trimStart('.')
+        if (normalized.isBlank()) return
+        cookieStore.keys.removeIf { host ->
+            val lowerHost = host.lowercase()
+            lowerHost == normalized || lowerHost.endsWith(".$normalized")
+        }
+    }
+
     internal fun trackedHostCount(): Int = cookieStore.size
 }

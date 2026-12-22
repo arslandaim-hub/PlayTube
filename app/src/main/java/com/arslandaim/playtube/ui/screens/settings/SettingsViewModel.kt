@@ -40,6 +40,7 @@ data class ChannelStat(
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferencesManager: PreferencesManager,
+    private val newPipeInitializer: com.arslandaim.playtube.data.network.NewPipeInitializer,
     private val downloadRepository: DownloadRepository,
     private val libraryRepository: LibraryRepository,
     private val notificationWorkScheduler: com.arslandaim.playtube.workers.NotificationWorkScheduler,
@@ -84,7 +85,7 @@ class SettingsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val isBlockAiContentEnabled: StateFlow<Boolean> = preferencesManager.isBlockAiContentEnabled
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val isHideViewCountsEnabled: StateFlow<Boolean> = preferencesManager.isHideViewCountsEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -197,6 +198,9 @@ class SettingsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.65f)
 
     val appLanguage: StateFlow<String?> = preferencesManager.appLanguage
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val contentCountry: StateFlow<String?> = preferencesManager.contentCountry
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val availableLocales = LocaleUtils.getAvailableLocales(context)
@@ -318,6 +322,13 @@ class SettingsViewModel @Inject constructor(
                 LocaleListCompat.forLanguageTags(tag)
             }
             AppCompatDelegate.setApplicationLocales(appLocale)
+        }
+    }
+
+    fun setContentCountry(countryCode: String?) {
+        viewModelScope.launch {
+            preferencesManager.setContentCountry(countryCode)
+            newPipeInitializer.updateContentCountry(countryCode)
         }
     }
 
