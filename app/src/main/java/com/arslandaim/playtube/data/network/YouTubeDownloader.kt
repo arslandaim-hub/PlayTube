@@ -37,19 +37,42 @@ class YouTubeDownloader(
         }
 
         if (mergedHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-            mergedHeaders["User-Agent"] = listOf(Constants.DEFAULT_USER_AGENT)
+            mergedHeaders["User-Agent"] = listOf(Constants.DESKTOP_USER_AGENT)
         }
 
-        // Only attach the consent cookie to YouTube HTML pages (not googlevideo CDN streams or /youtubei/ JSON APIs)
-        val isYouTubeHtmlPage = url.contains("youtube.com") && !url.contains("/youtubei/")
-        if (isYouTubeHtmlPage) {
-            val existingCookies = mergedHeaders["Cookie"] ?: emptyList()
-            if (existingCookies.none { it.contains("CONSENT=YES") || it.contains("SOCS=") }) {
-                val newCookies = existingCookies.toMutableList().apply {
-                    add(Constants.YouTube.CONSENT_COOKIE)
+        val isYouTubeHost = url.contains("youtube.com") || url.contains("youtubei.googleapis.com")
+        val isPlayerEndpoint = url.contains("/youtubei/v1/player")
+        val needsConsentCookie = isYouTubeHost && !isPlayerEndpoint && (
+            !url.contains("/youtubei/") ||
+                url.contains("/youtubei/v1/search") ||
+                url.contains("/youtubei/v1/browse")
+            )
+
+        // Collect all Cookie header values (case-insensitive), normalize rejected EU consent
+        // cookie SOCS=CAE= -> SOCS=CAISAiAD, and merge into a single RFC 6265 Cookie header.
+        val cookieHeaderKeys = mergedHeaders.keys.filter { it.equals("Cookie", ignoreCase = true) }
+        val cookieParts = mutableListOf<String>()
+        cookieHeaderKeys.forEach { key ->
+            mergedHeaders.remove(key)?.forEach { raw ->
+                raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }.forEach { part ->
+                    val normalized = if (isYouTubeHost && part.equals("SOCS=CAE=", ignoreCase = true)) {
+                        Constants.YouTube.CONSENT_COOKIE
+                    } else {
+                        part
+                    }
+                    if (normalized !in cookieParts) {
+                        cookieParts.add(normalized)
+                    }
                 }
-                mergedHeaders["Cookie"] = newCookies
             }
+        }
+
+        if (needsConsentCookie && cookieParts.none { it.startsWith("SOCS=", ignoreCase = true) }) {
+            cookieParts.add(Constants.YouTube.CONSENT_COOKIE)
+        }
+
+        if (cookieParts.isNotEmpty()) {
+            okHttpRequestBuilder.header("Cookie", cookieParts.joinToString("; "))
         }
 
         mergedHeaders.forEach { (key, values) ->
@@ -89,7 +112,8 @@ class YouTubeDownloader(
             val responseCode = res.code
             val responseMessage = res.message
             val responseHeaders = res.headers.toMultimap()
-            Response(responseCode, responseMessage, responseHeaders, responseBody, url)
+            val latestUrl = res.request.url.toString()
+            Response(responseCode, responseMessage, responseHeaders, responseBody, latestUrl)
         }
     }
 }

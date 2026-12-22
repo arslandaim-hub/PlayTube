@@ -49,9 +49,6 @@ class VideoRepositoryImpl @Inject constructor(
     private val commentsCache = LruCache<String, CommentsInfoItem>(100)
     private val videoDurationCache = LruCache<String, Long>(4000)
 
-    @Volatile
-    private var primaryTrendingUnavailable = false
-
     private suspend fun ensureInit() {
         initializer.ensureInitialized()
     }
@@ -142,7 +139,7 @@ class VideoRepositoryImpl @Inject constructor(
                 } catch (e: Exception) {
                     if (isBotCheckError(e)) {
                         clientGateTracker.recordBotCheck()
-                        cookieJar.clearCookiesForDomain("youtube.com")
+                        cookieJar.clearAllYouTubeCookies()
                     }
                     PTLog.e("VideoRepository", "Error fetching stream bundle for $videoId", e)
                     throw e
@@ -461,6 +458,10 @@ class VideoRepositoryImpl @Inject constructor(
 
     override suspend fun fetchNextRelatedPage(videoId: String, page: Page): PaginatedList<VideoItem> {
         ensureInit()
+        if (clientGateTracker.isBotCheckCooldownActive()) {
+            PTLog.d("VideoRepository", "Skipping next related page fetch during bot-check cooldown")
+            return PaginatedList(emptyList(), null)
+        }
         return withContext(Dispatchers.IO) {
             try {
                 val seedVideoId = page.id?.takeIf { it.isNotBlank() }
@@ -610,100 +611,115 @@ class VideoRepositoryImpl @Inject constructor(
     override suspend fun getTrendingVideos(): PaginatedList<VideoItem> {
         ensureInit()
         return withContext(Dispatchers.IO) {
-            try {
-                // Launch active fallback kiosks + trending search concurrently with primary kiosk
-                // so if YouTube's legacy /feed/trending endpoint is unavailable, fallbacks are
-                // already fetched with zero extra round-trip penalty.
-                val primaryDeferred = if (!primaryTrendingUnavailable) {
-                    async {
-                        kotlinx.coroutines.withTimeoutOrNull(2_000L) {
-                            try {
-                                val kiosk = KioskInfo.getInfo(ServiceList.YouTube, Constants.YouTube.TRENDING_URL)
-                                val mapped = kiosk.relatedItems
-                                    .filterIsInstance<StreamInfoItem>()
-                                    .map { mapToVideoItem(it) }
-                                if (mapped.isNotEmpty()) {
-                                    PaginatedList(items = mapped, nextPage = kiosk.nextPage)
-                                } else {
-                                    primaryTrendingUnavailable = true
-                                    null
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                primaryTrendingUnavailable = true
-                                PTLog.w("VideoRepository", "Primary trending kiosk unavailable (${e.message}), using active YouTube kiosks")
-                                null
-                            }
-                        }
-                    }
-                } else null
+            val sourceTimeoutMs = 8_000L
+            val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
 
-                val kioskIds = listOf("trending_music", "trending_gaming", "trending_podcasts_episodes")
-                val kioskDeferreds = kioskIds.map { kioskId ->
-                    async {
-                        kotlinx.coroutines.withTimeoutOrNull(2_500L) {
-                            try {
-                                val extractor = ServiceList.YouTube.kioskList.getExtractorById(kioskId, null)
-                                extractor.fetchPage()
-                                extractor.initialPage.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                emptyList()
-                            }
-                        }.orEmpty()
-                    }
-                }
-
-                val searchDeferred = async {
-                    kotlinx.coroutines.withTimeoutOrNull(2_500L) {
+            // YouTube deprecated the legacy /feed/trending endpoint globally (especially in EU/EEA).
+            // Query active YouTube kiosks + a broad search concurrently with resilient timeouts.
+            val kioskIds = listOf("trending_music", "trending_gaming", "trending_movies_and_shows", "live")
+            val kioskDeferreds = kioskIds.map { kioskId ->
+                async {
+                    kotlinx.coroutines.withTimeoutOrNull(sourceTimeoutMs) {
                         try {
-                            val searchExtractor = ServiceList.YouTube.getSearchExtractor("Trending videos", listOf("videos"), null)
-                            searchExtractor.fetchPage()
-                            val page = searchExtractor.initialPage
-                            Pair(
-                                page.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) },
-                                if (page.hasNextPage()) page.nextPage else null
-                            )
-                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            val extractor = ServiceList.YouTube.kioskList.getExtractorById(kioskId, null)
+                            extractor.fetchPage()
+                            extractor.initialPage.items
+                                .filterIsInstance<StreamInfoItem>()
+                                .map { mapToVideoItem(it) }
+                        } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Exception) {
-                            Pair(emptyList(), null)
+                        } catch (e: Exception) {
+                            PTLog.w("VideoRepository", "Kiosk '$kioskId' failed: ${e.message}")
+                            errors.add(e)
+                            emptyList()
                         }
-                    } ?: Pair(emptyList(), null)
-                }
-
-                val primaryResult = primaryDeferred?.await()
-                if (primaryResult != null && primaryResult.items.isNotEmpty()) {
-                    kioskDeferreds.forEach { it.cancel() }
-                    searchDeferred.cancel()
-                    return@withContext primaryResult
-                }
-
-                val kioskLists = kioskDeferreds.map { it.await() }
-                val (searchItems, searchNextPage) = searchDeferred.await()
-
-                // Interleave results across kiosks and search so the Trending feed is diverse
-                val interleaved = mutableListOf<VideoItem>()
-                val allSources = kioskLists.filter { it.isNotEmpty() } + listOfNotNull(searchItems.takeIf { it.isNotEmpty() })
-                val maxLen = allSources.maxOfOrNull { it.size } ?: 0
-                for (i in 0 until maxLen) {
-                    for (source in allSources) {
-                        if (i < source.size) {
-                            interleaved.add(source[i])
-                        }
+                    } ?: run {
+                        errors.add(java.net.SocketTimeoutException("Kiosk '$kioskId' timed out"))
+                        emptyList()
                     }
                 }
-
-                val combined = interleaved.distinctBy { it.id }
-                PaginatedList(items = combined, nextPage = searchNextPage)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) { 
-                PTLog.e("VideoRepository", "Error fetching trending videos", e)
-                PaginatedList(emptyList(), null) 
             }
+
+            val searchDeferred = async {
+                kotlinx.coroutines.withTimeoutOrNull(sourceTimeoutMs) {
+                    try {
+                        val searchExtractor = ServiceList.YouTube.getSearchExtractor(
+                            "Trending videos",
+                            listOf("videos"),
+                            null
+                        )
+                        searchExtractor.fetchPage()
+                        val page = searchExtractor.initialPage
+                        Pair(
+                            page.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) },
+                            if (page.hasNextPage()) page.nextPage else null
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        PTLog.w("VideoRepository", "Trending search fallback failed: ${e.message}")
+                        errors.add(e)
+                        Pair(emptyList<VideoItem>(), null)
+                    }
+                } ?: run {
+                    errors.add(java.net.SocketTimeoutException("Trending search timed out"))
+                    Pair(emptyList(), null)
+                }
+            }
+
+            val kioskLists = kioskDeferreds.map { it.await() }
+            var (searchItems, searchNextPage) = searchDeferred.await()
+
+            // Interleave results across active kiosks and search so the Trending feed is diverse
+            val interleaved = mutableListOf<VideoItem>()
+            val allSources = kioskLists.filter { it.isNotEmpty() } +
+                listOfNotNull(searchItems.takeIf { it.isNotEmpty() })
+            val maxLen = allSources.maxOfOrNull { it.size } ?: 0
+            for (i in 0 until maxLen) {
+                for (source in allSources) {
+                    if (i < source.size) {
+                        interleaved.add(source[i])
+                    }
+                }
+            }
+
+            // If regional kiosks and primary trending search both returned empty (e.g. EU consent
+            // or sparse regional kiosk), attempt one broad global search before failing.
+            if (interleaved.isEmpty()) {
+                val fallbackPair = kotlinx.coroutines.withTimeoutOrNull(sourceTimeoutMs) {
+                    try {
+                        val fallbackExtractor = ServiceList.YouTube.getSearchExtractor(
+                            "popular music gaming tech",
+                            listOf("videos"),
+                            null
+                        )
+                        fallbackExtractor.fetchPage()
+                        val page = fallbackExtractor.initialPage
+                        Pair(
+                            page.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) },
+                            if (page.hasNextPage()) page.nextPage else null
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        PTLog.w("VideoRepository", "Global trending fallback search failed: ${e.message}")
+                        errors.add(e)
+                        Pair(emptyList<VideoItem>(), null)
+                    }
+                }
+                if (fallbackPair != null && fallbackPair.first.isNotEmpty()) {
+                    interleaved.addAll(fallbackPair.first)
+                    searchNextPage = fallbackPair.second
+                }
+            }
+
+            val combined = interleaved.distinctBy { it.id }
+            if (combined.isEmpty() && errors.isNotEmpty()) {
+                val primaryError = errors.firstOrNull { isBotCheckError(it) } ?: errors.first()
+                PTLog.e("VideoRepository", "All trending sources failed (${errors.size} errors)", primaryError)
+                throw primaryError
+            }
+            PaginatedList(items = combined, nextPage = searchNextPage)
         }
     }
 
@@ -711,24 +727,28 @@ class VideoRepositoryImpl @Inject constructor(
         ensureInit()
         return withContext(Dispatchers.IO) {
             try {
-                val nextKiosk = KioskInfo.getMoreItems(ServiceList.YouTube, Constants.YouTube.TRENDING_URL, page)
-                val items = nextKiosk.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) }
+                val searchExtractor = ServiceList.YouTube.getSearchExtractor("Trending videos", listOf("videos"), null)
+                val nextPage = searchExtractor.getPage(page)
+                val items = nextPage.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) }
                 if (items.isNotEmpty()) {
                     return@withContext PaginatedList(
                         items = items,
-                        nextPage = if (nextKiosk.hasNextPage()) nextKiosk.nextPage else null
+                        nextPage = if (nextPage.hasNextPage()) nextPage.nextPage else null
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                PTLog.w("VideoRepository", "Primary next trending page failed, falling back to search pagination: ${e.message}")
+                PTLog.w("VideoRepository", "Trending search pagination failed: ${e.message}")
             }
             try {
-                val searchExtractor = ServiceList.YouTube.getSearchExtractor("Trending videos", listOf("videos"), null)
-                val nextPage = searchExtractor.getPage(page)
+                val nextKiosk = KioskInfo.getMoreItems(ServiceList.YouTube, Constants.YouTube.TRENDING_URL, page)
                 PaginatedList(
-                    items = nextPage.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) },
-                    nextPage = if (nextPage.hasNextPage()) nextPage.nextPage else null
+                    items = nextKiosk.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) },
+                    nextPage = if (nextKiosk.hasNextPage()) nextKiosk.nextPage else null
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 PTLog.e("VideoRepository", "Error fetching next trending page", e)
                 PaginatedList(emptyList(), null)

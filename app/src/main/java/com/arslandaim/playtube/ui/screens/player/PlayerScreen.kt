@@ -753,7 +753,7 @@ private fun PlayerContent(
             ) {
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.quality)) },
-                    supportingContent = { Text(if (isAudioOnlyMode) "Audio Only" else displayQuality) },
+                    supportingContent = { Text(if (isAudioOnlyMode) stringResource(R.string.audio_only) else displayQuality) },
                     leadingContent = { Icon(Icons.Default.Settings, null) },
                     modifier = Modifier.clickable {
                         showSettingsSheet = false
@@ -1291,7 +1291,7 @@ private fun PlayerContent(
                                     currentPosition = currentPosition,
                                     duration = duration,
                                     isLive = isLive,
-                                    qualityLabel = if (isAudioOnlyMode) "Audio Only" else displayQuality,
+                                    qualityLabel = if (isAudioOnlyMode) stringResource(R.string.audio_only) else displayQuality,
                                     isAudioOnlyMode = isAudioOnlyMode,
                                     isCcEnabled = isCcEnabled,
                                     isIncognito = isIncognito,

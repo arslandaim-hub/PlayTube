@@ -356,4 +356,22 @@
     <string name="content_country">İçerik Ülkesi</string>
     <string name="content_country_desc">Trendler ve arama sonuçları için kullanılan bölge</string>
     <string name="select_content_country">İçerik Ülkesi Seçin</string>
+    <string name="welcome_to_playtube">PlayTube\'a Hoş Geldiniz</string>
+    <string name="skip">Atla</string>
+    <string name="continue_action">Devam Et</string>
+    <string name="select_interests_prompt">Akışınızı kişiselleştirmek için ilgi alanlarınızı seçin</string>
+    <string name="you_are_offline">Çevrimdışısınız</string>
+    <string name="audio_only">Yalnızca Ses</string>
+    <string name="download_subtitles">Altyazıları İndir</string>
+    <string name="download_subtitles_lang">Altyazıları İndir (%s)</string>
+    <string name="subtitles_none_available">Altyazılar (Mevcut değil)</string>
+    <string name="video_chapters">Video Bölümleri</string>
+    <string name="volume_boost">Ses Artırma</string>
+    <string name="ab_repeat_loop">A-B Tekrar Döngüsü</string>
+    <string name="ab_repeat_loop_desc">Videonun A ve B noktaları arasındaki belirli bir bölümünü döngüye alın.</string>
+    <string name="set_point_a">A Ayarla (%s)</string>
+    <string name="set_point_b">B Ayarla (%s)</string>
+    <string name="not_set">Ayarlanmadı</string>
+    <string name="clear_ab_loop">A-B Döngüsünü Temizle</string>
+    <string name="done">Bitti</string>
 </resources>

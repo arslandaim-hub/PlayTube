@@ -355,4 +355,22 @@
     <string name="content_country">País del contenido</string>
     <string name="content_country_desc">Región utilizada para tendencias y resultados de búsqueda</string>
     <string name="select_content_country">Seleccionar país del contenido</string>
+    <string name="welcome_to_playtube">Bienvenido a PlayTube</string>
+    <string name="skip">Omitir</string>
+    <string name="continue_action">Continuar</string>
+    <string name="select_interests_prompt">Selecciona tus intereses para personalizar tu feed</string>
+    <string name="you_are_offline">Sin conexión</string>
+    <string name="audio_only">Solo audio</string>
+    <string name="download_subtitles">Descargar subtítulos</string>
+    <string name="download_subtitles_lang">Descargar subtítulos (%s)</string>
+    <string name="subtitles_none_available">Subtítulos (No disponibles)</string>
+    <string name="video_chapters">Capítulos del video</string>
+    <string name="volume_boost">Aumento de volumen</string>
+    <string name="ab_repeat_loop">Bucle A-B</string>
+    <string name="ab_repeat_loop_desc">Repite una sección específica del video entre el punto A y el punto B.</string>
+    <string name="set_point_a">Fijar A (%s)</string>
+    <string name="set_point_b">Fijar B (%s)</string>
+    <string name="not_set">Sin fijar</string>
+    <string name="clear_ab_loop">Borrar bucle A-B</string>
+    <string name="done">Listo</string>
 </resources>

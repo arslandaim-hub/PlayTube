@@ -15,8 +15,8 @@ android {
         minSdk = 24
         targetSdk = 36
 
-        versionCode = 20
-        versionName = "1.5.0"
+        versionCode = 21
+        versionName = "1.5.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -48,6 +48,10 @@ android {
 // Explicitly enforce Java 17 bytecode compatibility for Kotlin compilation
 kotlin {
     jvmToolchain(21)
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 composeCompiler {

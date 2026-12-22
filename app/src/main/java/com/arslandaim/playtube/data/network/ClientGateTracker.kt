@@ -46,6 +46,12 @@ class ClientGateTracker @Inject constructor() {
         return false
     }
 
+    fun botCheckRemainingMs(): Long {
+        val until = botCheckCooldownUntilMs
+        if (until <= 0L) return 0L
+        return (until - clockMs()).coerceAtLeast(0L)
+    }
+
     fun clearBotCheckCooldown() {
         if (botCheckCooldownUntilMs > 0L) {
             botCheckCooldownUntilMs = 0L

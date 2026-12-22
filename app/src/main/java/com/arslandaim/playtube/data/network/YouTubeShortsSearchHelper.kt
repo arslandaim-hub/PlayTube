@@ -188,6 +188,8 @@ open class YouTubeShortsSearchHelper @Inject constructor(
         val headers = mapOf(
             "X-YouTube-Client-Name" to listOf("1"),
             "X-YouTube-Client-Version" to listOf(clientVersion),
+            "User-Agent" to listOf(Constants.DESKTOP_USER_AGENT),
+            "Cookie" to listOf(Constants.YouTube.CONSENT_COOKIE),
             "Origin" to listOf(Constants.YouTube.BASE_URL),
             "Referer" to listOf("${Constants.YouTube.BASE_URL}/")
         )

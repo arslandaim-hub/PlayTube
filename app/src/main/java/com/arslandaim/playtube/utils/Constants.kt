@@ -31,8 +31,28 @@ object Constants {
         }
     }
 
-    const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
-    
+    const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36"
+    const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+    const val VISIONOS_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+
+    private val IOS_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/](ios|visionos)(?:[&/]|$)")
+    private val WEB_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/](web(?:_[^&/]*)?|mweb)(?:[&/]|$)")
+    private val ANDROID_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/]android(?:_[^&/]*)?(?:[&/]|$)")
+
+    /**
+     * Resolves a client-aligned User-Agent for googlevideo CDN stream URLs so the HTTP header
+     * matches the InnerTube client that generated the signed URL (`c=WEB`, `c=IOS`, `c=VISIONOS`, etc.).
+     */
+    fun resolveStreamUserAgent(url: String, fallback: String = DESKTOP_USER_AGENT): String {
+        val lower = url.lowercase()
+        return when {
+            IOS_CLIENT_PARAM_REGEX.containsMatchIn(lower) -> VISIONOS_USER_AGENT
+            WEB_CLIENT_PARAM_REGEX.containsMatchIn(lower) -> DESKTOP_USER_AGENT
+            ANDROID_CLIENT_PARAM_REGEX.containsMatchIn(lower) -> DEFAULT_USER_AGENT
+            else -> fallback
+        }
+    }
+
     object QualityThresholds {
         const val P144 = 0L
         const val P360 = 500_000L
@@ -52,6 +72,7 @@ object Constants {
         val SEARCH_FILTERS = listOf("all")
         val SEARCH_FILTERS_UPLOAD_DATE = listOf("videos")
         
-        const val CONSENT_COOKIE = "SOCS=CAISNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMwNjE4LjA2X3AwGgJlbiACGgYIgLCspAY"
+        // Matches NewPipeExtractor's accepted GDPR consent token (YoutubeParsingHelper.setConsentAccepted(true))
+        const val CONSENT_COOKIE = "SOCS=CAISAiAD"
     }
 }

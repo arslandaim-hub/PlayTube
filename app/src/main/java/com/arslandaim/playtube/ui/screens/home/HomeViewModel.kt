@@ -73,9 +73,6 @@ class HomeViewModel @Inject constructor(
         preferencesManager.isHideHomeShortsEnabled
     ) { state, history, hideHomeShorts ->
         val continuePlaying = getContinuePlaying(history)
-        if (continuePlaying.isNotEmpty()) {
-            playbackPrefetcher.prefetchViewport(continuePlaying.map { it.id })
-        }
         val updatedCategoryFeeds = state.categoryFeeds.mapValues { (_, feed) ->
             feed.copy(videos = feed.videos.applyHistory(history))
         }
@@ -169,6 +166,20 @@ class HomeViewModel @Inject constructor(
         // Home feed & Shorts shelf arrive (no stale cross-session Room cache flash when online).
         loadTrending()
         observeHomeShortsPreference()
+        observeContentCountryChanges()
+    }
+
+    private fun observeContentCountryChanges() {
+        viewModelScope.launch {
+            preferencesManager.contentCountry
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    getRecommendationsUseCase.invalidateCache()
+                    sessionCategoryFeeds.clear()
+                    refresh(_internalState.value.selectedCategory)
+                }
+        }
     }
 
     private fun observeHomeShortsPreference() {
@@ -408,8 +419,9 @@ class HomeViewModel @Inject constructor(
         }
 
         try {
-            val trendingResult = getTrendingVideosUseCase().getOrNull()
-            val trendingVideos = trendingResult?.items ?: emptyList()
+            val trendingResult = getTrendingVideosUseCase()
+            val trendingPage = trendingResult.getOrNull()
+            val trendingVideos = trendingPage?.items ?: emptyList()
 
             val blacklistedIds = libraryRepository.getBlacklistStatic().map { it.id }.toSet()
             val isBlockAiEnabled = preferencesManager.isBlockAiContentEnabled.first()
@@ -424,24 +436,28 @@ class HomeViewModel @Inject constructor(
             }
 
             if (cleanVideos.isNotEmpty()) {
-                sessionCategoryFeeds[cacheKey] = cleanVideos to trendingResult?.nextPage
+                sessionCategoryFeeds[cacheKey] = cleanVideos to trendingPage?.nextPage
                 updateCategoryState(category) {
                     it.copy(
                         videos = cleanVideos,
-                        nextPage = trendingResult?.nextPage,
+                        nextPage = trendingPage?.nextPage,
                         error = null
                     )
                 }
                 if (_internalState.value.selectedCategory.equals(category, ignoreCase = true)) {
                     _internalState.update { it.copy(isPersonalized = false) }
                 }
-                playbackPrefetcher.prefetchViewport(cleanVideos.map { it.id })
                 libraryRepository.updateCachedFeed(cacheKey, cleanVideos)
             } else if (getCategoryFeed(category).videos.isEmpty()) {
                 val fallback = loadOfflineCachedFeed(cacheKey)
+                val trendingError = trendingResult.exceptionOrNull()
                 if (fallback.isNotEmpty()) {
                     updateCategoryState(category) {
-                        it.copy(videos = fallback, nextPage = null)
+                        it.copy(videos = fallback, nextPage = null, error = null)
+                    }
+                } else if (trendingError != null) {
+                    updateCategoryState(category) {
+                        it.copy(error = PlayTubeError.fromThrowable(trendingError))
                     }
                 }
             }
@@ -583,9 +599,6 @@ class HomeViewModel @Inject constructor(
                     _internalState.update { it.copy(isPersonalized = isRefresh && freshFeed.hasRecommendations) }
                 }
 
-                // Proactively prefetch top visible fresh videos for instant tap-to-play
-                playbackPrefetcher.prefetchViewport(freshFeed.videos.map { it.id })
-
                 // Persist fresh feed silently for offline fallback only
                 libraryRepository.updateCachedFeed(cacheKey, freshFeed.videos)
             } else if (getCategoryFeed(category).videos.isEmpty()) {
@@ -594,8 +607,13 @@ class HomeViewModel @Inject constructor(
                     updateCategoryState(category) {
                         it.copy(
                             videos = fallback,
-                            nextPage = null
+                            nextPage = null,
+                            error = null
                         )
+                    }
+                } else if (freshFeed.error != null) {
+                    updateCategoryState(category) {
+                        it.copy(error = PlayTubeError.fromThrowable(freshFeed.error))
                     }
                 }
             }

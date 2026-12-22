@@ -67,7 +67,7 @@ fun OfflineBottomBanner(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "You're offline",
+                        text = stringResource(R.string.you_are_offline),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
@@ -82,7 +82,7 @@ fun OfflineBottomBanner(
                     )
                 ) {
                     Text(
-                        text = "Downloads",
+                        text = stringResource(R.string.downloads),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black)
                     )
                 }
@@ -94,7 +94,7 @@ fun OfflineBottomBanner(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = "Dismiss",
+                            contentDescription = stringResource(R.string.dismiss),
                             modifier = Modifier.size(14.dp),
                             tint = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
                         )

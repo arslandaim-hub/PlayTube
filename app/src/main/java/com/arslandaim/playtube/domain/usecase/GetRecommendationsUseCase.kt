@@ -41,12 +41,10 @@ class GetRecommendationsUseCase @Inject constructor(
     companion object {
         private const val CACHE_DURATION_MS = 5 * 60 * 1000L // 5 minutes
         private const val MAX_RSS_CHANNELS = 6
-        private const val MAX_LIVE_RELATED_SEEDS = 2
-        private const val MIN_LOCAL_GRAPH_CANDIDATES = 18
         private const val MAX_CREATOR_IN_TOP_24 = 2
         private const val MAX_CREATOR_OVERALL = 3
         private const val FINAL_FEED_LIMIT = 60
-        internal const val SOURCE_TIMEOUT_MS = 2_500L
+        internal const val SOURCE_TIMEOUT_MS = 6_500L
     }
 
     private enum class CandidateSource {
@@ -91,7 +89,6 @@ class GetRecommendationsUseCase @Inject constructor(
             val topInterestsDeferred = async { libraryRepository.getTopInterests(26) }
             val subscriptionsDeferred = async { libraryRepository.getSubscriptions().first() }
             val watchHistoryDeferred = async { libraryRepository.getRecentHistory(100) }
-            val favoritesDeferred = async { libraryRepository.getFavorites().first() }
             val graphEdgesDeferred = async { libraryRepository.getRecentRelatedGraphEdges(300) }
             val channelAffinitiesDeferred = async { libraryRepository.getAllChannelAffinitiesStatic() }
             val blacklistDeferred = async { libraryRepository.getBlacklistStatic() }
@@ -100,7 +97,6 @@ class GetRecommendationsUseCase @Inject constructor(
             val topInterests = topInterestsDeferred.await()
             val subscriptions = subscriptionsDeferred.await()
             val watchHistory = watchHistoryDeferred.await()
-            val favorites = favoritesDeferred.await()
             val localGraphEdges = graphEdgesDeferred.await()
             val channelAffinities = channelAffinitiesDeferred.await()
             val blacklistedIds = blacklistDeferred.await().map { it.id }.toSet()
@@ -154,17 +150,8 @@ class GetRecommendationsUseCase @Inject constructor(
 
             val rssTargetChannelIds = (affinityChannelIds + subChannelIds).distinct().take(MAX_RSS_CHANNELS)
 
-            // 4. Live Related-Graph Backfill (only when local graph is sparse and user has watch/favorite seeds)
-            val liveRelatedSeeds = if (localGraphCandidates.size < MIN_LOCAL_GRAPH_CANDIDATES) {
-                val recentFavoriteIds = favorites.sortedByDescending { it.timestamp }.take(2).map { it.videoId }
-                val recentHistoryIds = watchHistory.take(3).map { it.videoId }
-                (recentFavoriteIds + recentHistoryIds).distinct().take(MAX_LIVE_RELATED_SEEDS)
-            } else {
-                emptyList()
-            }
-
-            // 5. Source C: Curated Canonical-Topic Discovery (never searches scraped title keywords!)
-            //    Used for cold-start users or bounded serendipity exploration.
+            // 4. Source C: Curated Canonical-Topic Discovery (never searches scraped title keywords
+            //    and never issues unsolicited StreamInfo.getInfo player calls during Home feed load).
             val canonicalTopInterests = topInterests.mapNotNull { entry ->
                 CanonicalTopic.fromDisplayName(entry.keyword)?.let { it to entry.weight }
             }
@@ -223,67 +210,6 @@ class GetRecommendationsUseCase @Inject constructor(
                 }
             }
 
-            val liveRelatedDeferreds = liveRelatedSeeds.map { seedVideoId ->
-                async {
-                    withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
-                        try {
-                            val bundle = videoRepository.getStreamBundle(seedVideoId)
-                            val seedTopic = TopicClassifier.classifyVideo(
-                                category = bundle.category,
-                                tags = bundle.tags,
-                                title = bundle.title,
-                                maxTopics = 1
-                            ).firstOrNull()?.first?.displayName
-                            val now = System.currentTimeMillis()
-
-                            // Persist discovered related edges into local graph for instant future startups
-                            val edgesToCache = bundle.relatedVideos
-                                .asSequence()
-                                .filter { it.id.isNotBlank() && it.id != seedVideoId && !VideoUtils.isShort(it) }
-                                .distinctBy { it.id }
-                                .take(12)
-                                .map { rel ->
-                                    RelatedGraphEntity(
-                                        edgeKey = "${seedVideoId}_${rel.id}",
-                                        sourceVideoId = seedVideoId,
-                                        candidateVideoId = rel.id,
-                                        title = rel.title,
-                                        thumbnailUrl = rel.thumbnailUrl,
-                                        uploaderName = rel.uploaderName,
-                                        uploaderUrl = rel.uploaderUrl,
-                                        uploaderThumbnailUrl = rel.uploaderThumbnailUrl,
-                                        viewCount = rel.viewCount,
-                                        uploadDate = rel.uploadDate,
-                                        duration = rel.duration,
-                                        inferredTopic = seedTopic,
-                                        edgeWeight = 1.15f,
-                                        timestamp = now
-                                    )
-                                }
-                                .toList()
-                            if (edgesToCache.isNotEmpty()) {
-                                runCatching { libraryRepository.saveRelatedGraphEdges(edgesToCache) }
-                            }
-
-                            bundle.relatedVideos.map { rel ->
-                                CandidateBundle(
-                                    video = rel,
-                                    source = CandidateSource.CO_WATCH_GRAPH,
-                                    graphSeedCount = 1,
-                                    graphTotalWeight = 1.15f,
-                                    graphLatestTimestamp = now,
-                                    inferredTopic = seedTopic
-                                )
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            emptyList()
-                        }
-                    }.orEmpty()
-                }
-            }
-
             val discoveryDeferreds = discoveryTargets.map { (topic, isSerendipity) ->
                 async {
                     val query = topic.discoveryQueries.randomOrNull() ?: topic.displayName
@@ -309,7 +235,7 @@ class GetRecommendationsUseCase @Inject constructor(
                 }
             }
 
-            val networkBundles = (rssDeferreds + liveRelatedDeferreds + discoveryDeferreds).awaitAll().flatten()
+            val networkBundles = (rssDeferreds + discoveryDeferreds).awaitAll().flatten()
 
             // 7. Merge & Deduplicate Candidates (preserving strongest graph consensus + richest metadata)
             val mergedById = LinkedHashMap<String, CandidateBundle>()

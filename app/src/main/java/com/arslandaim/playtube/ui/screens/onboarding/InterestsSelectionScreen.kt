@@ -14,10 +14,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.collectLatest
+import com.arslandaim.playtube.R
 import com.arslandaim.playtube.ui.screens.library.GlobalGlassAlpha
 import com.arslandaim.playtube.ui.theme.ButtonShape
 import com.arslandaim.playtube.ui.theme.ChipShape
@@ -63,9 +65,9 @@ fun InterestsSelectionScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Welcome to PlayTube",
+                        text = stringResource(R.string.welcome_to_playtube),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.Bold
                     )
                     TextButton(
                         onClick = {
@@ -74,7 +76,7 @@ fun InterestsSelectionScreen(
                         },
                         enabled = !isLoading
                     ) {
-                        Text("Skip", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.skip), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -109,7 +111,11 @@ fun InterestsSelectionScreen(
                                 strokeWidth = 2.dp
                             )
                         } else {
-                            Text("Continue", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                stringResource(R.string.continue_action),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
                     }
                 }
@@ -124,7 +130,7 @@ fun InterestsSelectionScreen(
                 .padding(horizontal = 16.dp)
         ) {
             Text(
-                text = "Select your interests to personalize your feed",
+                text = stringResource(R.string.select_interests_prompt),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 24.dp)

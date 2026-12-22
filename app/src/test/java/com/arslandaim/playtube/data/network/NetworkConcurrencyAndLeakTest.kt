@@ -280,10 +280,79 @@ class NetworkConcurrencyAndLeakTest {
 
         val htmlCookie = captured[0].header("Cookie")
         assertNotNull(htmlCookie)
-        assertTrue(htmlCookie!!.contains("SOCS="))
+        assertTrue(htmlCookie!!.contains("SOCS=CAISAiAD"))
         assertFalse(htmlCookie.contains("CONSENT=YES"))
 
         assertNull(captured[1].header("Cookie"))
         assertNull(captured[2].header("Cookie"))
+    }
+
+    @Test
+    fun youTubeDownloaderNormalizesRejectedConsentAndMergesCookiesOnSearchAndBrowse() {
+        val okHttpClient = mockk<OkHttpClient>()
+        val call = mockk<Call>()
+        val captured = mutableListOf<Request>()
+
+        every { okHttpClient.newCall(capture(captured)) } returns call
+        every { call.execute() } answers {
+            val req = captured.last()
+            Response.Builder()
+                .request(req.newBuilder().url("https://www.youtube.com/final-redirected").build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body("ok".toResponseBody("text/plain".toMediaType()))
+                .build()
+        }
+
+        val downloader = YouTubeDownloader(okHttpClient)
+
+        val resp = downloader.execute(
+            NewPipeRequest.Builder()
+                .httpMethod("POST")
+                .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .headers(mapOf("Cookie" to listOf("SOCS=CAE=", "PREF=hl=en")))
+                .dataToSend("{}".toByteArray())
+                .build()
+        )
+
+        val cookieHeaders = captured[0].headers("Cookie")
+        assertEquals(1, cookieHeaders.size)
+        val mergedCookie = cookieHeaders.single()
+        assertTrue(mergedCookie.contains("SOCS=CAISAiAD"))
+        assertFalse(mergedCookie.contains("SOCS=CAE="))
+        assertTrue(mergedCookie.contains("PREF=hl=en"))
+        assertEquals("https://www.youtube.com/final-redirected", resp.latestUrl())
+    }
+
+    @Test
+    fun boundedMemoryCookieJarSharesAcrossSubdomainsAndClearsAllYouTubeCookies() {
+        val jar = BoundedMemoryCookieJar()
+        val rootUrl = "https://www.youtube.com/watch?v=abc".toHttpUrl()
+        val mobileUrl = "https://m.youtube.com/watch?v=abc".toHttpUrl()
+        val otherUrl = "https://example.com/test".toHttpUrl()
+
+        val ytCookie = Cookie.Builder()
+            .name("YSC")
+            .value("token123")
+            .domain("youtube.com")
+            .path("/")
+            .build()
+        val otherCookie = Cookie.Builder()
+            .name("OTHER")
+            .value("keepme")
+            .domain("example.com")
+            .path("/")
+            .build()
+
+        jar.saveFromResponse(rootUrl, listOf(ytCookie))
+        jar.saveFromResponse(otherUrl, listOf(otherCookie))
+
+        assertTrue(jar.loadForRequest(mobileUrl).any { it.name == "YSC" })
+        jar.clearAllYouTubeCookies()
+
+        assertTrue(jar.loadForRequest(rootUrl).isEmpty())
+        assertTrue(jar.loadForRequest(mobileUrl).isEmpty())
+        assertEquals(1, jar.loadForRequest(otherUrl).size)
     }
 }

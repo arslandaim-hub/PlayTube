@@ -164,6 +164,8 @@ class SubscriptionNotificationWorker @AssistedInject constructor(
 
             notificationStateDao.pruneOldNotifiedVideos(nowMs - PRUNE_RETENTION_MS)
             Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             PTLog.e("SubNotifWorker", "Subscription notification check failed", e)
             Result.retry()

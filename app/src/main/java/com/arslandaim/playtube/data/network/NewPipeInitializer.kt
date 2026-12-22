@@ -17,6 +17,7 @@ import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -41,6 +42,9 @@ class NewPipeInitializer @Inject constructor(
                 val savedCountry = runCatching { preferencesManager.contentCountry.first() }.getOrNull()
                 val countryCode = PreferencesManager.resolveContentCountryCode(savedCountry)
                 withContext(Dispatchers.IO) {
+                    // Accept YouTube consent cookies (SOCS=CAISAiAD) so EU/EEA/UK users are not
+                    // blocked or served empty feeds due to NewPipeExtractor's default SOCS=CAE=.
+                    YoutubeParsingHelper.setConsentAccepted(true)
                     NewPipe.init(
                         YouTubeDownloader(okHttpClient, clientGateTracker),
                         Localization.DEFAULT,
@@ -49,7 +53,7 @@ class NewPipeInitializer @Inject constructor(
                 }
                 isInitialized = true
                 initializationDeferred.complete(Unit)
-                PTLog.d("NewPipeInitializer", "NewPipe initialized successfully (country=$countryCode)")
+                PTLog.d("NewPipeInitializer", "NewPipe initialized successfully (country=$countryCode, consentAccepted=true)")
             } catch (e: Exception) {
                 PTLog.e("NewPipeInitializer", "NewPipe initialization failed", e)
                 throw e

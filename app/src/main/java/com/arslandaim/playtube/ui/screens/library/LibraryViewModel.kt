@@ -165,7 +165,6 @@ class LibraryViewModel @Inject constructor(
 
     private fun enrichLegacyFavoriteMetadata() {
         viewModelScope.launch(Dispatchers.IO) {
-            val semaphore = kotlinx.coroutines.sync.Semaphore(3)
             getFavoritesUseCase().collect { favs ->
                 val pending = favs
                     .filter { fav ->
@@ -177,39 +176,32 @@ class LibraryViewModel @Inject constructor(
 
                 if (pending.isEmpty()) return@collect
 
-                kotlinx.coroutines.coroutineScope {
-                    pending.forEach { fav ->
-                        launch {
-                            semaphore.acquire()
-                            try {
-                                val bundle = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
-                                    videoRepository.getCachedStreamBundle(fav.videoId)
-                                        ?: videoRepository.getStreamBundle(fav.videoId)
-                                } ?: return@launch
+                pending.forEach { fav ->
+                    try {
+                        // Use only already-cached stream metadata; never issue unsolicited
+                        // StreamInfo.getInfo requests in the background on startup (triggers bot-check).
+                        val bundle = videoRepository.getCachedStreamBundle(fav.videoId)
+                            ?: return@forEach
 
-                                val resolvedDuration = if (fav.duration > 0L) fav.duration else (bundle.durationMs / 1000L).coerceAtLeast(0L)
-                                val resolvedViewCount = if (fav.viewCount > 0L) fav.viewCount else bundle.viewCount.coerceAtLeast(0L)
-                                val resolvedUploadDate = fav.uploadDate?.takeIf { it.isNotBlank() } ?: bundle.uploadDate?.takeIf { it.isNotBlank() }
+                        val resolvedDuration = if (fav.duration > 0L) fav.duration else (bundle.durationMs / 1000L).coerceAtLeast(0L)
+                        val resolvedViewCount = if (fav.viewCount > 0L) fav.viewCount else bundle.viewCount.coerceAtLeast(0L)
+                        val resolvedUploadDate = fav.uploadDate?.takeIf { it.isNotBlank() } ?: bundle.uploadDate?.takeIf { it.isNotBlank() }
 
-                                if (resolvedDuration != fav.duration ||
-                                    resolvedViewCount != fav.viewCount ||
-                                    resolvedUploadDate != fav.uploadDate
-                                ) {
-                                    libraryRepository.updateFavoriteMetadata(
-                                        videoId = fav.videoId,
-                                        duration = resolvedDuration,
-                                        viewCount = resolvedViewCount,
-                                        uploadDate = resolvedUploadDate
-                                    )
-                                }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                // Best-effort metadata backfill for previously liked videos
-                            } finally {
-                                semaphore.release()
-                            }
+                        if (resolvedDuration != fav.duration ||
+                            resolvedViewCount != fav.viewCount ||
+                            resolvedUploadDate != fav.uploadDate
+                        ) {
+                            libraryRepository.updateFavoriteMetadata(
+                                videoId = fav.videoId,
+                                duration = resolvedDuration,
+                                viewCount = resolvedViewCount,
+                                uploadDate = resolvedUploadDate
+                            )
                         }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Best-effort metadata backfill from local cache
                     }
                 }
             }

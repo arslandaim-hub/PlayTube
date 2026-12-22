@@ -336,8 +336,9 @@ class SettingsViewModel @Inject constructor(
 
     fun setContentCountry(countryCode: String?) {
         viewModelScope.launch {
-            preferencesManager.setContentCountry(countryCode)
             newPipeInitializer.updateContentCountry(countryCode)
+            getRecommendationsUseCase.invalidateCache()
+            preferencesManager.setContentCountry(countryCode)
         }
     }
 

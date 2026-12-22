@@ -49,6 +49,7 @@ class ShortsViewModelHandoffTest {
     private lateinit var shortsRepository: ShortsRepository
     private lateinit var videoRepository: VideoRepository
     private lateinit var libraryRepository: LibraryRepository
+    private lateinit var clientGateTracker: com.arslandaim.playtube.data.network.ClientGateTracker
     private lateinit var playerPool: ShortsPlayerPool
     private lateinit var viewModel: ShortsViewModel
 
@@ -82,6 +83,7 @@ class ShortsViewModelHandoffTest {
         shortsRepository = mockk(relaxed = true)
         videoRepository = mockk(relaxed = true)
         libraryRepository = mockk(relaxed = true)
+        clientGateTracker = com.arslandaim.playtube.data.network.ClientGateTracker()
         playerPool = mockk(relaxed = true)
 
         every { libraryRepository.getFavorites() } returns flowOf(emptyList())
@@ -107,6 +109,8 @@ class ShortsViewModelHandoffTest {
                 every { observe() } returns MutableStateFlow(com.arslandaim.playtube.utils.ConnectivityObserver.Status.Available)
                 every { isConnectedNow() } returns true
             },
+            clientGateTracker = clientGateTracker,
+            externalScope = testScope,
             playerPool = playerPool
         )
     }

@@ -16,7 +16,6 @@ import com.arslandaim.playtube.data.local.UserInterestEntity
 import com.arslandaim.playtube.data.network.ChannelRssParser
 import com.arslandaim.playtube.domain.model.PaginatedList
 import com.arslandaim.playtube.domain.model.SearchItem
-import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.domain.recommendation.CanonicalTopic
 import com.arslandaim.playtube.domain.repository.LibraryRepository
@@ -53,23 +52,6 @@ class GetRecommendationsUseCaseTest {
             uploadDate = "2 days ago",
             duration = if (isShort) 25L else 420L,
             isShort = isShort
-        )
-    }
-
-    private fun bundleWithRelated(related: List<VideoItem>): StreamBundle {
-        return StreamBundle(
-            videoStreams = emptyList(),
-            audioStreams = emptyList(),
-            bestAudioStreamUrl = null,
-            title = "Seed Video",
-            description = "",
-            uploaderName = "Seed Channel",
-            uploaderUrl = null,
-            uploaderThumbnailUrl = null,
-            thumbnailUrl = null,
-            viewCount = 100L,
-            uploadDate = "1 day ago",
-            relatedVideos = related
         )
     }
 
@@ -153,9 +135,9 @@ class GetRecommendationsUseCaseTest {
     }
 
     @Test
-    fun `invoke fetches creator RSS uploads and live related seeds concurrently in a single parallel wave`() = runBlocking {
+    fun `invoke fetches creator RSS uploads concurrently without triggering background getStreamBundle calls`() = runBlocking {
         val searchRepository = mockk<SearchRepository>(relaxed = true)
-        val videoRepository = mockk<VideoRepository>()
+        val videoRepository = mockk<VideoRepository>(relaxed = true)
         val libraryRepository = mockk<LibraryRepository>(relaxed = true)
         val preferencesManager = mockk<PreferencesManager>()
         val channelRssParser = mockk<ChannelRssParser>()
@@ -197,15 +179,13 @@ class GetRecommendationsUseCaseTest {
             inFlight.decrementAndGet()
             (1..3).map { idx -> video("rss_${cid.takeLast(4)}_$idx", "Upload $idx", uploader = "Creator_$cid") }
         }
-        coEvery { videoRepository.getStreamBundle(any()) } coAnswers {
-            val seedId = firstArg<String>()
+        coEvery { searchRepository.search(any(), any(), any(), any(), any()) } coAnswers {
             val active = inFlight.incrementAndGet()
             maxConcurrent.accumulateAndGet(active, ::maxOf)
             delay(120L)
             inFlight.decrementAndGet()
-            bundleWithRelated((1..3).map { idx -> video("r_${seedId}_$idx", "Related to $seedId #$idx") })
+            PaginatedList((1..4).map { idx -> SearchItem.Video(video("disc_$idx", "Discovery $idx")) }, null)
         }
-        coEvery { searchRepository.search(any(), any(), any(), any(), any()) } returns PaginatedList(emptyList(), null)
         coEvery { videoRepository.getTrendingVideos() } returns PaginatedList(emptyList(), null)
 
         val useCase = GetRecommendationsUseCase(
@@ -220,11 +200,13 @@ class GetRecommendationsUseCaseTest {
 
         assertTrue(result.isSuccess)
         val videos = result.getOrThrow()
-        assertTrue("Expected candidates from RSS uploads and related seeds", videos.size >= 12)
+        assertTrue("Expected candidates from RSS uploads and topic discovery", videos.size >= 9)
         assertTrue(
             "Expected >= 3 concurrent source fetches, got ${maxConcurrent.get()}",
             maxConcurrent.get() >= 3
         )
+        // Must NEVER run unsolicited StreamInfo.getInfo player requests during recommendation load
+        coVerify(exactly = 0) { videoRepository.getStreamBundle(any(), any()) }
         // Must NEVER run keyword search on subscription names
         coVerify(exactly = 0) { searchRepository.search(eq("SubOne"), any(), any(), any(), any()) }
         coVerify(exactly = 0) { searchRepository.search(eq("SubTwo"), any(), any(), any(), any()) }

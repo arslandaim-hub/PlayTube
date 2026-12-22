@@ -14,6 +14,8 @@ import coil3.ImageLoader
 import coil3.request.ImageRequest
 import com.arslandaim.playtube.data.local.FavoriteEntity
 import com.arslandaim.playtube.data.local.SubscriptionEntity
+import com.arslandaim.playtube.data.network.ClientGateTracker
+import com.arslandaim.playtube.di.ApplicationScope
 import com.arslandaim.playtube.domain.model.CommentItem
 import com.arslandaim.playtube.domain.model.ShortMetadata
 import com.arslandaim.playtube.domain.model.StreamBundle
@@ -34,6 +36,7 @@ import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.VideoUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -68,13 +71,15 @@ class ShortsViewModel @Inject constructor(
     private val downloadVideoUseCase: DownloadVideoUseCase,
     private val imageLoader: ImageLoader,
     private val connectivityObserver: ConnectivityObserver,
+    private val clientGateTracker: ClientGateTracker,
+    @ApplicationScope private val externalScope: CoroutineScope,
     val playerPool: ShortsPlayerPool
 ) : ViewModel() {
 
     companion object {
         private const val TAG = "ShortsViewModel"
         private const val PAGINATION_THRESHOLD = 6
-        private const val STREAM_PREFETCH_WINDOW = 4
+        private const val STREAM_PREFETCH_WINDOW = 1
         private const val MAX_RECOVERY_ATTEMPTS = 2
         private const val CACHE_PRUNE_RADIUS = 15
     }
@@ -154,7 +159,7 @@ class ShortsViewModel @Inject constructor(
     private var scrollRequestToken = 0L
 
     private val loadMoreMutex = Mutex()
-    private val prefetchSemaphore = Semaphore(3)
+    private val prefetchSemaphore = Semaphore(1)
     private val resolvedBundles = mutableMapOf<String, StreamBundle>()
     private val inFlightResolutions = HashSet<String>()
     private val recoveryCounts = mutableMapOf<String, Int>()
@@ -723,6 +728,10 @@ class ShortsViewModel @Inject constructor(
 
     private fun prefetchShortStream(video: VideoItem, preloadIntoStandby: Boolean) {
         if (resolvedBundles.containsKey(video.id)) return
+        if (clientGateTracker.isBotCheckCooldownActive()) {
+            PTLog.d(TAG, "Skipping Short prefetch for ${video.id} (bot-check cooldown active)")
+            return
+        }
         synchronized(inFlightResolutions) {
             if (!inFlightResolutions.add(video.id)) return
         }
@@ -730,7 +739,11 @@ class ShortsViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 prefetchSemaphore.withPermit {
-                    val bundle = videoRepository.getStreamBundle(video.id, forceRefresh = false)
+                    val cached = videoRepository.getCachedStreamBundle(video.id)
+                    if (cached == null && clientGateTracker.isBotCheckCooldownActive()) {
+                        return@withPermit
+                    }
+                    val bundle = cached ?: videoRepository.getStreamBundle(video.id, forceRefresh = false)
                     withContext(Dispatchers.Main.immediate) {
                         resolvedBundles[video.id] = bundle
                         shortsRepository.ingestRelatedShorts(bundle.relatedVideos)
@@ -863,11 +876,7 @@ class ShortsViewModel @Inject constructor(
             else -> 30_000L
         }
 
-        val scope = if (useDetachedScope) {
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
-        } else {
-            viewModelScope
-        }
+        val scope = if (useDetachedScope) externalScope else viewModelScope
         scope.launch(Dispatchers.IO) {
             try {
                 shortsRepository.onShortWatched(

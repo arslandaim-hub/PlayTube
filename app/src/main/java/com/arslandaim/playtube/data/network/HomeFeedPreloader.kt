@@ -28,7 +28,8 @@ import javax.inject.Singleton
 data class PreloadedHomeFeed(
     val videos: List<VideoItem>,
     val nextTrendingPage: Page?,
-    val hasRecommendations: Boolean
+    val hasRecommendations: Boolean,
+    val error: Throwable? = null
 )
 
 /**
@@ -151,10 +152,10 @@ class HomeFeedPreloader @Inject constructor(
      */
     suspend fun fetchFreshHomeFeed(forceRefresh: Boolean): PreloadedHomeFeed = coroutineScope {
         val recommendationsDeferred = async(Dispatchers.IO) {
-            getRecommendationsUseCase(forceRefresh = forceRefresh).getOrDefault(emptyList())
+            getRecommendationsUseCase(forceRefresh = forceRefresh)
         }
         val trendingDeferred = async(Dispatchers.IO) {
-            getTrendingVideosUseCase().getOrNull()
+            getTrendingVideosUseCase()
         }
         val blacklistDeferred = async(Dispatchers.IO) {
             libraryRepository.getBlacklistStatic().map { it.id }.toSet()
@@ -163,9 +164,11 @@ class HomeFeedPreloader @Inject constructor(
             preferencesManager.isBlockAiContentEnabled.first()
         }
 
-        val recommendations = recommendationsDeferred.await()
+        val recommendationsResult = recommendationsDeferred.await()
         val trendingResult = trendingDeferred.await()
-        val trendingVideos = trendingResult?.items ?: emptyList()
+        val recommendations = recommendationsResult.getOrDefault(emptyList())
+        val trendingPage = trendingResult.getOrNull()
+        val trendingVideos = trendingPage?.items ?: emptyList()
 
         val filteredTrending = trendingVideos.filter { tv -> recommendations.none { it.id == tv.id } }
         val combinedVideos = if (recommendations.isNotEmpty()) {
@@ -186,10 +189,17 @@ class HomeFeedPreloader @Inject constructor(
             !isBlacklisted && !isAi && !isShort
         }
 
+        val feedError = if (cleanVideos.isEmpty()) {
+            trendingResult.exceptionOrNull() ?: recommendationsResult.exceptionOrNull()
+        } else {
+            null
+        }
+
         PreloadedHomeFeed(
             videos = cleanVideos,
-            nextTrendingPage = trendingResult?.nextPage,
-            hasRecommendations = recommendations.isNotEmpty()
+            nextTrendingPage = trendingPage?.nextPage,
+            hasRecommendations = recommendations.isNotEmpty(),
+            error = feedError
         )
     }
 

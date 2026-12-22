@@ -354,4 +354,24 @@
     <string name="interval_3_hours">Every 3 hours</string>
     <string name="interval_6_hours">Every 6 hours</string>
     <string name="notification_permission_required">Allow notification permission to receive alerts</string>
+
+    <!-- Onboarding, Banners & Sheets -->
+    <string name="welcome_to_playtube">Welcome to PlayTube</string>
+    <string name="skip">Skip</string>
+    <string name="continue_action">Continue</string>
+    <string name="select_interests_prompt">Select your interests to personalize your feed</string>
+    <string name="you_are_offline">You\'re offline</string>
+    <string name="audio_only">Audio Only</string>
+    <string name="download_subtitles">Download Subtitles</string>
+    <string name="download_subtitles_lang">Download Subtitles (%s)</string>
+    <string name="subtitles_none_available">Subtitles (None available)</string>
+    <string name="video_chapters">Video Chapters</string>
+    <string name="volume_boost">Volume Boost</string>
+    <string name="ab_repeat_loop">A-B Repeat Loop</string>
+    <string name="ab_repeat_loop_desc">Loop a specific section of the video between Point A and Point B.</string>
+    <string name="set_point_a">Set A (%s)</string>
+    <string name="set_point_b">Set B (%s)</string>
+    <string name="not_set">Not Set</string>
+    <string name="clear_ab_loop">Clear A-B Loop</string>
+    <string name="done">Done</string>
 </resources>

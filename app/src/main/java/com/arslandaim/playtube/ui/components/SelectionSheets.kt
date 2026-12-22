@@ -216,9 +216,13 @@ fun DownloadSelectionSheet(
                     headlineContent = {
                         Text(
                             text = if (hasSubtitles) {
-                                if (targetLangName != null) "Download Subtitles ($targetLangName)" else "Download Subtitles"
+                                if (targetLangName != null) {
+                                    stringResource(R.string.download_subtitles_lang, targetLangName)
+                                } else {
+                                    stringResource(R.string.download_subtitles)
+                                }
                             } else {
-                                "Subtitles (None available)"
+                                stringResource(R.string.subtitles_none_available)
                             },
                             fontWeight = FontWeight.Medium
                         )
@@ -248,7 +252,7 @@ fun DownloadSelectionSheet(
 
             if (audioStreams.isNotEmpty()) {
                 item {
-                    SectionHeader(title = "Audio Only", icon = Icons.Default.AudioFile)
+                    SectionHeader(title = stringResource(R.string.audio_only), icon = Icons.Default.AudioFile)
                 }
                 items(audioStreams) { stream ->
                     StreamListItem(stream = stream, onDownload = { onDownload(stream, downloadSubtitles && hasSubtitles) })
@@ -447,7 +451,7 @@ fun PlaylistDownloadSelectionSheet(
             )
 
             ListItem(
-                headlineContent = { Text("Download Subtitles", fontWeight = FontWeight.Medium) },
+                headlineContent = { Text(stringResource(R.string.download_subtitles), fontWeight = FontWeight.Medium) },
                 leadingContent = {
                     Checkbox(
                         checked = downloadSubtitles,
@@ -495,7 +499,7 @@ fun ChapterSelectionSheet(
     ) {
         Column(modifier = Modifier.padding(bottom = 32.dp)) {
             Text(
-                text = "Video Chapters",
+                text = stringResource(R.string.video_chapters),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -548,7 +552,7 @@ fun VolumeBoostSelectionSheet(
     ) {
         Column(modifier = Modifier.padding(bottom = 32.dp)) {
             Text(
-                text = "Volume Boost",
+                text = stringResource(R.string.volume_boost),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -593,13 +597,13 @@ fun ABLoopSelectionSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "A-B Repeat Loop",
+                text = stringResource(R.string.ab_repeat_loop),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(vertical = 4.dp)
             )
             Text(
-                text = "Loop a specific section of the video between Point A and Point B.",
+                text = stringResource(R.string.ab_repeat_loop_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -607,13 +611,14 @@ fun ABLoopSelectionSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val notSetLabel = stringResource(R.string.not_set)
                 OutlinedButton(
                     onClick = onSetPointA,
                     shape = ButtonShape,
                     modifier = Modifier.weight(1f)
                 ) {
-                    val labelA = pointAMs?.let { com.arslandaim.playtube.utils.VideoUtils.formatDuration(it / 1000) } ?: "Not Set"
-                    Text("Set A ($labelA)", fontWeight = FontWeight.Bold)
+                    val labelA = pointAMs?.let { com.arslandaim.playtube.utils.VideoUtils.formatDuration(it / 1000) } ?: notSetLabel
+                    Text(stringResource(R.string.set_point_a, labelA), fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = onSetPointB,
@@ -621,8 +626,8 @@ fun ABLoopSelectionSheet(
                     shape = ButtonShape,
                     modifier = Modifier.weight(1f)
                 ) {
-                    val labelB = pointBMs?.let { com.arslandaim.playtube.utils.VideoUtils.formatDuration(it / 1000) } ?: "Not Set"
-                    Text("Set B ($labelB)", fontWeight = FontWeight.Bold)
+                    val labelB = pointBMs?.let { com.arslandaim.playtube.utils.VideoUtils.formatDuration(it / 1000) } ?: notSetLabel
+                    Text(stringResource(R.string.set_point_b, labelB), fontWeight = FontWeight.Bold)
                 }
             }
             if (pointAMs != null || pointBMs != null) {
@@ -634,7 +639,7 @@ fun ABLoopSelectionSheet(
                     shape = ButtonShape,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Clear A-B Loop")
+                    Text(stringResource(R.string.clear_ab_loop))
                 }
             }
         }
@@ -664,7 +669,7 @@ fun LanguageSelectionSheet(
             LazyColumn {
                 item {
                     ListItem(
-                        headlineContent = { Text(text = "System Default") },
+                        headlineContent = { Text(text = stringResource(R.string.system_default)) },
                         leadingContent = { 
                             RadioButton(
                                 selected = currentLanguageTag == null || currentLanguageTag == "",

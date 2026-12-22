@@ -7,6 +7,7 @@ package com.arslandaim.playtube.ui.screens.player
 
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.arslandaim.playtube.di.ApplicationScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,7 +17,8 @@ import javax.inject.Singleton
 
 @Singleton
 class SleepTimerManager @Inject constructor(
-    private val player: ExoPlayer
+    private val player: ExoPlayer,
+    @ApplicationScope private val applicationScope: CoroutineScope
 ) {
     private val _remainingTime = MutableStateFlow<Int?>(null) // null = off, -1 = end of video
     val remainingTime = _remainingTime.asStateFlow()
@@ -30,7 +32,6 @@ class SleepTimerManager @Inject constructor(
     fun isTimerActive(): Boolean = _remainingTime.value != null
 
     private var timerJob: Job? = null
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -47,7 +48,7 @@ class SleepTimerManager @Inject constructor(
     fun startTimer(minutes: Int) {
         cancelTimerInternal()
         _remainingTime.value = minutes
-        timerJob = scope.launch {
+        timerJob = applicationScope.launch(Dispatchers.Main.immediate) {
             while ((_remainingTime.value ?: 0) > 0) {
                 delay(60000)
                 if (isActive) {
@@ -81,7 +82,7 @@ class SleepTimerManager @Inject constructor(
 
     private fun stopPlayback() {
         player.pause()
-        scope.launch { _timerFinishedEvent.emit(Unit) }
+        _timerFinishedEvent.tryEmit(Unit)
         cancelTimerInternal()
     }
 }

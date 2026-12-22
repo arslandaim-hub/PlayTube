@@ -109,8 +109,20 @@ class ShortsPlayerPool @Inject constructor(
     private val poolScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
 
-    private val slots: List<Slot> = List(POOL_SIZE) { slotIndex ->
-        Slot(index = slotIndex, player = createLightweightPlayer())
+    private var allocatedSlots: List<Slot>? = null
+
+    internal val isPoolAllocated: Boolean
+        get() = allocatedSlots != null
+
+    private fun ensureSlots(): List<Slot> {
+        allocatedSlots?.let { return it }
+        val created = List(POOL_SIZE) { slotIndex ->
+            val slot = Slot(index = slotIndex, player = createLightweightPlayer())
+            slot.player.addListener(createSlotListener(slot))
+            slot
+        }
+        allocatedSlots = created
+        return created
     }
 
     private var activeSlotIndex: Int = 0
@@ -174,12 +186,6 @@ class ShortsPlayerPool @Inject constructor(
                     }
                 }
             }
-        }
-    }
-
-    init {
-        slots.forEach { slot ->
-            slot.player.addListener(createSlotListener(slot))
         }
     }
 
@@ -270,7 +276,7 @@ class ShortsPlayerPool @Inject constructor(
      */
     fun getPlayerForVideo(videoId: String): ExoPlayer? {
         if (isReleased) return null
-        return slots.firstOrNull { it.boundVideoId == videoId }?.player
+        return allocatedSlots?.firstOrNull { it.boundVideoId == videoId }?.player
     }
 
     /**
@@ -280,6 +286,7 @@ class ShortsPlayerPool @Inject constructor(
      */
     fun activate(videoId: String, bundle: StreamBundle?) {
         if (isReleased) return
+        val poolSlots = ensureSlots()
         activeVideoId = videoId
         userPaused = false
         _progress.value = 0f
@@ -287,16 +294,16 @@ class ShortsPlayerPool @Inject constructor(
         _durationMs.value = 0L
 
         // Check if a slot already has this video prepared!
-        val existingSlot = slots.firstOrNull { it.boundVideoId == videoId }
+        val existingSlot = poolSlots.firstOrNull { it.boundVideoId == videoId }
         val targetSlot = if (existingSlot != null) {
             existingSlot
         } else {
             // Reuse the slot that is NOT currently holding activeVideoId (prefer current active slot if free)
-            slots[activeSlotIndex]
+            poolSlots[activeSlotIndex]
         }
 
         // Mute & pause the other slot immediately
-        slots.forEach { slot ->
+        poolSlots.forEach { slot ->
             if (slot.index != targetSlot.index) {
                 slot.player.volume = 0f
                 slot.player.playWhenReady = false
@@ -348,7 +355,8 @@ class ShortsPlayerPool @Inject constructor(
      */
     fun preloadNext(videoId: String, bundle: StreamBundle) {
         if (isReleased || videoId == activeVideoId) return
-        val standbySlot = slots.firstOrNull { it.index != activeSlotIndex } ?: return
+        val poolSlots = ensureSlots()
+        val standbySlot = poolSlots.firstOrNull { it.index != activeSlotIndex } ?: return
         if (standbySlot.boundVideoId == videoId && standbySlot.isPrepared) return
 
         prepareSlot(standbySlot, videoId, bundle, autoPlay = false)
@@ -361,7 +369,7 @@ class ShortsPlayerPool @Inject constructor(
     fun onStreamResolved(videoId: String, bundle: StreamBundle, forceReload: Boolean = false) {
         if (isReleased) return
         if (videoId == activeVideoId) {
-            val activeSlot = getActiveSlot() ?: return
+            val activeSlot = ensureSlots().getOrNull(activeSlotIndex) ?: return
             if (!forceReload && activeSlot.boundVideoId == videoId && activeSlot.isPrepared) return
             prepareSlot(activeSlot, videoId, bundle, autoPlay = isScreenVisible && !userPaused)
         }
@@ -525,7 +533,7 @@ class ShortsPlayerPool @Inject constructor(
         activeVideoId = null
         userPaused = false
         wasPlayingBeforeScrub = false
-        slots.forEach { slot ->
+        allocatedSlots?.forEach { slot ->
             slot.player.stop()
             slot.player.clearMediaItems()
             slot.player.setPlaybackParameters(PlaybackParameters(1f))
@@ -564,7 +572,7 @@ class ShortsPlayerPool @Inject constructor(
 
     fun pauseAll() {
         stopProgressTicker()
-        slots.forEach { slot ->
+        allocatedSlots?.forEach { slot ->
             slot.player.playWhenReady = false
         }
         abandonAudioFocus()
@@ -586,7 +594,7 @@ class ShortsPlayerPool @Inject constructor(
         isReleased = true
         stopProgressTicker()
         abandonAudioFocus()
-        slots.forEach { slot ->
+        allocatedSlots?.forEach { slot ->
             try {
                 slot.player.stop()
                 slot.player.clearMediaItems()
@@ -595,10 +603,11 @@ class ShortsPlayerPool @Inject constructor(
                 PTLog.w(TAG, "Error releasing slot ${slot.index}: ${e.message}")
             }
         }
+        allocatedSlots = null
         poolScope.cancel()
     }
 
-    private fun getActiveSlot(): Slot? = slots.getOrNull(activeSlotIndex)
+    private fun getActiveSlot(): Slot? = allocatedSlots?.getOrNull(activeSlotIndex)
 
     private fun startProgressTicker() {
         if (progressJob?.isActive == true) return

@@ -102,8 +102,8 @@ class SearchRepositoryImpl @Inject constructor(
                 PaginatedList(items, if (page.hasNextPage()) page.nextPage else null)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                e.printStackTrace()
-                PaginatedList(emptyList(), null)
+                PTLog.w("SearchRepository", "Search failed for '$query': ${e.message}")
+                throw e
             }
         }
     }
@@ -176,8 +176,8 @@ class SearchRepositoryImpl @Inject constructor(
                 PaginatedList(items, if (nextPage.hasNextPage()) nextPage.nextPage else null)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                e.printStackTrace()
-                PaginatedList(emptyList(), null)
+                PTLog.w("SearchRepository", "Next search page failed for '$query': ${e.message}")
+                throw e
             }
         }
     }

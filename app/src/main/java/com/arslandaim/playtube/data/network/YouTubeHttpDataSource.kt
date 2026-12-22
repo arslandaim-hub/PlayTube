@@ -59,9 +59,16 @@ class YouTubeHttpDataSource(
 
         PTLog.d("YouTubeHttpDataSource", "Opening stream: $targetUrl")
 
+        val effectiveUserAgent = if (targetUrl.contains("googlevideo.com")) {
+            com.arslandaim.playtube.utils.Constants.resolveStreamUserAgent(targetUrl, fallback = userAgent)
+        } else {
+            userAgent
+        }
+        val clientProfile = resolveClientProfile(targetUrl)
+
         val requestBuilder = Request.Builder()
             .url(targetUrl)
-            .header("User-Agent", userAgent)
+            .header("User-Agent", effectiveUserAgent)
             .header("Accept-Language", "en-US,en;q=0.9")
 
         // Apply configured request properties and per-DataSpec headers (DataSpec overrides defaults)
@@ -85,7 +92,7 @@ class YouTubeHttpDataSource(
             this.response = callResponse
 
             if (!callResponse.isSuccessful) {
-                clientGateTracker.recordFailure("ANDROID", callResponse.code)
+                clientGateTracker.recordFailure(clientProfile, callResponse.code)
                 val code = callResponse.code
                 val message = callResponse.message
                 val responseHeaders = callResponse.headers.toMultimap()
@@ -101,7 +108,7 @@ class YouTubeHttpDataSource(
                 )
             }
 
-            clientGateTracker.recordSuccess("ANDROID")
+            clientGateTracker.recordSuccess(clientProfile)
             val body = callResponse.body
             val stream = body.byteStream()
             inputStream = stream
@@ -196,6 +203,16 @@ class YouTubeHttpDataSource(
         if (position == 0L && length == C.LENGTH_UNSET.toLong()) return null
         val end = if (length != C.LENGTH_UNSET.toLong()) (position + length - 1) else ""
         return "bytes=$position-$end"
+    }
+
+    private fun resolveClientProfile(url: String): String {
+        val lower = url.lowercase()
+        return when {
+            lower.contains("c=visionos") -> "VISIONOS"
+            lower.contains("c=web") || lower.contains("c=mweb") -> "WEB"
+            lower.contains("c=android") -> "ANDROID"
+            else -> "CDN"
+        }
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {

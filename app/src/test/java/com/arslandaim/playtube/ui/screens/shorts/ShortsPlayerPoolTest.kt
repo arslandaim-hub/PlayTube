@@ -33,4 +33,25 @@ class ShortsPlayerPoolTest {
         assertFalse(ShortsPlayerPool.isHighFrameRate("1080p"))
         assertFalse(ShortsPlayerPool.isHighFrameRate("720p"))
     }
+
+    @Test
+    fun `pool remains unallocated on construction and safely handles lifecycle calls before Shorts open`() {
+        val audioManager = io.mockk.mockk<android.media.AudioManager>(relaxed = true)
+        val context = io.mockk.mockk<android.content.Context>(relaxed = true) {
+            io.mockk.every { getSystemService(android.content.Context.AUDIO_SERVICE) } returns audioManager
+        }
+        val pool = ShortsPlayerPool(
+            context = context,
+            dataSourceFactory = io.mockk.mockk(relaxed = true),
+            httpDataSourceFactory = io.mockk.mockk(relaxed = true),
+            bandwidthMeter = io.mockk.mockk(relaxed = true)
+        )
+
+        assertFalse(pool.isPoolAllocated)
+        assertEquals(null, pool.getPlayerForVideo("abc12345678"))
+        pool.pauseAll()
+        pool.reset()
+        pool.release()
+        assertFalse(pool.isPoolAllocated)
+    }
 }

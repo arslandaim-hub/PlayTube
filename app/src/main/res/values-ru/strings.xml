@@ -354,4 +354,22 @@
     <string name="content_country">Страна контента</string>
     <string name="content_country_desc">Регион для трендов и результатов поиска</string>
     <string name="select_content_country">Выберите страну контента</string>
+    <string name="welcome_to_playtube">Добро пожаловать в PlayTube</string>
+    <string name="skip">Пропустить</string>
+    <string name="continue_action">Продолжить</string>
+    <string name="select_interests_prompt">Выберите интересы для персонализации ленты</string>
+    <string name="you_are_offline">Нет подключения</string>
+    <string name="audio_only">Только аудио</string>
+    <string name="download_subtitles">Скачать субтитры</string>
+    <string name="download_subtitles_lang">Скачать субтитры (%s)</string>
+    <string name="subtitles_none_available">Субтитры (Нет доступных)</string>
+    <string name="video_chapters">Главы видео</string>
+    <string name="volume_boost">Усиление громкости</string>
+    <string name="ab_repeat_loop">Повтор отрезка A-B</string>
+    <string name="ab_repeat_loop_desc">Зацикливание выбранного фрагмента видео между точками A и B.</string>
+    <string name="set_point_a">Точка A (%s)</string>
+    <string name="set_point_b">Точка B (%s)</string>
+    <string name="not_set">Не задано</string>
+    <string name="clear_ab_loop">Сбросить повтор A-B</string>
+    <string name="done">Готово</string>
 </resources>

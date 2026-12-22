@@ -338,7 +338,10 @@ private fun ManageTopicsBottomSheet(
                     )
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("Done", fontWeight = FontWeight.Bold)
+                    Text(
+                        androidx.compose.ui.res.stringResource(R.string.done),
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 

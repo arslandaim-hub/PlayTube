@@ -10,6 +10,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -17,6 +18,7 @@ import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import com.arslandaim.playtube.data.local.MissionDao
 import com.arslandaim.playtube.data.local.MissionStatus
 import com.arslandaim.playtube.data.local.ChunkType
@@ -89,8 +91,9 @@ class VideoDownloadService : Service() {
                     startMission(missionId)
                 } else if (foregroundMissionId == -1L) {
                     // Satisfy Android 12+ startForegroundService() contract even for invalid/redelivered intents
-                    startForeground(notificationIdForMission(0L), createInitialNotification())
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    if (startForegroundSafe(notificationIdForMission(0L), createInitialNotification())) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                    }
                     stopSelf(startId)
                 }
             }
@@ -98,8 +101,9 @@ class VideoDownloadService : Service() {
             ACTION_PAUSE_FOR_NETWORK -> if (missionId != -1L) pauseMissionForNetwork(missionId)
             else -> {
                 if (foregroundMissionId == -1L && activeMissions.isEmpty()) {
-                    startForeground(notificationIdForMission(0L), createInitialNotification())
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    if (startForegroundSafe(notificationIdForMission(0L), createInitialNotification())) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                    }
                     stopSelf(startId)
                 }
             }
@@ -290,11 +294,15 @@ class VideoDownloadService : Service() {
         }
         
         activeMissions[missionId] = job
+        val initialNotification = createInitialNotification()
         if (foregroundMissionId == -1L) {
-            foregroundMissionId = missionId
-            startForeground(notificationIdForMission(missionId), createInitialNotification())
+            if (startForegroundSafe(notificationIdForMission(missionId), initialNotification)) {
+                foregroundMissionId = missionId
+            } else {
+                notificationManager.notify(notificationIdForMission(missionId), initialNotification)
+            }
         } else {
-            notificationManager.notify(notificationIdForMission(missionId), createInitialNotification())
+            notificationManager.notify(notificationIdForMission(missionId), initialNotification)
         }
         job.start()
     }
@@ -556,11 +564,41 @@ class VideoDownloadService : Service() {
 
     private class ExpiredUrlException : Exception("URL expired")
 
+    private fun startForegroundSafe(notificationId: Int, notification: Notification): Boolean {
+        return try {
+            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, notificationId, notification, fgsType)
+            true
+        } catch (e: Exception) {
+            // Android 12+ throws ForegroundServiceStartNotAllowedException when promoted from background
+            // (e.g., NetworkCallback.onAvailable while app is backgrounded).
+            PTLog.w("VideoDownloadService", "Foreground promotion disallowed/skipped: ${e.message}")
+            false
+        }
+    }
+
     private fun promoteToForeground(missionId: Long) {
-        foregroundMissionId = missionId
-        // Update notification to be ongoing and promoted
-        val notification = createInitialNotification() // Or get current state if we cached it
-        startForeground(notificationIdForMission(missionId), notification)
+        val notification = createInitialNotification()
+        if (startForegroundSafe(notificationIdForMission(missionId), notification)) {
+            foregroundMissionId = missionId
+        } else {
+            foregroundMissionId = -1L
+            notificationManager.notify(notificationIdForMission(missionId), notification)
+        }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        PTLog.w("VideoDownloadService", "Foreground service dataSync timeout reached; pausing active downloads")
+        activeMissions.keys.toList().forEach { id ->
+            pauseMissionForNetwork(id)
+        }
+        foregroundMissionId = -1L
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
     }
 
     private fun stopMission(missionId: Long) {

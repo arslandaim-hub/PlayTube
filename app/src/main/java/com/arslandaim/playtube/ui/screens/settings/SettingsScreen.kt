@@ -232,8 +232,12 @@ private fun SettingsContent(
     if (showCountryDialog) {
         val supportedCountries = remember {
             listOf(
-                "AU", "BR", "CA", "DE", "ES", "FR", "GB", "ID", "IN", "IT",
-                "JP", "KR", "MX", "NL", "PK", "PL", "RU", "SA", "TR", "UA", "US"
+                "AE", "AR", "AT", "AU", "BE", "BG", "BR", "CA", "CH", "CL",
+                "CO", "CZ", "DE", "DK", "EE", "EG", "ES", "FI", "FR", "GB",
+                "GR", "HR", "HU", "ID", "IE", "IN", "IT", "JP", "KR", "LT",
+                "LV", "MX", "MY", "NL", "NO", "NZ", "PH", "PK", "PL", "PT",
+                "RO", "RU", "SA", "SE", "SG", "SI", "SK", "TH", "TR", "TW",
+                "UA", "US", "VN", "ZA"
             ).map { code ->
                 code to java.util.Locale.Builder().setRegion(code).build().displayCountry
             }.sortedBy { it.second }

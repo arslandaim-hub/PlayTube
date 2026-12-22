@@ -326,7 +326,11 @@ class PlaybackManager internal constructor(
             _isPlaying.value = isPlaying
             if (!isPlaying) {
                 _lastPauseTimestamp = System.currentTimeMillis()
-                startHeartbeat()
+                if (player.playbackState == Player.STATE_READY) {
+                    startHeartbeat()
+                } else {
+                    stopHeartbeat()
+                }
             } else {
                 _lastPauseTimestamp = 0L
                 stopHeartbeat()
@@ -1483,18 +1487,29 @@ class PlaybackManager internal constructor(
         val url = currentStream?.url ?: return
         if (url.isBlank() || !url.contains("googlevideo.com")) return
 
+        val streamUserAgent = com.arslandaim.playtube.utils.Constants.resolveStreamUserAgent(url)
         heartbeatJob = managerScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                delay(90_000L) // Ping every 90 seconds
+            // Cap paused keep-alive pings to 6 cycles (~9 minutes) so an abandoned paused player
+            // never hammers googlevideo.com indefinitely in the background.
+            var pings = 0
+            while (isActive && pings < 6) {
+                delay(90_000L)
+                pings++
                 try {
                     val request = okhttp3.Request.Builder()
                         .url(url)
+                        .header("User-Agent", streamUserAgent)
                         .header("Range", "bytes=0-1")
                         .build()
-                    
+
                     okHttpClient.newCall(request).execute().use { response ->
                         PTLog.d("PlaybackManager", "Heartbeat sent to stream server. Status: ${response.code}")
+                        if (response.code == 403 || response.code == 410) {
+                            return@launch
+                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     PTLog.w("PlaybackManager", "Heartbeat failed: ${e.message}")
                 }

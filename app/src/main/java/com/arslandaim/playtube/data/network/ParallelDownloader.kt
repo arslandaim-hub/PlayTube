@@ -144,7 +144,7 @@ class ParallelDownloader(
 
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", Constants.DEFAULT_USER_AGENT)
+                .header("User-Agent", Constants.resolveStreamUserAgent(url))
                 .header("Accept-Encoding", "identity")
                 .header("Range", "bytes=$start-${chunk.endByte}")
                 .build()
@@ -193,11 +193,12 @@ class ParallelDownloader(
     suspend fun getFileSize(url: String): Long = withContext(Dispatchers.IO) {
         var attempt = 0
         val maxRetries = 5
+        val streamUserAgent = Constants.resolveStreamUserAgent(url)
         while (attempt < maxRetries) {
             try {
                 val request = Request.Builder()
                     .url(url)
-                    .header("User-Agent", Constants.DEFAULT_USER_AGENT)
+                    .header("User-Agent", streamUserAgent)
                     .header("Accept-Encoding", "identity")
                     .head()
                     .build()
@@ -212,7 +213,7 @@ class ParallelDownloader(
                     // Fallback: Try GET with Range 0-0 if HEAD fails or returned 0
                     val getRequest = Request.Builder()
                         .url(url)
-                        .header("User-Agent", Constants.DEFAULT_USER_AGENT)
+                        .header("User-Agent", streamUserAgent)
                         .header("Accept-Encoding", "identity")
                         .header("Range", "bytes=0-0")
                         .build()

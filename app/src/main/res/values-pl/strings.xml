@@ -354,4 +354,22 @@
     <string name="content_country">Kraj treści</string>
     <string name="content_country_desc">Region używany w zakładce Na czasie i wynikach wyszukiwania</string>
     <string name="select_content_country">Wybierz kraj treści</string>
+    <string name="welcome_to_playtube">Witamy w PlayTube</string>
+    <string name="skip">Pomiń</string>
+    <string name="continue_action">Kontynuuj</string>
+    <string name="select_interests_prompt">Wybierz swoje zainteresowania, aby spersonalizować kanał</string>
+    <string name="you_are_offline">Jesteś offline</string>
+    <string name="audio_only">Tylko dźwięk</string>
+    <string name="download_subtitles">Pobierz napisy</string>
+    <string name="download_subtitles_lang">Pobierz napisy (%s)</string>
+    <string name="subtitles_none_available">Napisy (Brak dostępnych)</string>
+    <string name="video_chapters">Rozdziały filmu</string>
+    <string name="volume_boost">Wzmocnienie głośności</string>
+    <string name="ab_repeat_loop">Pętla A-B</string>
+    <string name="ab_repeat_loop_desc">Zapętlaj wybrany fragment filmu między punktem A a punktem B.</string>
+    <string name="set_point_a">Ustaw A (%s)</string>
+    <string name="set_point_b">Ustaw B (%s)</string>
+    <string name="not_set">Nie ustawiono</string>
+    <string name="clear_ab_loop">Wyczyść pętlę A-B</string>
+    <string name="done">Gotowe</string>
 </resources>

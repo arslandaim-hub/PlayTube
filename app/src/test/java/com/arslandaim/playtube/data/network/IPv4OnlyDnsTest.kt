@@ -16,25 +16,24 @@ import java.net.InetAddress
 class IPv4OnlyDnsTest {
 
     @Test
-    fun `lookup should filter out IPv6 addresses when IPv4 is present`() {
-        val ipv4 = InetAddress.getByName("127.0.0.1")
-        val ipv6 = InetAddress.getByName("::1")
+    fun `lookup orders IPv4 first while preserving IPv6 fallback for dual-stack networks`() {
+        val ipv6 = InetAddress.getByName("2001:db8::1")
+        val ipv4 = InetAddress.getByName("192.0.2.1")
+        val delegate = Dns { listOf(ipv6, ipv4) }
 
-        // Mocking behavior by manually creating the list
-        val allAddresses = listOf(ipv4, ipv6)
-        val ipv4Only = allAddresses.filterIsInstance<Inet4Address>()
+        val result = IPv4OnlyDns(delegate).lookup("www.youtube.com")
 
-        assertEquals(1, ipv4Only.size)
-        assertTrue(ipv4Only[0] is Inet4Address)
+        assertEquals(2, result.size)
+        assertTrue(result[0] is Inet4Address)
+        assertTrue(result[1] is Inet6Address)
     }
 
     @Test
-    fun `lookup should return original list if no IPv4 addresses are present`() {
-        val ipv6 = InetAddress.getByName("::1")
-        val allAddresses = listOf(ipv6)
+    fun `lookup preserves IPv6 addresses when network is IPv6-only`() {
+        val ipv6 = InetAddress.getByName("2001:db8::1")
+        val delegate = Dns { listOf(ipv6) }
 
-        val filtered = allAddresses.filterIsInstance<Inet4Address>()
-        val result = filtered.ifEmpty { allAddresses }
+        val result = IPv4OnlyDns(delegate).lookup("www.youtube.com")
 
         assertEquals(1, result.size)
         assertTrue(result[0] is Inet6Address)

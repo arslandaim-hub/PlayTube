@@ -38,11 +38,13 @@ class Converters {
     fun fromMissionStatus(status: MissionStatus): String = status.name
 
     @TypeConverter
-    fun toMissionStatus(name: String): MissionStatus = MissionStatus.valueOf(name)
+    fun toMissionStatus(name: String): MissionStatus =
+        runCatching { MissionStatus.valueOf(name) }.getOrDefault(MissionStatus.FAILED)
 
     @TypeConverter
     fun fromChunkType(type: ChunkType): String = type.name
 
     @TypeConverter
-    fun toChunkType(name: String): ChunkType = ChunkType.valueOf(name)
+    fun toChunkType(name: String): ChunkType =
+        runCatching { ChunkType.valueOf(name) }.getOrDefault(ChunkType.VIDEO)
 }

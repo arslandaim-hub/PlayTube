@@ -114,6 +114,47 @@ class MainActivity : AppCompatActivity() {
     companion object {
         val TOP_BAR_HEIGHT = 56.dp
         val BOTTOM_BAR_HEIGHT = 62.dp
+
+        internal sealed interface DeepLinkTarget {
+            data class Video(val videoId: String, val playlistId: String? = null) : DeepLinkTarget
+            data class Short(val videoId: String) : DeepLinkTarget
+            data class Playlist(val playlistId: String) : DeepLinkTarget
+            data class Channel(val channelUrl: String) : DeepLinkTarget
+            data class Search(val query: String) : DeepLinkTarget
+        }
+
+        internal fun resolveDeepLinkTarget(url: String, searchQueryParam: String? = null): DeepLinkTarget? {
+            val videoId = com.arslandaim.playtube.utils.VideoUtils.extractVideoId(url)
+            val playlistId = com.arslandaim.playtube.utils.VideoUtils.extractPlaylistId(url)
+            return when {
+                url.contains("/shorts/", ignoreCase = true) && videoId.isNotBlank() -> {
+                    DeepLinkTarget.Short(videoId)
+                }
+                url.contains("/playlist", ignoreCase = true) && playlistId.isNotBlank() -> {
+                    DeepLinkTarget.Playlist(playlistId)
+                }
+                videoId.isNotBlank() -> {
+                    DeepLinkTarget.Video(
+                        videoId = videoId,
+                        playlistId = playlistId.takeIf { it.isNotBlank() }
+                    )
+                }
+                playlistId.isNotBlank() -> {
+                    DeepLinkTarget.Playlist(playlistId)
+                }
+                url.contains("/channel/", ignoreCase = true) ||
+                    url.contains("/c/", ignoreCase = true) ||
+                    url.contains("/user/", ignoreCase = true) ||
+                    url.contains("/@", ignoreCase = true) -> {
+                    DeepLinkTarget.Channel(url)
+                }
+                (url.contains("/results?search_query=", ignoreCase = true) ||
+                    url.contains("/results?q=", ignoreCase = true)) && !searchQueryParam.isNullOrBlank() -> {
+                    DeepLinkTarget.Search(searchQueryParam)
+                }
+                else -> null
+            }
+        }
     }
 
     @Inject lateinit var connectivityObserver: ConnectivityObserver
@@ -858,25 +899,39 @@ class MainActivity : AppCompatActivity() {
         val data: Uri = intent.data ?: return
         if (intent.action != Intent.ACTION_VIEW) return
         val url = data.toString()
-        val videoId = com.arslandaim.playtube.utils.VideoUtils.extractVideoId(url)
-        val playlistId = com.arslandaim.playtube.utils.VideoUtils.extractPlaylistId(url)
-        when {
-            url.contains("/playlist?list=") || url.contains("&list=") -> {
-                if (playlistId.isNotBlank()) navController.navigate(Destination.Playlist(playlistId)) { launchSingleTop = true }
+        val searchQuery = data.getQueryParameter("search_query") ?: data.getQueryParameter("q")
+        when (val target = resolveDeepLinkTarget(url, searchQuery)) {
+            is DeepLinkTarget.Playlist -> {
+                navController.navigate(Destination.Playlist(target.playlistId)) { launchSingleTop = true }
             }
-            url.contains("/channel/") || url.contains("/c/") || url.contains("/user/") || url.contains("/@") -> {
-                navController.navigate(Destination.Channel(url)) { launchSingleTop = true }
+            is DeepLinkTarget.Channel -> {
+                navController.navigate(Destination.Channel(target.channelUrl)) { launchSingleTop = true }
             }
-            url.contains("/results?search_query=") || url.contains("/results?q=") -> {
-                val query = data.getQueryParameter("search_query") ?: data.getQueryParameter("q")
-                if (!query.isNullOrBlank()) navController.navigate(Destination.Search(query)) { launchSingleTop = true }
+            is DeepLinkTarget.Search -> {
+                navController.navigate(Destination.Search(target.query)) { launchSingleTop = true }
             }
-            url.contains("/shorts/") && videoId.isNotBlank() -> {
-                navController.navigate(Destination.Shorts(initialVideoId = videoId)) {
+            is DeepLinkTarget.Short -> {
+                navController.navigate(Destination.Shorts(initialVideoId = target.videoId)) {
                     launchSingleTop = true
                 }
             }
-            videoId.isNotBlank() -> playerViewModel.loadVideo(VideoItem(id = videoId, title = "Loading...", thumbnailUrl = "", uploaderName = "", uploaderUrl = null, viewCount = 0, uploadDate = null, duration = 0, isShort = false))
+            is DeepLinkTarget.Video -> {
+                playerViewModel.loadVideo(
+                    video = VideoItem(
+                        id = target.videoId,
+                        title = "Loading...",
+                        thumbnailUrl = "",
+                        uploaderName = "",
+                        uploaderUrl = null,
+                        viewCount = 0,
+                        uploadDate = null,
+                        duration = 0,
+                        isShort = false
+                    ),
+                    playlistId = target.playlistId
+                )
+            }
+            null -> Unit
         }
         intent.action = null
     }
