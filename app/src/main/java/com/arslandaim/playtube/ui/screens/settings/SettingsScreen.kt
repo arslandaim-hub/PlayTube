@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Recommend
+import com.arslandaim.playtube.ui.theme.ButtonShape
 import com.arslandaim.playtube.ui.theme.AppThemePalettes
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -761,7 +762,7 @@ fun ConfirmationDialog(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
-                shape = RoundedCornerShape(2.dp)
+                shape = ButtonShape
             ) {
                 Text(stringResource(R.string.confirm), fontWeight = FontWeight.Bold)
             }

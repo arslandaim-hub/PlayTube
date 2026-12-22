@@ -51,6 +51,7 @@ import com.arslandaim.playtube.ui.components.DownloadDialogState
 import com.arslandaim.playtube.ui.components.GlassSurface
 import com.arslandaim.playtube.ui.components.EmptyState
 import com.arslandaim.playtube.ui.screens.library.LibraryViewModel
+import com.arslandaim.playtube.ui.theme.ButtonShape
 import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.VideoUtils
 import com.arslandaim.playtube.utils.Constants
@@ -260,7 +261,7 @@ private fun ChannelHeader(
                             contentColor = MaterialTheme.colorScheme.surface
                         )
                     },
-                    shape = RoundedCornerShape(2.dp),
+                    shape = ButtonShape,
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
@@ -275,7 +276,7 @@ private fun ChannelHeader(
                 if (isSubscribed == true) {
                     FilledTonalIconButton(
                         onClick = onToggleChannelNotifications,
-                        shape = RoundedCornerShape(2.dp),
+                        shape = ButtonShape,
                         modifier = Modifier.size(48.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = if (isChannelNotificationsEnabled) {

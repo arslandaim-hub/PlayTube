@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.rememberScrollVisibilityConnection
+import com.arslandaim.playtube.ui.theme.ChipShape
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -723,6 +724,7 @@ private fun SubscriptionNotificationsStrip(
                 FilterChip(
                     selected = channelAlertsActive,
                     onClick = { onChannelToggle(selectedSubscription) },
+                    shape = ChipShape,
                     label = {
                         Text(
                             text = stringResource(

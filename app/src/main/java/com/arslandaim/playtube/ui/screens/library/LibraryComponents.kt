@@ -43,6 +43,8 @@ import com.arslandaim.playtube.data.local.FavoriteEntity
 import com.arslandaim.playtube.data.local.PlaylistFavoriteEntity
 import com.arslandaim.playtube.domain.model.SearchItem
 import com.arslandaim.playtube.domain.model.PlaylistItem
+import com.arslandaim.playtube.ui.theme.ButtonShape
+import com.arslandaim.playtube.ui.theme.ChipShape
 import com.arslandaim.playtube.utils.VideoUtils
 
 const val GlobalGlassAlpha = 0.75f
@@ -146,13 +148,13 @@ fun ModernSectionHeader(
         if (showSeeAll) {
             TextButton(
                 onClick = onSeeAllClick,
-                shape = RoundedCornerShape(2.dp),
+                shape = ChipShape,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 modifier = Modifier
                     .height(34.dp)
                     .background(
                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f), 
-                        RoundedCornerShape(2.dp)
+                        ChipShape
                     )
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1251,7 +1253,7 @@ fun ModernChannelCard(
                     contentColor = MaterialTheme.colorScheme.surface
                 )
             },
-            shape = RoundedCornerShape(2.dp),
+            shape = ButtonShape,
             contentPadding = PaddingValues(horizontal = 18.dp),
             modifier = Modifier.height(36.dp)
         ) {

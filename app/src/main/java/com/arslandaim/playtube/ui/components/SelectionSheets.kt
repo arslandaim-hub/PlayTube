@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.arslandaim.playtube.R
 import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.model.SubtitleItem
+import com.arslandaim.playtube.ui.theme.ButtonShape
 import com.arslandaim.playtube.utils.VideoChapter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -608,7 +609,7 @@ fun ABLoopSelectionSheet(
             ) {
                 OutlinedButton(
                     onClick = onSetPointA,
-                    shape = RoundedCornerShape(2.dp),
+                    shape = ButtonShape,
                     modifier = Modifier.weight(1f)
                 ) {
                     val labelA = pointAMs?.let { com.arslandaim.playtube.utils.VideoUtils.formatDuration(it / 1000) } ?: "Not Set"
@@ -617,7 +618,7 @@ fun ABLoopSelectionSheet(
                 OutlinedButton(
                     onClick = onSetPointB,
                     enabled = pointAMs != null,
-                    shape = RoundedCornerShape(2.dp),
+                    shape = ButtonShape,
                     modifier = Modifier.weight(1f)
                 ) {
                     val labelB = pointBMs?.let { com.arslandaim.playtube.utils.VideoUtils.formatDuration(it / 1000) } ?: "Not Set"
@@ -630,7 +631,7 @@ fun ABLoopSelectionSheet(
                         onClearLoop()
                         onDismiss()
                     },
-                    shape = RoundedCornerShape(2.dp),
+                    shape = ButtonShape,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Clear A-B Loop")

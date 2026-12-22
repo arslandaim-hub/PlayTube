@@ -98,6 +98,8 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.ViewTimeline
 import com.arslandaim.playtube.ui.components.DownloadDialogState
+import com.arslandaim.playtube.ui.theme.ButtonShape
+import com.arslandaim.playtube.ui.theme.ChipShape
 import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.domain.model.StreamBundle
@@ -989,7 +991,7 @@ private fun PlayerContent(
                         }
                         showSleepTimerSheet = false
                     },
-                    shape = RoundedCornerShape(2.dp),
+                    shape = ButtonShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp)
@@ -1249,7 +1251,7 @@ private fun PlayerContent(
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 Surface(
                                                     onClick = { onSetAudioOnlyMode(false) },
-                                                    shape = RoundedCornerShape(2.dp),
+                                                    shape = ChipShape,
                                                     color = Color.White.copy(alpha = 0.15f),
                                                     border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.3f))
                                                 ) {

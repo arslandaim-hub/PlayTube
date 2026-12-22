@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arslandaim.playtube.ui.theme.ChipShape
 import com.arslandaim.playtube.R
 import com.arslandaim.playtube.domain.recommendation.CanonicalTopic
 import com.arslandaim.playtube.ui.components.GlassSurface
@@ -368,6 +369,7 @@ private fun ManageTopicsBottomSheet(
                                 FilterChip(
                                     selected = isSelected,
                                     onClick = { onToggleTopic(topic, !isSelected) },
+                                    shape = ChipShape,
                                     label = {
                                         Text(
                                             text = topic.displayName,

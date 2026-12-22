@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.collectLatest
 import com.arslandaim.playtube.ui.screens.library.GlobalGlassAlpha
+import com.arslandaim.playtube.ui.theme.ButtonShape
+import com.arslandaim.playtube.ui.theme.ChipShape
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -98,7 +100,7 @@ fun InterestsSelectionScreen(
                             .fillMaxWidth()
                             .height(52.dp),
                         enabled = selectedInterests.isNotEmpty() && !isLoading,
-                        shape = RoundedCornerShape(2.dp)
+                        shape = ButtonShape
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
@@ -151,7 +153,7 @@ fun InterestsSelectionScreen(
                                 else selectedInterests.add(sub)
                             },
                             label = { Text(sub) },
-                            shape = RoundedCornerShape(2.dp),
+                            shape = ChipShape,
                             border = null,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,

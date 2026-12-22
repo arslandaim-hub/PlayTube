@@ -58,6 +58,8 @@ import com.arslandaim.playtube.domain.model.PlaylistDetails
 import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.ui.components.ThumbnailImage
 import com.arslandaim.playtube.ui.components.ThumbnailQuality
+import com.arslandaim.playtube.ui.theme.ButtonShape
+import com.arslandaim.playtube.ui.theme.ChipShape
 import com.arslandaim.playtube.ui.components.VideoItemRow
 import com.arslandaim.playtube.ui.components.WatchProgressBar
 import com.arslandaim.playtube.utils.VideoUtils
@@ -445,7 +447,7 @@ fun ChannelInfoSection(
                     contentColor = MaterialTheme.colorScheme.surface
                 )
             },
-            shape = CircleShape,
+            shape = ButtonShape,
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
             modifier = Modifier.height(36.dp)
         ) {
@@ -548,7 +550,7 @@ fun PlayerActionPill(
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             onClick()
         },
-        shape = CircleShape,
+        shape = ChipShape,
         color = backgroundColor,
         modifier = modifier.height(36.dp)
     ) {

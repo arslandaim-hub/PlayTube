@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
 import com.arslandaim.playtube.domain.model.SearchTypeFilter
+import com.arslandaim.playtube.ui.theme.ButtonShape
 
 /**
  * Shared infinite transition for all shimmer effects to ensure synchronization
@@ -608,7 +609,7 @@ fun ChannelRowSkeleton(transition: InfiniteTransition? = null) {
                 modifier = Modifier
                     .width(92.dp)
                     .height(36.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(ButtonShape)
                     .shimmerEffect(actualTransition)
             )
         }

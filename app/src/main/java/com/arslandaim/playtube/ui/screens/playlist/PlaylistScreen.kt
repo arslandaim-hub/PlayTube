@@ -43,6 +43,7 @@ import com.arslandaim.playtube.ui.components.GlassSurface
 import com.arslandaim.playtube.ui.components.EmptyState
 import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.ui.screens.library.VideoRow
+import com.arslandaim.playtube.ui.theme.ButtonShape
 import com.arslandaim.playtube.utils.PlayTubeError
 import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -204,7 +205,7 @@ private fun PlaylistHeader(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
-                shape = RoundedCornerShape(2.dp),
+                shape = ButtonShape,
                 colors = if (isPlaylistDownloaded) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -230,7 +231,7 @@ private fun PlaylistHeader(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
-                shape = RoundedCornerShape(2.dp),
+                shape = ButtonShape,
                 border = androidx.compose.foundation.BorderStroke(
                     1.dp,
                     if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)

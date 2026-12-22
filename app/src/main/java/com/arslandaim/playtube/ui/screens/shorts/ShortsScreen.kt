@@ -93,6 +93,8 @@ import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.ui.components.DownloadDialogState
 import com.arslandaim.playtube.ui.components.DownloadSelectionSheet
 import com.arslandaim.playtube.ui.screens.player.CommentsSheet
+import com.arslandaim.playtube.ui.theme.ButtonShape
+import com.arslandaim.playtube.ui.theme.ChipShape
 import com.arslandaim.playtube.utils.VideoUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -815,14 +817,14 @@ private fun ShortVideoPage(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(
                             onClick = onRetryClick,
-                            shape = RoundedCornerShape(2.dp),
+                            shape = ButtonShape,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                         ) {
                             Text(stringResource(R.string.retry))
                         }
                         Button(
                             onClick = onSwipeNextClick,
-                            shape = RoundedCornerShape(2.dp)
+                            shape = ButtonShape
                         ) {
                             Text(stringResource(R.string.next_short))
                         }
@@ -982,7 +984,7 @@ private fun ShortVideoPage(
                     Spacer(modifier = Modifier.width(10.dp))
                     Surface(
                         onClick = onSubscribeClick,
-                        shape = RoundedCornerShape(2.dp),
+                        shape = ChipShape,
                         color = if (isSubscribed) Color.White.copy(alpha = 0.22f) else Color.White,
                         contentColor = if (isSubscribed) Color.White else Color.Black
                     ) {
@@ -1455,7 +1457,7 @@ private fun ShortsErrorState(
             Spacer(modifier = Modifier.height(16.dp))
             Button(
                 onClick = onRetry,
-                shape = RoundedCornerShape(2.dp)
+                shape = ButtonShape
             ) {
                 Text(stringResource(R.string.retry))
             }

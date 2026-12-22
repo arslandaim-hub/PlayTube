@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import com.arslandaim.playtube.ui.theme.ButtonShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -389,7 +390,7 @@ fun LiveThemePreviewCard(appThemeColor: String) {
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(2.dp),
+                    shape = ButtonShape,
                     modifier = Modifier.height(34.dp)
                 ) {
                     Text(stringResource(R.string.sample_action), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

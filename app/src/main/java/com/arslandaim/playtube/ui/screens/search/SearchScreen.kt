@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -59,6 +58,7 @@ import com.arslandaim.playtube.ui.screens.library.LibraryViewModel
 import com.arslandaim.playtube.ui.screens.library.VideoRow
 import com.arslandaim.playtube.ui.screens.library.ModernChannelCard
 import com.arslandaim.playtube.ui.screens.library.ModernPlaylistRow
+import com.arslandaim.playtube.ui.theme.ChipShape
 import com.arslandaim.playtube.utils.rememberScrollVisibilityConnection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -371,7 +371,7 @@ private fun SearchContent(
                                 // Better Layout Toggle
                                 Surface(
                                     onClick = onToggleGrid,
-                                    shape = RoundedCornerShape(2.dp),
+                                    shape = ChipShape,
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.size(32.dp)
                                 ) {
@@ -403,7 +403,7 @@ private fun SearchContent(
                                             fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold
                                         )
                                     },
-                                    shape = RoundedCornerShape(2.dp),
+                                    shape = ChipShape,
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = MaterialTheme.colorScheme.primary,
                                         selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
@@ -829,7 +829,7 @@ private fun SearchSortDropdown(
                         .graphicsLayer { rotationZ = arrowRotation }
                 )
             },
-            shape = RoundedCornerShape(2.dp),
+            shape = ChipShape,
             colors = FilterChipDefaults.filterChipColors(
                 selectedContainerColor = MaterialTheme.colorScheme.primary,
                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary,

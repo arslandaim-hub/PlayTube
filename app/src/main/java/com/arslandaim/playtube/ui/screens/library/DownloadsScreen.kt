@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arslandaim.playtube.R
 import com.arslandaim.playtube.domain.model.VideoItem
+import com.arslandaim.playtube.ui.theme.ButtonShape
 import com.arslandaim.playtube.utils.rememberScrollVisibilityConnection
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,7 +75,7 @@ fun DownloadsScreen(
                         viewModel.clearWatchedDownloads()
                         showCleanupConfirm = false
                     },
-                    shape = RoundedCornerShape(2.dp)
+                    shape = ButtonShape
                 ) {
                     Text(stringResource(R.string.clean_now))
                 }

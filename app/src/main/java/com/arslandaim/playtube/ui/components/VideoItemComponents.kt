@@ -53,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import com.arslandaim.playtube.ui.theme.ButtonShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -260,7 +261,7 @@ fun PremiumChannelCard(
         if (channel.isSubscribed) {
             FilledTonalButton(
                 onClick = onToggleSubscription,
-                shape = RoundedCornerShape(2.dp),
+                shape = ButtonShape,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                 modifier = Modifier.height(36.dp)
             ) {
@@ -273,7 +274,7 @@ fun PremiumChannelCard(
         } else {
             Button(
                 onClick = onToggleSubscription,
-                shape = RoundedCornerShape(2.dp),
+                shape = ButtonShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.onSurface,
                     contentColor = MaterialTheme.colorScheme.surface
