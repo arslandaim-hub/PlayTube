@@ -32,6 +32,9 @@ import com.arslandaim.playtube.data.network.BoundedMemoryCookieJar
 import com.arslandaim.playtube.data.network.ClientGateTracker
 import com.arslandaim.playtube.data.network.InFlightRequestCoalescer
 import com.arslandaim.playtube.data.network.ResolvedStreamCache
+import com.arslandaim.playtube.di.ExtractorHttpClient
+import kotlinx.coroutines.delay
+import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import javax.inject.Inject
@@ -44,7 +47,8 @@ class VideoRepositoryImpl @Inject constructor(
     private val resolvedStreamCache: ResolvedStreamCache,
     private val inFlightRequestCoalescer: InFlightRequestCoalescer,
     private val clientGateTracker: ClientGateTracker,
-    private val cookieJar: BoundedMemoryCookieJar
+    private val cookieJar: BoundedMemoryCookieJar,
+    @ExtractorHttpClient private val extractorHttpClient: OkHttpClient
 ) : VideoRepository {
     private val commentsCache = LruCache<String, CommentsInfoItem>(100)
     private val videoDurationCache = LruCache<String, Long>(4000)
@@ -69,81 +73,96 @@ class VideoRepositoryImpl @Inject constructor(
         
         return inFlightRequestCoalescer.coalesce(videoId) {
             withContext(Dispatchers.IO) {
-                try {
-                    val service = ServiceList.YouTube
-                    val videoUrl = Constants.YouTube.VIDEO_URL_PREFIX + videoId
-                    val streamInfo = StreamInfo.getInfo(service, videoUrl)
+                var attemptedFreshSocketRetry = false
+                while (true) {
+                    try {
+                        val service = ServiceList.YouTube
+                        val videoUrl = Constants.YouTube.VIDEO_URL_PREFIX + videoId
+                        val streamInfo = StreamInfo.getInfo(service, videoUrl)
 
-                    val isLive = streamInfo.streamType == StreamType.LIVE_STREAM || 
-                                 streamInfo.streamType == StreamType.AUDIO_LIVE_STREAM ||
-                                 streamInfo.streamType.name == "LIVE"
+                        val isLive = streamInfo.streamType == StreamType.LIVE_STREAM ||
+                            streamInfo.streamType == StreamType.AUDIO_LIVE_STREAM ||
+                            streamInfo.streamType.name == "LIVE"
 
-                    val videoStreamsDeferred = async { extractVideoStreams(streamInfo, isLive) }
-                    val dashVideoStreamsDeferred = async { extractDashVideoStreams(streamInfo, isLive) }
-                    val audioStreamsDeferred = async { extractAudioStreams(streamInfo) }
-                    val subtitlesDeferred = async { extractSubtitles(streamInfo) }
+                        val videoStreamsDeferred = async { extractVideoStreams(streamInfo, isLive) }
+                        val dashVideoStreamsDeferred = async { extractDashVideoStreams(streamInfo, isLive) }
+                        val audioStreamsDeferred = async { extractAudioStreams(streamInfo) }
+                        val subtitlesDeferred = async { extractSubtitles(streamInfo) }
 
-                    val bestAudioStream = selectBestAudioStream(streamInfo)
-                    val lowBitrateAudioStream = selectLowBitrateAudioStream(streamInfo)
+                        val bestAudioStream = selectBestAudioStream(streamInfo)
+                        val lowBitrateAudioStream = selectLowBitrateAudioStream(streamInfo)
 
-                    val videoStreams = videoStreamsDeferred.await()
-                    val dashVideoStreams = dashVideoStreamsDeferred.await()
-                    val durationMs = resolveDurationMs(streamInfo)
-                    val isUpcoming = isUpcomingStream(
-                        isLive = isLive,
-                        hasPlayableStreams = videoStreams.isNotEmpty() || dashVideoStreams.isNotEmpty(),
-                        viewCount = streamInfo.viewCount
-                    )
-                    val scheduledStartTime = if (isUpcoming) {
-                        streamInfo.uploadDate?.offsetDateTime()?.toString() ?: streamInfo.textualUploadDate
-                    } else null
+                        val videoStreams = videoStreamsDeferred.await()
+                        val dashVideoStreams = dashVideoStreamsDeferred.await()
+                        val durationMs = resolveDurationMs(streamInfo)
+                        val isUpcoming = isUpcomingStream(
+                            isLive = isLive,
+                            hasPlayableStreams = videoStreams.isNotEmpty() || dashVideoStreams.isNotEmpty(),
+                            viewCount = streamInfo.viewCount
+                        )
+                        val scheduledStartTime = if (isUpcoming) {
+                            streamInfo.uploadDate?.offsetDateTime()?.toString() ?: streamInfo.textualUploadDate
+                        } else null
 
-                    val relatedVideos = streamInfo.relatedItems
-                        ?.filterIsInstance<StreamInfoItem>()
-                        ?.map { mapToVideoItem(it) } ?: emptyList()
-                    val firstRelatedId = relatedVideos.firstOrNull { it.id.isNotBlank() && it.id != videoId }?.id
-                    val nextRelatedPage = firstRelatedId?.let {
-                        Page(Constants.YouTube.VIDEO_URL_PREFIX + it, it)
+                        val relatedVideos = streamInfo.relatedItems
+                            ?.filterIsInstance<StreamInfoItem>()
+                            ?.map { mapToVideoItem(it) } ?: emptyList()
+                        val firstRelatedId = relatedVideos.firstOrNull { it.id.isNotBlank() && it.id != videoId }?.id
+                        val nextRelatedPage = firstRelatedId?.let {
+                            Page(Constants.YouTube.VIDEO_URL_PREFIX + it, it)
+                        }
+
+                        val bundle = StreamBundle(
+                            videoStreams = videoStreams,
+                            audioStreams = audioStreamsDeferred.await(),
+                            title = streamInfo.name ?: "Unknown",
+                            uploaderName = streamInfo.uploaderName ?: "Unknown",
+                            uploaderUrl = streamInfo.uploaderUrl,
+                            uploaderThumbnailUrl = streamInfo.uploaderAvatars.maxByOrNull { it.width }?.url ?: streamInfo.uploaderAvatars.firstOrNull()?.url,
+                            uploaderSubscriberCount = streamInfo.uploaderSubscriberCount,
+                            description = VideoUtils.sanitizeDescription(streamInfo.description?.content()),
+                            viewCount = streamInfo.viewCount,
+                            likeCount = streamInfo.likeCount,
+                            uploadDate = streamInfo.textualUploadDate ?: streamInfo.uploadDate?.offsetDateTime()?.toLocalDate()?.toString(),
+                            thumbnailUrl = streamInfo.thumbnails.maxByOrNull { it.width }?.url ?: VideoUtils.getBestThumbnailUrl(videoId),
+                            isLive = isLive,
+                            isUpcoming = isUpcoming,
+                            scheduledStartTime = scheduledStartTime,
+                            relatedVideos = relatedVideos,
+                            nextRelatedVideosPage = nextRelatedPage,
+                            bestAudioStreamUrl = bestAudioStream?.url,
+                            lowBitrateAudioStreamUrl = lowBitrateAudioStream?.url ?: bestAudioStream?.url,
+                            subtitles = subtitlesDeferred.await(),
+                            durationMs = durationMs,
+                            dashVideoStreams = dashVideoStreams,
+                            category = streamInfo.category?.trim()?.takeIf { it.isNotBlank() },
+                            tags = streamInfo.tags?.map { it.trim() }?.filter { it.isNotBlank() }?.take(25) ?: emptyList()
+                        )
+
+                        if (!isIncognito) resolvedStreamCache.put(videoId, bundle)
+                        clientGateTracker.clearBotCheckCooldown()
+                        return@withContext bundle
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (isBotCheckError(e)) {
+                            // Evict the flagged HTTP/2 session (equivalent to toggling Wi-Fi off/on)
+                            runCatching { extractorHttpClient.connectionPool.evictAll() }
+                            cookieJar.clearAllYouTubeCookies()
+                            if (!attemptedFreshSocketRetry && !clientGateTracker.isBotCheckCooldownActive()) {
+                                attemptedFreshSocketRetry = true
+                                PTLog.w("VideoRepository", "Bot-check on stale connection for $videoId; evicted pool and retrying once on fresh socket")
+                                delay(350L)
+                                continue
+                            }
+                            clientGateTracker.recordBotCheck()
+                        }
+                        PTLog.e("VideoRepository", "Error fetching stream bundle for $videoId", e)
+                        throw e
                     }
-
-                    val bundle = StreamBundle(
-                        videoStreams = videoStreams,
-                        audioStreams = audioStreamsDeferred.await(),
-                        title = streamInfo.name ?: "Unknown",
-                        uploaderName = streamInfo.uploaderName ?: "Unknown",
-                        uploaderUrl = streamInfo.uploaderUrl,
-                        uploaderThumbnailUrl = streamInfo.uploaderAvatars.maxByOrNull { it.width }?.url ?: streamInfo.uploaderAvatars.firstOrNull()?.url,
-                        uploaderSubscriberCount = streamInfo.uploaderSubscriberCount,
-                        description = VideoUtils.sanitizeDescription(streamInfo.description?.content()),
-                        viewCount = streamInfo.viewCount,
-                        likeCount = streamInfo.likeCount,
-                        uploadDate = streamInfo.textualUploadDate ?: streamInfo.uploadDate?.offsetDateTime()?.toLocalDate()?.toString(),
-                        thumbnailUrl = streamInfo.thumbnails.maxByOrNull { it.width }?.url ?: VideoUtils.getBestThumbnailUrl(videoId),
-                        isLive = isLive,
-                        isUpcoming = isUpcoming,
-                        scheduledStartTime = scheduledStartTime,
-                        relatedVideos = relatedVideos,
-                        nextRelatedVideosPage = nextRelatedPage,
-                        bestAudioStreamUrl = bestAudioStream?.url,
-                        lowBitrateAudioStreamUrl = lowBitrateAudioStream?.url ?: bestAudioStream?.url,
-                        subtitles = subtitlesDeferred.await(),
-                        durationMs = durationMs,
-                        dashVideoStreams = dashVideoStreams,
-                        category = streamInfo.category?.trim()?.takeIf { it.isNotBlank() },
-                        tags = streamInfo.tags?.map { it.trim() }?.filter { it.isNotBlank() }?.take(25) ?: emptyList()
-                    )
-                    
-                    if (!isIncognito) resolvedStreamCache.put(videoId, bundle)
-                    clientGateTracker.clearBotCheckCooldown()
-                    bundle
-                } catch (e: Exception) {
-                    if (isBotCheckError(e)) {
-                        clientGateTracker.recordBotCheck()
-                        cookieJar.clearAllYouTubeCookies()
-                    }
-                    PTLog.e("VideoRepository", "Error fetching stream bundle for $videoId", e)
-                    throw e
                 }
+                @Suppress("UNREACHABLE_CODE")
+                throw IllegalStateException("Unreachable")
             }
         }
     }
@@ -154,9 +173,13 @@ class VideoRepositoryImpl @Inject constructor(
                 true
             } else {
                 val msg = cause.message.orEmpty()
-                msg.contains("not a bot", ignoreCase = true) ||
-                    msg.contains("LOGIN_REQUIRED", ignoreCase = true) ||
-                    msg.contains("Sign in to confirm", ignoreCase = true)
+                if (msg.contains("confirm your age", ignoreCase = true)) {
+                    false
+                } else {
+                    msg.contains("not a bot", ignoreCase = true) ||
+                        msg.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+                        msg.contains("Sign in to confirm", ignoreCase = true)
+                }
             }
         }
     }

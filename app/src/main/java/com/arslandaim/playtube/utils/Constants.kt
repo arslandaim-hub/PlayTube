@@ -5,6 +5,9 @@
 */
 package com.arslandaim.playtube.utils
 
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
+
 object Constants {
     const val DOWNLOAD_CHANNEL_ID = "download_channel"
     const val PLAYBACK_CHANNEL_ID = "playback_channel"
@@ -33,20 +36,30 @@ object Constants {
 
     const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36"
     const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
-    const val VISIONOS_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+    const val VISIONOS_USER_AGENT = "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; en_US)"
 
     private val IOS_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/](ios|visionos)(?:[&/]|$)")
     private val WEB_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/](web(?:_[^&/]*)?|mweb)(?:[&/]|$)")
     private val ANDROID_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/]android(?:_[^&/]*)?(?:[&/]|$)")
 
     /**
+     * Returns the exact visionOS User-Agent used by NewPipeExtractor for `c=VISIONOS` stream URLs.
+     */
+    fun resolveVisionOsUserAgent(): String =
+        runCatching { YoutubeParsingHelper.getVisionOsUserAgent(Localization.DEFAULT) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: VISIONOS_USER_AGENT
+
+    /**
      * Resolves a client-aligned User-Agent for googlevideo CDN stream URLs so the HTTP header
-     * matches the InnerTube client that generated the signed URL (`c=WEB`, `c=IOS`, `c=VISIONOS`, etc.).
+     * matches the InnerTube client that generated the signed URL (`c=VISIONOS`, `c=WEB`, etc.).
      */
     fun resolveStreamUserAgent(url: String, fallback: String = DESKTOP_USER_AGENT): String {
+        val isVisionOs = runCatching { YoutubeParsingHelper.isVisionOsStreamingUrl(url) }.getOrDefault(false)
         val lower = url.lowercase()
         return when {
-            IOS_CLIENT_PARAM_REGEX.containsMatchIn(lower) -> VISIONOS_USER_AGENT
+            isVisionOs || IOS_CLIENT_PARAM_REGEX.containsMatchIn(lower) -> resolveVisionOsUserAgent()
             WEB_CLIENT_PARAM_REGEX.containsMatchIn(lower) -> DESKTOP_USER_AGENT
             ANDROID_CLIENT_PARAM_REGEX.containsMatchIn(lower) -> DEFAULT_USER_AGENT
             else -> fallback

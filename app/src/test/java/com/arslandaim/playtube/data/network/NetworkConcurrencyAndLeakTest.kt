@@ -30,6 +30,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.schabi.newpipe.extractor.downloader.Request as NewPipeRequest
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import okhttp3.ConnectionPool
 import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -208,6 +210,7 @@ class NetworkConcurrencyAndLeakTest {
         every { Log.w(any(), any<String>(), any()) } returns 0
         try {
             val okHttpClient = mockk<OkHttpClient>()
+            val connectionPool = mockk<ConnectionPool>(relaxed = true)
             val call = mockk<Call>()
             val tracker = ClientGateTracker()
             val req = Request.Builder().url("https://www.youtube.com/youtubei/v1/player").build()
@@ -219,6 +222,7 @@ class NetworkConcurrencyAndLeakTest {
                 .body("".toResponseBody("application/json".toMediaType()))
                 .build()
 
+            every { okHttpClient.connectionPool } returns connectionPool
             every { okHttpClient.newCall(any()) } returns call
             every { call.execute() } returns resp429
 
@@ -229,10 +233,15 @@ class NetworkConcurrencyAndLeakTest {
                 .dataToSend("{}".toByteArray())
                 .build()
 
-            val result = downloader.execute(npRequest)
-            assertEquals(429, result.responseCode())
+            try {
+                downloader.execute(npRequest)
+                fail("Expected ReCaptchaException on HTTP 429")
+            } catch (_: ReCaptchaException) {
+                // Expected to match official NewPipe DownloaderImpl
+            }
             assertTrue(tracker.isBotCheckCooldownActive())
             verify(exactly = 1) { call.execute() }
+            verify(exactly = 1) { connectionPool.evictAll() }
         } finally {
             unmockkStatic(Log::class)
         }
@@ -273,6 +282,13 @@ class NetworkConcurrencyAndLeakTest {
         )
         downloader.execute(
             NewPipeRequest.Builder()
+                .httpMethod("POST")
+                .url("https://www.youtube.com/youtubei/v1/visitor_id")
+                .dataToSend("{}".toByteArray())
+                .build()
+        )
+        downloader.execute(
+            NewPipeRequest.Builder()
                 .httpMethod("GET")
                 .url("https://rr1.googlevideo.com/videoplayback?id=abc")
                 .build()
@@ -284,7 +300,10 @@ class NetworkConcurrencyAndLeakTest {
         assertFalse(htmlCookie.contains("CONSENT=YES"))
 
         assertNull(captured[1].header("Cookie"))
+        assertNull(captured[1].header("Accept-Language"))
         assertNull(captured[2].header("Cookie"))
+        assertNull(captured[2].header("Accept-Language"))
+        assertNull(captured[3].header("Cookie"))
     }
 
     @Test

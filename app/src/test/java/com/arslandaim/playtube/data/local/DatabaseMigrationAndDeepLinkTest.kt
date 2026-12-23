@@ -127,16 +127,19 @@ class DatabaseMigrationAndDeepLinkTest {
 
     @Test
     fun `resolveStreamUserAgent aligns CDN user agent with signed client parameter`() {
+        val expectedVisionOsUa = Constants.resolveVisionOsUserAgent()
+        assertTrue(expectedVisionOsUa.startsWith("com.google.visionos.youtube/"))
+
         assertEquals(
-            Constants.VISIONOS_USER_AGENT,
+            expectedVisionOsUa,
             Constants.resolveStreamUserAgent("https://rr1.googlevideo.com/videoplayback?c=IOS&id=1")
         )
         assertEquals(
-            Constants.VISIONOS_USER_AGENT,
-            Constants.resolveStreamUserAgent("https://rr1.googlevideo.com/videoplayback?c=VISIONOS&id=1")
+            expectedVisionOsUa,
+            Constants.resolveStreamUserAgent("https://rr1.googlevideo.com/videoplayback?id=1&c=VISIONOS")
         )
         assertEquals(
-            Constants.VISIONOS_USER_AGENT,
+            expectedVisionOsUa,
             Constants.resolveStreamUserAgent("https://rr1.googlevideo.com/videoplayback/c/IOS/id/1")
         )
         assertEquals(

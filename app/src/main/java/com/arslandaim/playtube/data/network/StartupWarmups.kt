@@ -53,10 +53,10 @@ class StartupWarmups @Inject constructor(
     }
 
     private fun prewarmNetwork() {
+        // Warm only thumbnail CDN TLS so we never send unprompted anonymous HEAD probes
+        // to www.youtube.com / youtubei.googleapis.com on cold start.
         val targets = listOf(
-            "https://www.youtube.com",
-            "https://youtubei.googleapis.com",
-            "https://www.googlevideo.com"
+            "https://i.ytimg.com"
         )
 
         for (target in targets) {

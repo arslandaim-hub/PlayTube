@@ -145,6 +145,10 @@ sealed class PlayTubeError {
                         )
                     }
                     is ContentNotAvailableException -> {
+                        val msg = cause.message.orEmpty()
+                        if (msg.contains("confirm your age", ignoreCase = true)) {
+                            return ContentUnavailable("This video is age-restricted and can't be played without signing in.", cause.message)
+                        }
                         return ContentUnavailable("This content is no longer available.", cause.message)
                     }
                 }
@@ -205,6 +209,12 @@ sealed class PlayTubeError {
             val extractionCause = chain.firstOrNull { it is ParsingException || it is ExtractionException }
             if (extractionCause != null) {
                 val rawMsg = extractionCause.message.orEmpty()
+                if (rawMsg.contains("confirm your age", ignoreCase = true)) {
+                    return ContentUnavailable(
+                        "This video is age-restricted and can't be played without signing in.",
+                        extractionCause.message
+                    )
+                }
                 val userMessage = when {
                     rawMsg.contains("not a bot", ignoreCase = true) ||
                         rawMsg.contains("LOGIN_REQUIRED", ignoreCase = true) ||

@@ -16,10 +16,23 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
+import okhttp3.ConnectionPool
+import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
+import javax.inject.Qualifier
 import javax.inject.Singleton
+
+/**
+ * Qualifier for the stateless, cookie-free [OkHttpClient] dedicated to NewPipeExtractor.
+ * Matches official NewPipe's DownloaderImpl (no CookieJar, no HTTP disk cache, isolated ConnectionPool)
+ * so desktop browser cookies never pollute InnerTube/VISIONOS `/visitor_id` or `/player` calls,
+ * and stale HTTP/2 connections can be evicted on bot-check without impacting image/media downloads.
+ */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class ExtractorHttpClient
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -44,7 +57,7 @@ object NetworkModule {
             maxRequestsPerHost = 40
         }
 
-        val pool = okhttp3.ConnectionPool(30, 5, TimeUnit.MINUTES)
+        val pool = ConnectionPool(30, 5, TimeUnit.MINUTES)
 
         return OkHttpClient.Builder()
             .cache(cache)
@@ -54,7 +67,7 @@ object NetworkModule {
             .addInterceptor { chain ->
                 val originalRequest = chain.request()
                 val requestBuilder = originalRequest.newBuilder()
-                // Preserve client-specific User-Agent headers set by NewPipeExtractor (e.g., WEB, VISIONOS)
+                // Preserve client-specific User-Agent headers set by callers
                 if (originalRequest.header("User-Agent") == null) {
                     requestBuilder.header("User-Agent", Constants.DEFAULT_USER_AGENT)
                 }
@@ -66,6 +79,30 @@ object NetworkModule {
             .writeTimeout(15, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .fastFallback(true)
+            .dns(IPv4OnlyDns())
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    @ExtractorHttpClient
+    fun provideExtractorOkHttpClient(): OkHttpClient {
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 12
+        }
+        // Shorter idle keep-alive prevents stale flagged HTTP/2 sessions on YouTube GFE edges,
+        // and isolates eviction from Coil / ExoPlayer / download sockets.
+        val pool = ConnectionPool(8, 60, TimeUnit.SECONDS)
+
+        return OkHttpClient.Builder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .connectionPool(pool)
+            .dispatcher(dispatcher)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .dns(IPv4OnlyDns())
             .build()
     }

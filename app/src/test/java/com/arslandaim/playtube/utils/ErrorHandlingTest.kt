@@ -23,6 +23,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
 import org.schabi.newpipe.extractor.exceptions.ParsingException
@@ -181,6 +182,18 @@ class ErrorHandlingTest {
         val wrappedBotCheck = PlayTubeError.fromThrowable(ExtractionException("LOGIN_REQUIRED: Sign in to confirm"))
         assertTrue(wrappedBotCheck is PlayTubeError.Extraction)
         assertTrue(wrappedBotCheck.getMessage().contains("verification", ignoreCase = true))
+
+        val ageGateUnavailable = PlayTubeError.fromThrowable(
+            ContentNotAvailableException("Got error LOGIN_REQUIRED: \"Sign in to confirm your age\"")
+        )
+        assertTrue(ageGateUnavailable is PlayTubeError.ContentUnavailable)
+        assertTrue(ageGateUnavailable.getMessage().contains("age-restricted", ignoreCase = true))
+
+        val ageGateExtraction = PlayTubeError.fromThrowable(
+            ExtractionException("Got error LOGIN_REQUIRED: \"Sign in to confirm your age\"")
+        )
+        assertTrue(ageGateExtraction is PlayTubeError.ContentUnavailable)
+        assertTrue(ageGateExtraction.getMessage().contains("age-restricted", ignoreCase = true))
     }
 
     @Test

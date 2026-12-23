@@ -6,6 +6,7 @@
 package com.arslandaim.playtube.data.network
 
 import com.arslandaim.playtube.data.local.PreferencesManager
+import com.arslandaim.playtube.di.ExtractorHttpClient
 import com.arslandaim.playtube.utils.PTLog
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,7 @@ import javax.inject.Singleton
 
 @Singleton
 class NewPipeInitializer @Inject constructor(
-    private val okHttpClient: OkHttpClient,
+    @ExtractorHttpClient private val extractorOkHttpClient: OkHttpClient,
     private val clientGateTracker: ClientGateTracker,
     private val preferencesManager: PreferencesManager
 ) {
@@ -46,7 +47,7 @@ class NewPipeInitializer @Inject constructor(
                     // blocked or served empty feeds due to NewPipeExtractor's default SOCS=CAE=.
                     YoutubeParsingHelper.setConsentAccepted(true)
                     NewPipe.init(
-                        YouTubeDownloader(okHttpClient, clientGateTracker),
+                        YouTubeDownloader(extractorOkHttpClient, clientGateTracker),
                         Localization.DEFAULT,
                         ContentCountry(countryCode)
                     )

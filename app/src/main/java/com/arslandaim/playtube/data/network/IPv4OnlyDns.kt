@@ -11,12 +11,16 @@ import java.net.Inet6Address
 import java.net.InetAddress
 
 /**
- * Custom DNS resolver that prefers IPv4 addresses while preserving IPv6 addresses as fallback.
+ * Custom DNS resolver that prefers IPv4 strictly on dual-stack networks while keeping automatic
+ * IPv6 fallback on IPv6-only / NAT64 networks.
  *
- * Why we preserve IPv6 instead of dropping it:
- * - On devices with broken IPv6 routing (e.g., some Xiaomi/MIUI builds), trying IPv4 first avoids stalls.
- * - On European dual-stack / DS-Lite / NAT64 networks, keeping IPv6 allows OkHttp's RFC 8305
- *   Happy Eyeballs (`fastFallback(true)`) to fall back to IPv6 whenever CGNAT IPv4 fails or throttles.
+ * Why:
+ * - On dual-stack Wi-Fi networks, allowing OkHttp Happy Eyeballs (`fastFallback`) to race onto
+ *   temporary consumer IPv6 addresses frequently triggers YouTube's IP-based bot check
+ *   (`SignInConfirmNotBotException`, see TeamNewPipe/NewPipe#12146 & #13332).
+ * - Returning only IPv4 when at least one IPv4 record exists prevents accidental IPv6 bot blocks,
+ *   while falling back to `allAddresses` when `ipv4Addresses.isEmpty()` keeps IPv6-only/NAT64
+ *   networks working without `UnknownHostException`.
  */
 class IPv4OnlyDns(
     private val delegate: Dns = Dns.SYSTEM
@@ -24,9 +28,11 @@ class IPv4OnlyDns(
     override fun lookup(hostname: String): List<InetAddress> {
         val allAddresses = delegate.lookup(hostname)
         val ipv4Addresses = allAddresses.filterIsInstance<Inet4Address>()
+        if (ipv4Addresses.isNotEmpty()) {
+            return ipv4Addresses
+        }
         val ipv6Addresses = allAddresses.filterIsInstance<Inet6Address>()
         val otherAddresses = allAddresses.filter { it !is Inet4Address && it !is Inet6Address }
-
-        return ipv4Addresses + ipv6Addresses + otherAddresses
+        return ipv6Addresses + otherAddresses
     }
 }

@@ -16,16 +16,15 @@ import java.net.InetAddress
 class IPv4OnlyDnsTest {
 
     @Test
-    fun `lookup orders IPv4 first while preserving IPv6 fallback for dual-stack networks`() {
+    fun `lookup returns only IPv4 on dual-stack networks to avoid IPv6 bot-check races`() {
         val ipv6 = InetAddress.getByName("2001:db8::1")
         val ipv4 = InetAddress.getByName("192.0.2.1")
         val delegate = Dns { listOf(ipv6, ipv4) }
 
         val result = IPv4OnlyDns(delegate).lookup("www.youtube.com")
 
-        assertEquals(2, result.size)
+        assertEquals(1, result.size)
         assertTrue(result[0] is Inet4Address)
-        assertTrue(result[1] is Inet6Address)
     }
 
     @Test
