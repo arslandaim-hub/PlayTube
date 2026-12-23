@@ -34,6 +34,15 @@ import javax.inject.Singleton
 @Retention(AnnotationRetention.BINARY)
 annotation class ExtractorHttpClient
 
+/**
+ * Qualifier for the dedicated media streaming [OkHttpClient] used by [com.arslandaim.playtube.data.network.YouTubeHttpDataSource].
+ * Keeps googlevideo CDN sockets isolated from Coil/downloads, skips redundant OkHttp disk caching
+ * (ExoPlayer manages its own 200MB SimpleCache), omits cookies, and enforces fast fail timeouts.
+ */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class MediaHttpClient
+
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
@@ -99,9 +108,31 @@ object NetworkModule {
             .cookieJar(CookieJar.NO_COOKIES)
             .connectionPool(pool)
             .dispatcher(dispatcher)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .dns(IPv4OnlyDns())
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    @MediaHttpClient
+    fun provideMediaOkHttpClient(): OkHttpClient {
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 48
+            maxRequestsPerHost = 16
+        }
+        val pool = ConnectionPool(16, 2, TimeUnit.MINUTES)
+
+        return OkHttpClient.Builder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .connectionPool(pool)
+            .dispatcher(dispatcher)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .dns(IPv4OnlyDns())
             .build()

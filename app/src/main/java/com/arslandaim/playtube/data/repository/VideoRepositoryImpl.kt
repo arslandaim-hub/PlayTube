@@ -31,12 +31,21 @@ import org.schabi.newpipe.extractor.stream.*
 import com.arslandaim.playtube.data.network.BoundedMemoryCookieJar
 import com.arslandaim.playtube.data.network.ClientGateTracker
 import com.arslandaim.playtube.data.network.InFlightRequestCoalescer
+import com.arslandaim.playtube.data.network.InnerTubeFallbackClient
 import com.arslandaim.playtube.data.network.ResolvedStreamCache
 import com.arslandaim.playtube.di.ExtractorHttpClient
 import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.ExtractionException
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
+import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -48,7 +57,8 @@ class VideoRepositoryImpl @Inject constructor(
     private val inFlightRequestCoalescer: InFlightRequestCoalescer,
     private val clientGateTracker: ClientGateTracker,
     private val cookieJar: BoundedMemoryCookieJar,
-    @ExtractorHttpClient private val extractorHttpClient: OkHttpClient
+    @ExtractorHttpClient private val extractorHttpClient: OkHttpClient,
+    private val innerTubeFallbackClient: InnerTubeFallbackClient
 ) : VideoRepository {
     private val commentsCache = LruCache<String, CommentsInfoItem>(100)
     private val videoDurationCache = LruCache<String, Long>(4000)
@@ -139,24 +149,63 @@ class VideoRepositoryImpl @Inject constructor(
                             tags = streamInfo.tags?.map { it.trim() }?.filter { it.isNotBlank() }?.take(25) ?: emptyList()
                         )
 
-                        if (!isIncognito) resolvedStreamCache.put(videoId, bundle)
+                        val resolvedBundle = if (bundle.videoStreams.isEmpty() && !bundle.isUpcoming) {
+                            val fallback = innerTubeFallbackClient.fetchStreamBundle(videoId)
+                            if (fallback != null && fallback.videoStreams.isNotEmpty()) {
+                                PTLog.w("VideoRepository", "NewPipe returned empty streams for $videoId; merged IOS_PRODUCER fallback streams")
+                                bundle.copy(
+                                    videoStreams = fallback.videoStreams,
+                                    dashVideoStreams = fallback.dashVideoStreams,
+                                    audioStreams = bundle.audioStreams.ifEmpty { fallback.audioStreams },
+                                    bestAudioStreamUrl = bundle.bestAudioStreamUrl ?: fallback.bestAudioStreamUrl,
+                                    lowBitrateAudioStreamUrl = bundle.lowBitrateAudioStreamUrl ?: fallback.lowBitrateAudioStreamUrl,
+                                    clientUserAgent = fallback.clientUserAgent,
+                                    durationMs = if (bundle.durationMs > 0L) bundle.durationMs else fallback.durationMs
+                                )
+                            } else {
+                                bundle
+                            }
+                        } else {
+                            bundle
+                        }
+
+                        if (!isIncognito && resolvedBundle.videoStreams.isNotEmpty()) {
+                            resolvedStreamCache.put(videoId, resolvedBundle)
+                        }
                         clientGateTracker.clearBotCheckCooldown()
-                        return@withContext bundle
+                        return@withContext resolvedBundle
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        if (isBotCheckError(e)) {
-                            // Evict the flagged HTTP/2 session (equivalent to toggling Wi-Fi off/on)
+                        val botCheck = isBotCheckError(e)
+                        val transientSession = isTransientSessionError(e)
+                        if (botCheck || transientSession) {
+                            // Evict the flagged/stale HTTP/2 session (equivalent to toggling Wi-Fi off/on)
                             runCatching { extractorHttpClient.connectionPool.evictAll() }
                             cookieJar.clearAllYouTubeCookies()
-                            if (!attemptedFreshSocketRetry && !clientGateTracker.isBotCheckCooldownActive()) {
+                            val canRetry = !attemptedFreshSocketRetry &&
+                                (!botCheck || !clientGateTracker.isBotCheckCooldownActive())
+                            if (canRetry) {
                                 attemptedFreshSocketRetry = true
-                                PTLog.w("VideoRepository", "Bot-check on stale connection for $videoId; evicted pool and retrying once on fresh socket")
+                                PTLog.w("VideoRepository", "Transient/bot-check failure for $videoId; evicted pool and retrying once on fresh socket")
                                 delay(350L)
                                 continue
                             }
-                            clientGateTracker.recordBotCheck()
+                            if (botCheck) {
+                                clientGateTracker.recordBotCheck()
+                            }
                         }
+
+                        if (shouldTryFallbackClient(e)) {
+                            val fallbackBundle = innerTubeFallbackClient.fetchStreamBundle(videoId)
+                            if (fallbackBundle != null && fallbackBundle.videoStreams.isNotEmpty()) {
+                                PTLog.w("VideoRepository", "Primary VISIONOS extraction failed for $videoId (${e.message}); recovered via IOS_PRODUCER fallback")
+                                if (!isIncognito) resolvedStreamCache.put(videoId, fallbackBundle)
+                                if (!botCheck) clientGateTracker.clearBotCheckCooldown()
+                                return@withContext fallbackBundle
+                            }
+                        }
+
                         PTLog.e("VideoRepository", "Error fetching stream bundle for $videoId", e)
                         throw e
                     }
@@ -181,6 +230,46 @@ class VideoRepositoryImpl @Inject constructor(
                         msg.contains("Sign in to confirm", ignoreCase = true)
                 }
             }
+        }
+    }
+
+    private fun isTransientSessionError(error: Throwable): Boolean {
+        return generateSequence(error) { it.cause }.take(8).any { cause ->
+            val msg = cause.message.orEmpty()
+            msg.contains("page needs to be reloaded", ignoreCase = true) ||
+                msg.contains("player response is not valid", ignoreCase = true) ||
+                msg.contains("visitor_id", ignoreCase = true)
+        }
+    }
+
+    private fun shouldTryFallbackClient(error: Throwable): Boolean {
+        val chain = generateSequence(error) { it.cause }.take(8).toList()
+        val isPermanentRestriction = chain.any { cause ->
+            cause is PrivateContentException ||
+                cause is AgeRestrictedContentException ||
+                cause is GeographicRestrictionException ||
+                cause.message.orEmpty().let { msg ->
+                    msg.contains("confirm your age", ignoreCase = true) ||
+                        msg.contains("this video is private", ignoreCase = true) ||
+                        msg.contains("has been removed", ignoreCase = true) ||
+                        msg.contains("account associated with this video has been terminated", ignoreCase = true) ||
+                        msg.contains("copyright claim", ignoreCase = true)
+                }
+        }
+        if (isPermanentRestriction) return false
+
+        val isOfflineNetworkError = chain.any { cause ->
+            cause is UnknownHostException ||
+                cause is ConnectException ||
+                cause is NoRouteToHostException
+        }
+        if (isOfflineNetworkError) return false
+
+        return chain.any { cause ->
+            cause is ContentNotAvailableException ||
+                cause is ExtractionException ||
+                isBotCheckError(cause) ||
+                isTransientSessionError(cause)
         }
     }
 

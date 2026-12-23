@@ -649,14 +649,25 @@ class PlayerViewModel @Inject constructor(
                 val preferred = preferredQuality.value
                 playbackManager.setAutoQualityEnabled(preferred == "Auto")
                 val stream = selectBestMatchingQuality(bundle.videoStreams, preferred)
+                if (stream == null) {
+                    if (currentVideoId == videoId) {
+                        _isLoadingVideo.value = false
+                        _uiState.value = PlayerUiState.Error(
+                            PlayTubeError.Extraction(
+                                errorMessage = "Couldn't load playable streams for this video. Please try again.",
+                                debugMessage = "Empty videoStreams for $videoId"
+                            )
+                        )
+                    }
+                    return@onSuccess
+                }
 
                 val resumePos = if (bundle.isLive) 0L else resumeDeferred.await()
-                stream?.let {
-                    if (!isSameVideo || playbackManager.player.playbackState == Player.STATE_IDLE) {
-                        playbackManager.play(videoId, bundle, it, resumePos)
-                    }
-                    _currentQuality.value = it.quality
+                playbackPrefetcher.cancelPrefetch(videoId)
+                if (!isSameVideo || playbackManager.player.playbackState == Player.STATE_IDLE) {
+                    playbackManager.play(videoId, bundle, stream, resumePos)
                 }
+                _currentQuality.value = stream.quality
                 if (currentVideoId == videoId) _isLoadingVideo.value = false
 
                 // Resolve and load sanitized subtitle cues asynchronously without rebuilding MediaSource

@@ -5,30 +5,22 @@
 */
 package com.arslandaim.playtube.data.network
 
-import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.SimpleCache
 import com.arslandaim.playtube.di.ApplicationScope
-import com.arslandaim.playtube.domain.model.StreamBundle
-import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.repository.VideoRepository
-import com.arslandaim.playtube.ui.screens.player.AutoQualityPolicy
 import com.arslandaim.playtube.ui.screens.player.BandwidthSampleTracker
-import com.arslandaim.playtube.utils.Constants
 import com.arslandaim.playtube.utils.InstantPlaybackTracker
 import com.arslandaim.playtube.utils.NetworkUtils
 import com.arslandaim.playtube.utils.PTLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Provider
@@ -38,33 +30,21 @@ import javax.inject.Singleton
 @Singleton
 class PlaybackPrefetcher @Inject constructor(
     private val videoRepository: VideoRepository,
-    private val cacheProvider: Provider<SimpleCache>,
-    @Named("HttpDataSourceFactory") private val httpDataSourceFactory: DataSource.Factory,
-    private val bandwidthSampleTracker: BandwidthSampleTracker,
-    private val networkUtils: NetworkUtils,
-    private val dashManifestGenerator: AdaptiveDashManifestGenerator,
+    @Suppress("UNUSED_PARAMETER") cacheProvider: Provider<SimpleCache>,
+    @Suppress("UNUSED_PARAMETER") @Named("HttpDataSourceFactory") httpDataSourceFactory: DataSource.Factory,
+    @Suppress("UNUSED_PARAMETER") bandwidthSampleTracker: BandwidthSampleTracker,
+    @Suppress("UNUSED_PARAMETER") networkUtils: NetworkUtils,
+    @Suppress("UNUSED_PARAMETER") dashManifestGenerator: AdaptiveDashManifestGenerator,
     private val clientGateTracker: ClientGateTracker,
     @ApplicationScope private val externalScope: CoroutineScope
 ) {
-    companion object {
-        private const val PREWARM_VIDEO_BYTES = 256 * 1024L // 256 KB initial video header + keyframe
-        private const val PREWARM_AUDIO_BYTES = 96 * 1024L  // 96 KB initial audio clusters
-    }
-
-    private val prewarmedVideoIds: MutableSet<String> =
-        Collections.synchronizedSet(object : LinkedHashSet<String>() {
-            override fun add(element: String): Boolean {
-                if (size >= 40) {
-                    val first = iterator().next()
-                    remove(first)
-                }
-                return super.add(element)
-            }
-        })
+    private val activePrefetchJobs = ConcurrentHashMap<String, Job>()
 
     /**
-     * Immediate Tap Intercept: Triggered the exact millisecond user taps a video card
-     * BEFORE navigation or player sheet animation completes.
+     * Immediate Tap Intercept: starts stream metadata/URL resolution as soon as a video is selected.
+     * Intentionally does NOT run a background CacheWriter on the same SimpleCache key because
+     * ExoPlayer opens that key immediately after resolution and concurrent CacheWriter writes
+     * cause SimpleCache lock contention and duplicate startup bandwidth usage.
      */
     fun onVideoTapped(videoId: String) {
         if (videoId.isBlank()) return
@@ -73,17 +53,37 @@ class PlaybackPrefetcher @Inject constructor(
             PTLog.d("PlaybackPrefetcher", "Skipping tap prefetch for $videoId (bot-check cooldown active)")
             return
         }
-        externalScope.launch(Dispatchers.IO) {
+        // Cancel any stale prefetch for other videos so startup bandwidth stays focused on the tapped video
+        cancelAllExcept(videoId)
+        if (activePrefetchJobs[videoId]?.isActive == true) return
+
+        val job = externalScope.launch(Dispatchers.IO) {
             try {
-                PTLog.d("PlaybackPrefetcher", "Immediate tap intercept prefetch for video $videoId")
-                val bundle = videoRepository.getStreamBundle(videoId, forceRefresh = false)
-                if (!clientGateTracker.isBotCheckCooldownActive()) {
-                    prewarmStreamBytesInternal(videoId, bundle)
-                }
+                PTLog.d("PlaybackPrefetcher", "Immediate tap intercept stream resolve for video $videoId")
+                videoRepository.getStreamBundle(videoId, forceRefresh = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 PTLog.w("PlaybackPrefetcher", "Tap intercept prefetch failed for $videoId: ${e.message}")
+            }
+        }
+        activePrefetchJobs[videoId] = job
+        job.invokeOnCompletion {
+            activePrefetchJobs.remove(videoId, job)
+        }
+    }
+
+    fun cancelPrefetch(videoId: String) {
+        activePrefetchJobs.remove(videoId)?.cancel()
+    }
+
+    private fun cancelAllExcept(keepVideoId: String) {
+        val iterator = activePrefetchJobs.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key != keepVideoId) {
+                entry.value.cancel()
+                iterator.remove()
             }
         }
     }
@@ -95,75 +95,5 @@ class PlaybackPrefetcher @Inject constructor(
      */
     fun prefetchViewport(@Suppress("UNUSED_PARAMETER") videoIds: List<String>) {
         // Intentional no-op to prevent YouTube anti-bot throttling on scroll/feed loads.
-    }
-
-    private fun CoroutineScope.prewarmStreamBytesInternal(videoId: String, bundle: StreamBundle) {
-        if (videoId in prewarmedVideoIds || bundle.isLive || bundle.isUpcoming) return
-        val dashVideoCandidates = if (dashManifestGenerator.canGenerateDashManifest(bundle)) {
-            dashManifestGenerator.selectDashVideoStreams(bundle)
-        } else {
-            emptyList()
-        }
-        val videoStream = selectFastStartStream(dashVideoCandidates.ifEmpty { bundle.videoStreams }) ?: return
-        if (videoStream.format == "m3u8" || videoStream.format == "mpd") return
-
-        val cache = cacheProvider.get()
-        val cacheDataSource = CacheDataSource.Factory()
-            .setCache(cache)
-            .setCacheKeyFactory(YouTubeCacheKeyFactory)
-            .setUpstreamDataSourceFactory(httpDataSourceFactory)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-            .createDataSource()
-
-        val videoPrewarmBytes = maxOf(
-            PREWARM_VIDEO_BYTES,
-            (maxOf(videoStream.initEnd, videoStream.indexEnd).toLong() + 1L).coerceAtLeast(0L)
-        )
-        ensureActive()
-        cacheInitialRange(cacheDataSource, videoStream.url, videoPrewarmBytes)
-
-        if (videoStream.isAdaptive) {
-            val estimate = bandwidthSampleTracker.bitrateEstimate
-            val audioUrl = if (dashVideoCandidates.isNotEmpty()) {
-                dashManifestGenerator.selectDashAudioStream(bundle)?.url
-                    ?: bundle.bestAudioStreamUrl
-                    ?: bundle.lowBitrateAudioStreamUrl
-            } else if (bandwidthSampleTracker.hasMeasuredBandwidth && estimate in 1 until Constants.QualityThresholds.P480) {
-                bundle.lowBitrateAudioStreamUrl ?: bundle.bestAudioStreamUrl
-            } else {
-                bundle.bestAudioStreamUrl ?: bundle.lowBitrateAudioStreamUrl
-            }
-            if (!audioUrl.isNullOrBlank()) {
-                ensureActive()
-                cacheInitialRange(cacheDataSource, audioUrl, PREWARM_AUDIO_BYTES)
-            }
-        }
-        prewarmedVideoIds.add(videoId)
-    }
-
-    private fun CoroutineScope.cacheInitialRange(
-        cacheDataSource: CacheDataSource,
-        url: String,
-        byteCount: Long
-    ) {
-        if (url.isBlank()) return
-        val spec = DataSpec.Builder()
-            .setUri(Uri.parse(url))
-            .setPosition(0L)
-            .setLength(byteCount)
-            .build()
-        val writer = CacheWriter(cacheDataSource, spec, ByteArray(32 * 1024)) { _, _, _ ->
-            ensureActive()
-        }
-        writer.cache()
-    }
-
-    private fun selectFastStartStream(streams: List<StreamItem>): StreamItem? {
-        return AutoQualityPolicy.selectInitialStream(
-            streams = streams,
-            bandwidthEstimateBps = bandwidthSampleTracker.bitrateEstimate,
-            hasMeasuredBandwidth = bandwidthSampleTracker.hasMeasuredBandwidth,
-            isMobileData = networkUtils.isMobileData()
-        )
     }
 }

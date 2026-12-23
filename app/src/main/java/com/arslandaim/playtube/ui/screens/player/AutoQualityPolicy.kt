@@ -70,6 +70,7 @@ object AutoQualityPolicy {
     const val STARTUP_OR_SEEK_DOWNGRADE_GRACE_MS = 8_000L
     const val BUFFERING_WATCHDOG_GRACE_MS = 4_500L
     const val BUFFERING_WATCHDOG_STALL_MS = 3_500L
+    const val DASH_BUFFERING_WATCHDOG_STALL_MS = 4_000L
     const val UPGRADE_COOLDOWN_MS = 15_000L
     const val POST_DOWNGRADE_UPGRADE_COOLDOWN_MS = 30_000L
     const val MIN_BUFFER_FOR_UPGRADE_MS = 15_000L
@@ -137,6 +138,40 @@ object AutoQualityPolicy {
             maxHeight = targetMaxHeight,
             allowHighFps = allowHighFps
         )
+    }
+
+    /**
+     * Selects a fast-start maximum height cap for initial Auto DASH playback so Segment 0
+     * downloads rapidly before first frame instead of stalling on an optimistic 1080p60 chunk.
+     * Once playback reaches STATE_READY / first frame, the cap is lifted to [AUTO_MAX_HEIGHT]
+     * so Media3's AdaptiveTrackSelection scales smoothly based on real measured throughput.
+     */
+    fun selectInitialAutoDashMaxHeight(
+        bandwidthEstimateBps: Long,
+        hasMeasuredBandwidth: Boolean,
+        isMobileData: Boolean
+    ): Int {
+        if (hasMeasuredBandwidth && bandwidthEstimateBps > 0L) {
+            return targetHeightForBandwidth(bandwidthEstimateBps, AUTO_MAX_HEIGHT)
+                .coerceAtLeast(360)
+        }
+        return if (isMobileData) 480 else 720
+    }
+
+    /**
+     * Steps down the active Auto DASH max-height cap in-place during a buffering stall.
+     * Returns null when already at or below the lowest available rung.
+     */
+    fun selectNextLowerDashCap(
+        currentCapHeight: Int,
+        availableHeights: List<Int>
+    ): Int? {
+        val sortedUnique = availableHeights
+            .filter { it > 0 }
+            .distinct()
+            .sorted()
+        val candidatePool = sortedUnique.ifEmpty { listOf(144, 240, 360, 480, 720, 1080) }
+        return candidatePool.lastOrNull { it < currentCapHeight }
     }
 
     fun selectUpgradeStream(

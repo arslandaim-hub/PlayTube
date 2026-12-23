@@ -307,4 +307,49 @@ class AutoQualityPolicyTest {
         )
         assertEquals("720p", downgradedUnmeasured?.quality)
     }
+
+    @Test
+    fun `selectInitialAutoDashMaxHeight caps cold start for fast first frame and honors measured bandwidth`() {
+        assertEquals(
+            720,
+            AutoQualityPolicy.selectInitialAutoDashMaxHeight(
+                bandwidthEstimateBps = 12_000_000L,
+                hasMeasuredBandwidth = false,
+                isMobileData = false
+            )
+        )
+        assertEquals(
+            480,
+            AutoQualityPolicy.selectInitialAutoDashMaxHeight(
+                bandwidthEstimateBps = 12_000_000L,
+                hasMeasuredBandwidth = false,
+                isMobileData = true
+            )
+        )
+        assertEquals(
+            1080,
+            AutoQualityPolicy.selectInitialAutoDashMaxHeight(
+                bandwidthEstimateBps = 10_000_000L,
+                hasMeasuredBandwidth = true,
+                isMobileData = false
+            )
+        )
+        assertEquals(
+            480,
+            AutoQualityPolicy.selectInitialAutoDashMaxHeight(
+                bandwidthEstimateBps = 1_200_000L,
+                hasMeasuredBandwidth = true,
+                isMobileData = false
+            )
+        )
+    }
+
+    @Test
+    fun `selectNextLowerDashCap steps down cleanly and returns null at lowest rung`() {
+        val heights = listOf(360, 480, 720, 1080)
+        assertEquals(720, AutoQualityPolicy.selectNextLowerDashCap(1080, heights))
+        assertEquals(480, AutoQualityPolicy.selectNextLowerDashCap(720, heights))
+        assertEquals(360, AutoQualityPolicy.selectNextLowerDashCap(480, heights))
+        assertNull(AutoQualityPolicy.selectNextLowerDashCap(360, heights))
+    }
 }

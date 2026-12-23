@@ -71,8 +71,8 @@ class YouTubeHttpDataSource(
             .header("User-Agent", effectiveUserAgent)
 
         // Native iOS/visionOS AVPlayer requests to googlevideo.com do not send desktop browser
-        // Accept-Language headers; keep Accept-Language only for non-visionOS / web requests.
-        if (clientProfile != "VISIONOS") {
+        // Accept-Language headers; keep Accept-Language only for non-Apple / web requests.
+        if (clientProfile != "VISIONOS" && clientProfile != "IOS_PRODUCER") {
             requestBuilder.header("Accept-Language", "en-US,en;q=0.9")
         }
 
@@ -213,6 +213,7 @@ class YouTubeHttpDataSource(
     private fun resolveClientProfile(url: String): String {
         val lower = url.lowercase()
         return when {
+            lower.contains("c=ios_producer") -> "IOS_PRODUCER"
             lower.contains("c=visionos") || lower.contains("c=ios") -> "VISIONOS"
             lower.contains("c=web") || lower.contains("c=mweb") -> "WEB"
             lower.contains("c=android") -> "ANDROID"

@@ -149,6 +149,15 @@ sealed class PlayTubeError {
                         if (msg.contains("confirm your age", ignoreCase = true)) {
                             return ContentUnavailable("This video is age-restricted and can't be played without signing in.", cause.message)
                         }
+                        if (msg.contains("page needs to be reloaded", ignoreCase = true) ||
+                            msg.contains("player response is not valid", ignoreCase = true) ||
+                            msg.contains("something went wrong", ignoreCase = true)
+                        ) {
+                            return Extraction(
+                                errorMessage = "Couldn't load this video stream from YouTube. Please try again.",
+                                debugMessage = cause.message
+                            )
+                        }
                         return ContentUnavailable("This content is no longer available.", cause.message)
                     }
                 }
@@ -237,7 +246,8 @@ sealed class PlayTubeError {
         private fun mapHttpStatus(code: Int, rawMessage: String?): PlayTubeError {
             return when (code) {
                 429 -> ApiThrottled
-                404, 410 -> ContentUnavailable("This video is no longer available.", rawMessage)
+                404 -> ContentUnavailable("This video is no longer available.", rawMessage)
+                410 -> Extraction("Stream link expired. Please try again.", rawMessage)
                 401, 403 -> Extraction("Couldn't load this stream. Please try again.", rawMessage)
                 in 500..599 -> ServerUnavailable
                 else -> Network

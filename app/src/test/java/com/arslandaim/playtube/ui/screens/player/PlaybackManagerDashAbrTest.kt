@@ -7,11 +7,15 @@ package com.arslandaim.playtube.ui.screens.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.manifest.DashManifest
@@ -151,6 +155,9 @@ class PlaybackManagerDashAbrTest {
         every { PTLog.w(any(), any()) } returns Unit
         every { PTLog.e(any(), any(), any()) } returns Unit
 
+        mockkStatic(SystemClock::class)
+        every { SystemClock.elapsedRealtime() } returns 1_000L
+
         mockkStatic(Uri::class)
         every { Uri.parse(any()) } returns mockk(relaxed = true)
 
@@ -227,20 +234,28 @@ class PlaybackManagerDashAbrTest {
         unmockkConstructor(DashMediaSource.Factory::class)
         unmockkConstructor(DefaultMediaSourceFactory::class)
         unmockkStatic(Uri::class)
+        unmockkStatic(SystemClock::class)
         unmockkObject(PTLog)
     }
 
     @Test
-    fun `play activates native DASH ABR and applies Auto TrackSelectionParameters`() {
+    fun `play activates native DASH ABR with fast-start cap and lifts to 1080p on first frame`() {
         playbackManager.setAutoQualityEnabled(true)
         playbackManager.play("vid_dash_01", dashBundle, stream360, startPosition = 0L)
 
         assertTrue(playbackManager.isUsingNativeDashAbr)
         verify(exactly = 1) { player.setMediaSource(mockDashSource, 0L) }
         verify(exactly = 1) { player.prepare() }
-        verify(atLeast = 1) {
+        verify(exactly = 1) {
+            trackManager.applyAutoVideoSelection(player, 720)
+        }
+
+        // First frame rendered -> cap lifts seamlessly to AUTO_MAX_HEIGHT (1080p) without reloading
+        capturedListener.onRenderedFirstFrame()
+        verify(exactly = 1) {
             trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
         }
+        verify(exactly = 1) { player.setMediaSource(any<MediaSource>(), any<Long>()) }
     }
 
     @Test
@@ -260,11 +275,68 @@ class PlaybackManagerDashAbrTest {
 
         // Switch back to Auto -> updates TrackSelectionParameters in-place, zero reload
         playbackManager.setAutoQualityEnabled(true)
-        verify(exactly = 2) {
+        verify(exactly = 1) {
             trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
         }
         verify(exactly = 1) { player.setMediaSource(any<MediaSource>(), any<Long>()) }
         verify(exactly = 1) { player.prepare() }
+    }
+
+    @Test
+    fun `HTTP 416 on active DASH falls back to single-stream source when online`() {
+        val onlineNetwork = mockk<NetworkUtils>(relaxed = true)
+        every { onlineNetwork.isNetworkAvailable() } returns true
+        every { onlineNetwork.isMobileData() } returns false
+
+        val localListenerSlot = slot<Player.Listener>()
+        val localPlayer = mockk<ExoPlayer>(relaxed = true)
+        every { localPlayer.addListener(capture(localListenerSlot)) } returns Unit
+        every { localPlayer.audioSessionId } returns 0
+        every { localPlayer.playbackState } returns Player.STATE_BUFFERING
+        every { localPlayer.currentPosition } returns 0L
+        every { localPlayer.playWhenReady } returns true
+        every { localPlayer.currentMediaItem } returns MediaItem.Builder().setMediaId("vid_dash_01").build()
+
+        val localManager = PlaybackManager(
+            context = mockk<Context>(relaxed = true),
+            player = localPlayer,
+            libraryRepository = mockk<LibraryRepository>(relaxed = true),
+            bandwidthSampleTracker = mockk<BandwidthSampleTracker>(relaxed = true),
+            networkUtils = onlineNetwork,
+            okHttpClient = mockk<OkHttpClient>(relaxed = true),
+            httpDataSourceFactory = mockk(relaxed = true),
+            dataSourceFactory = mockk(relaxed = true),
+            trackManager = trackManager,
+            dashManifestGenerator = dashManifestGenerator,
+            mainDispatcher = Dispatchers.Unconfined
+        )
+
+        try {
+            localManager.setAutoQualityEnabled(true)
+            localManager.play("vid_dash_01", dashBundle, stream720, startPosition = 0L)
+            assertTrue(localManager.isUsingNativeDashAbr)
+
+            val http416 = HttpDataSource.InvalidResponseCodeException(
+                416,
+                "Range Not Satisfiable",
+                null,
+                emptyMap(),
+                DataSpec.Builder().setUri("https://rr1.googlevideo.com/v720").build(),
+                ByteArray(0)
+            )
+            val playbackError = PlaybackException(
+                "Bad range",
+                http416,
+                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+            )
+            localListenerSlot.captured.onPlayerError(playbackError)
+
+            assertFalse(localManager.isUsingNativeDashAbr)
+            verify(exactly = 1) { trackManager.clearVideoTrackConstraints(localPlayer) }
+            verify(exactly = 2) { localPlayer.setMediaSource(any<MediaSource>(), any<Long>()) }
+        } finally {
+            localManager.cleanUp()
+        }
     }
 
     @Test

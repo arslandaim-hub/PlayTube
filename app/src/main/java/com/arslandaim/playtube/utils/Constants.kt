@@ -37,7 +37,9 @@ object Constants {
     const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36"
     const val DESKTOP_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
     const val VISIONOS_USER_AGENT = "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; en_US)"
+    const val IOS_PRODUCER_USER_AGENT = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 
+    private val IOS_PRODUCER_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/]ios_producer(?:[&/]|$)")
     private val IOS_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/](ios|visionos)(?:[&/]|$)")
     private val WEB_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/](web(?:_[^&/]*)?|mweb)(?:[&/]|$)")
     private val ANDROID_CLIENT_PARAM_REGEX = Regex("[?&/]c[=/]android(?:_[^&/]*)?(?:[&/]|$)")
@@ -53,11 +55,14 @@ object Constants {
 
     /**
      * Resolves a client-aligned User-Agent for googlevideo CDN stream URLs so the HTTP header
-     * matches the InnerTube client that generated the signed URL (`c=VISIONOS`, `c=WEB`, etc.).
+     * matches the InnerTube client that generated the signed URL (`c=VISIONOS`, `c=IOS_PRODUCER`, `c=WEB`, etc.).
      */
     fun resolveStreamUserAgent(url: String, fallback: String = DESKTOP_USER_AGENT): String {
-        val isVisionOs = runCatching { YoutubeParsingHelper.isVisionOsStreamingUrl(url) }.getOrDefault(false)
         val lower = url.lowercase()
+        if (IOS_PRODUCER_CLIENT_PARAM_REGEX.containsMatchIn(lower)) {
+            return IOS_PRODUCER_USER_AGENT
+        }
+        val isVisionOs = runCatching { YoutubeParsingHelper.isVisionOsStreamingUrl(url) }.getOrDefault(false)
         return when {
             isVisionOs || IOS_CLIENT_PARAM_REGEX.containsMatchIn(lower) -> resolveVisionOsUserAgent()
             WEB_CLIENT_PARAM_REGEX.containsMatchIn(lower) -> DESKTOP_USER_AGENT

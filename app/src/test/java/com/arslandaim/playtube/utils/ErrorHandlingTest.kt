@@ -134,7 +134,19 @@ class ErrorHandlingTest {
             invalid410,
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
         )
-        assertTrue(PlayTubeError.fromThrowable(gonePlayback) is PlayTubeError.ContentUnavailable)
+        val mapped410 = PlayTubeError.fromThrowable(gonePlayback)
+        assertTrue(mapped410 is PlayTubeError.Extraction)
+        assertTrue(mapped410.isRetryable)
+
+        val invalid404 = HttpDataSource.InvalidResponseCodeException(
+            404,
+            "Not Found",
+            null,
+            emptyMap(),
+            DataSpec.Builder().setUri("https://rr1.googlevideo.com/v").build(),
+            ByteArray(0)
+        )
+        assertTrue(PlayTubeError.fromThrowable(invalid404) is PlayTubeError.ContentUnavailable)
     }
 
     @Test
@@ -194,6 +206,18 @@ class ErrorHandlingTest {
         )
         assertTrue(ageGateExtraction is PlayTubeError.ContentUnavailable)
         assertTrue(ageGateExtraction.getMessage().contains("age-restricted", ignoreCase = true))
+
+        val transientReload = PlayTubeError.fromThrowable(
+            ContentNotAvailableException("The page needs to be reloaded.")
+        )
+        assertTrue(transientReload is PlayTubeError.Extraction)
+        assertTrue(transientReload.isRetryable)
+
+        val permanentUnavailable = PlayTubeError.fromThrowable(
+            ContentNotAvailableException("This video is unavailable")
+        )
+        assertTrue(permanentUnavailable is PlayTubeError.ContentUnavailable)
+        assertFalse(permanentUnavailable.isRetryable)
     }
 
     @Test

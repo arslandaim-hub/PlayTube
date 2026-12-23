@@ -62,7 +62,7 @@ object PlayerModule {
     @Singleton
     @Named("HttpDataSourceFactory")
     fun provideHttpDataSourceFactory(
-        okHttpClient: OkHttpClient,
+        @MediaHttpClient okHttpClient: OkHttpClient,
         clientGateTracker: ClientGateTracker
     ): DataSource.Factory {
         val userAgent = Constants.DEFAULT_USER_AGENT
@@ -155,8 +155,8 @@ object PlayerModule {
             .setBufferDurationsMs(
                 minBufferMs,
                 maxBufferMs,
-                450,    // Buffer for playback: 450ms fast first frame
-                1200    // Buffer for playback after rebuffer: 1.2s smooth resume
+                400,    // Buffer for playback: 400ms fast first frame
+                1500    // Buffer for playback after rebuffer: 1.5s stable resume
             )
             .setTargetBufferBytes(targetBufferBytes)
             .setBackBuffer(backBufferMs, retainBackBufferFromKeyframe)
@@ -168,12 +168,12 @@ object PlayerModule {
             .forceEnableMediaCodecAsynchronousQueueing()
 
         val adaptiveTrackSelectionFactory = androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(
-            /* minDurationForQualityIncreaseMs = */ 5_000,
-            /* maxDurationForQualityDecreaseMs = */ 20_000,
-            /* minDurationToRetainAfterDiscardMs = */ 10_000,
+            /* minDurationForQualityIncreaseMs = */ 4_000,
+            /* maxDurationForQualityDecreaseMs = */ 15_000,
+            /* minDurationToRetainAfterDiscardMs = */ 8_000,
             /* maxWidthToDiscard = */ 1920,
             /* maxHeightToDiscard = */ 1080,
-            /* bandwidthFraction = */ 0.75f
+            /* bandwidthFraction = */ 0.72f
         )
         val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(
             context,

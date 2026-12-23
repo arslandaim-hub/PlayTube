@@ -135,6 +135,9 @@ class PlaybackManager internal constructor(
     private var queuedNextDashVideoId: String? = null
     private var queuedNextDashVideoStreams: List<StreamItem> = emptyList()
     private val dashDisabledVideoIds = mutableSetOf<String>()
+    private var activeDashAutoMaxHeight: Int = AutoQualityPolicy.AUTO_MAX_HEIGHT
+    private var dashStartupCapActive: Boolean = false
+    private var dashWatchdogDowngradeCount: Int = 0
     private var lastQualitySwitchTime = 0L
     private var lastPlaybackDisruptionTime = 0L
     private var lastSwitchWasDowngrade = false
@@ -199,6 +202,8 @@ class PlaybackManager internal constructor(
                 if (!awaitingFirstFrameReset && currentId != null && _renderedVideoId.value != currentId) {
                     _renderedVideoId.value = currentId
                 }
+                dashWatchdogDowngradeCount = 0
+                liftDashStartupCapIfNeeded()
                 stopBufferingWatchdog()
                 startProgressUpdate()
                 refreshActiveSubtitleCue(player.currentPosition.coerceAtLeast(0L))
@@ -287,34 +292,11 @@ class PlaybackManager internal constructor(
                 PTLog.w("PlaybackManager", "HTTP ${invalidResp.responseCode} on primary stream detected. Triggering stream URL recovery.")
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 managerScope.launch { _recoveryRequired.emit(pos) }
-            } else if (isActiveDashAbr && !isNetworkError) {
-                val failedVideoId = player.currentMediaItem?.mediaId
-                val bundle = currentBundle
-                val fallbackStream = currentStream
-                    ?: bundle?.videoStreams?.let { selectAutoQualityStream(it) ?: it.firstOrNull() }
-                if (failedVideoId != null && bundle != null && fallbackStream != null) {
-                    PTLog.w(
-                        "PlaybackManager",
-                        "Synthetic DASH playback error (${error.errorCode}) for $failedVideoId. Falling back to single-stream source."
-                    )
-                    dashDisabledVideoIds.add(failedVideoId)
-                    isActiveDashAbr = false
-                    activeDashVideoStreams = emptyList()
-                    pendingManualDashHeight = null
-                    trackManager.clearVideoTrackConstraints(player)
-                    val pos = player.currentPosition.coerceAtLeast(0L)
-                    val wasPlaying = player.playWhenReady
-                    val isManifest = fallbackStream.format == "m3u8" || fallbackStream.format == "mpd"
-                    val mediaSourceFactory = createMediaSourceFactory(isManifest)
-                    val fallbackSource = buildSingleStreamMediaSource(failedVideoId, bundle, fallbackStream, mediaSourceFactory)
-                    player.setMediaSource(fallbackSource, pos)
-                    player.prepare()
-                    player.playWhenReady = wasPlaying
-                    val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
-                    trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
-                    return
+            } else if (isActiveDashAbr && shouldFallbackFromDashOnError(error, invalidResp, isNetworkError)) {
+                val reason = "errorCode=${error.errorCode}, http=${invalidResp?.responseCode}"
+                if (!fallbackFromDashToSingleStream(reason, preferConservativeStartupStream = awaitingFirstFrameReset)) {
+                    managerScope.launch { _playbackError.emit(error) }
                 }
-                managerScope.launch { _playbackError.emit(error) }
             } else {
                 // Route offline/timeout/transient IO errors and non-recoverable errors to PlayerViewModel
                 // so it can wait for connectivity and perform 2-stage auto-resume without blind offline re-extraction.
@@ -417,6 +399,7 @@ class PlaybackManager internal constructor(
             if (videoId != null) {
                 awaitingFirstFrameReset = false
                 _renderedVideoId.value = videoId
+                liftDashStartupCapIfNeeded()
                 com.arslandaim.playtube.utils.InstantPlaybackTracker.onFirstFrameRendered(videoId)
             }
         }
@@ -722,12 +705,102 @@ class PlaybackManager internal constructor(
             .build()
     }
 
-    private fun applyTrackParametersForCurrentSource(targetStream: StreamItem) {
+    private fun shouldFallbackFromDashOnError(
+        error: PlaybackException,
+        invalidResp: HttpDataSource.InvalidResponseCodeException?,
+        isNetworkError: Boolean
+    ): Boolean {
+        if (!isNetworkError) return true
+        if (!networkUtils.isNetworkAvailable()) return false
+        val statusCode = invalidResp?.responseCode
+        if (statusCode in setOf(400, 404, 416)) return true
+        return awaitingFirstFrameReset &&
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+    }
+
+    private fun liftDashStartupCapIfNeeded() {
+        if (isActiveDashAbr && isAutoQualityEnabled && dashStartupCapActive) {
+            dashStartupCapActive = false
+            if (activeDashAutoMaxHeight < AutoQualityPolicy.AUTO_MAX_HEIGHT) {
+                activeDashAutoMaxHeight = AutoQualityPolicy.AUTO_MAX_HEIGHT
+                PTLog.d("PlaybackManager", "First frame ready; lifting Auto DASH cap to ${AutoQualityPolicy.AUTO_MAX_HEIGHT}p")
+                trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
+            }
+        }
+    }
+
+    private fun fallbackFromDashToSingleStream(
+        reason: String,
+        preferConservativeStartupStream: Boolean = false
+    ): Boolean {
+        val failedVideoId = player.currentMediaItem?.mediaId ?: return false
+        val bundle = currentBundle ?: return false
+        val fallbackStream = if (preferConservativeStartupStream && isAutoQualityEnabled) {
+            bundle.videoStreams
+                .filter { VideoUtils.parseResolutionHeight(it.quality) in 240..480 }
+                .maxByOrNull { VideoUtils.parseResolutionHeight(it.quality) }
+                ?: selectAutoQualityStream(bundle.videoStreams)
+                ?: currentStream
+                ?: bundle.videoStreams.firstOrNull()
+        } else {
+            currentStream
+                ?: selectAutoQualityStream(bundle.videoStreams)
+                ?: bundle.videoStreams.firstOrNull()
+        } ?: return false
+
+        PTLog.w(
+            "PlaybackManager",
+            "Synthetic DASH fallback ($reason) for $failedVideoId -> single-stream ${fallbackStream.quality}."
+        )
+        dashDisabledVideoIds.add(failedVideoId)
+        isActiveDashAbr = false
+        activeDashVideoStreams = emptyList()
+        pendingManualDashHeight = null
+        dashStartupCapActive = false
+        dashWatchdogDowngradeCount = 0
+        activeDashAutoMaxHeight = AutoQualityPolicy.AUTO_MAX_HEIGHT
+        currentStream = fallbackStream
+        _activeStreamQuality.value = fallbackStream.quality
+        lastPlaybackDisruptionTime = System.currentTimeMillis()
+        trackManager.clearVideoTrackConstraints(player)
+
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        val isManifest = fallbackStream.format == "m3u8" || fallbackStream.format == "mpd"
+        val mediaSourceFactory = createMediaSourceFactory(isManifest)
+        val fallbackSource = buildSingleStreamMediaSource(failedVideoId, bundle, fallbackStream, mediaSourceFactory)
+        player.setMediaSource(fallbackSource, pos)
+        player.prepare()
+        player.playWhenReady = wasPlaying
+        val useNativeTracks = currentCcEnabled && externalSubtitleCues.isEmpty()
+        trackManager.updateCcState(player, useNativeTracks, currentSelectedSubtitle, currentPreferredLang)
+        return true
+    }
+
+    private fun applyTrackParametersForCurrentSource(
+        targetStream: StreamItem,
+        isInitialStart: Boolean = false
+    ) {
         if (isActiveDashAbr) {
             if (isAutoQualityEnabled) {
                 pendingManualDashHeight = null
-                trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
+                val targetCap = if (isInitialStart) {
+                    AutoQualityPolicy.selectInitialAutoDashMaxHeight(
+                        bandwidthEstimateBps = bandwidthSampleTracker.bitrateEstimate,
+                        hasMeasuredBandwidth = bandwidthSampleTracker.hasMeasuredBandwidth,
+                        isMobileData = networkUtils.isMobileData()
+                    )
+                } else {
+                    AutoQualityPolicy.AUTO_MAX_HEIGHT
+                }
+                activeDashAutoMaxHeight = targetCap
+                dashStartupCapActive = isInitialStart && targetCap < AutoQualityPolicy.AUTO_MAX_HEIGHT
+                dashWatchdogDowngradeCount = 0
+                trackManager.applyAutoVideoSelection(player, targetCap)
             } else {
+                dashStartupCapActive = false
+                dashWatchdogDowngradeCount = 0
+                activeDashAutoMaxHeight = AutoQualityPolicy.AUTO_MAX_HEIGHT
                 val targetHeight = if (targetStream.height > 0) {
                     targetStream.height
                 } else {
@@ -740,6 +813,9 @@ class PlaybackManager internal constructor(
             }
         } else {
             pendingManualDashHeight = null
+            dashStartupCapActive = false
+            dashWatchdogDowngradeCount = 0
+            activeDashAutoMaxHeight = AutoQualityPolicy.AUTO_MAX_HEIGHT
             trackManager.clearVideoTrackConstraints(player)
         }
     }
@@ -757,6 +833,7 @@ class PlaybackManager internal constructor(
         lastSwitchWasDowngrade = false
         autoUpgradesForCurrentVideo = 0
         consecutiveLowBufferTicks = 0
+        dashWatchdogDowngradeCount = 0
         queuedNextDashVideoId = null
         queuedNextDashVideoStreams = emptyList()
         
@@ -782,7 +859,7 @@ class PlaybackManager internal constructor(
         val builtSource = buildPlaybackSource(videoId, bundle, stream, mediaSourceFactory)
         isActiveDashAbr = builtSource.isDashAbr
         activeDashVideoStreams = builtSource.dashVideoStreams
-        applyTrackParametersForCurrentSource(stream)
+        applyTrackParametersForCurrentSource(stream, isInitialStart = true)
         val shouldDisableVideoTrack = _isAudioOnlyMode.value &&
             (bundle.isLive || bundle.bestAudioStreamUrl.isNullOrBlank())
         applyVideoTrackDisabled(shouldDisableVideoTrack)
@@ -1234,9 +1311,14 @@ class PlaybackManager internal constructor(
         isAutoQualityEnabled = enabled
         consecutiveLowBufferTicks = 0
         if (!enabled) {
+            dashStartupCapActive = false
+            dashWatchdogDowngradeCount = 0
             stopBufferingWatchdog()
         } else if (isActiveDashAbr) {
             pendingManualDashHeight = null
+            dashStartupCapActive = false
+            dashWatchdogDowngradeCount = 0
+            activeDashAutoMaxHeight = AutoQualityPolicy.AUTO_MAX_HEIGHT
             trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
         }
     }
@@ -1331,8 +1413,68 @@ class PlaybackManager internal constructor(
 
     private fun startBufferingWatchdog() {
         bufferingWatchdogJob?.cancel()
-        if (!isAutoQualityEnabled || isActiveDashAbr || _isAudioOnlyMode.value) return
+        if (!isAutoQualityEnabled || _isAudioOnlyMode.value) return
         bufferingWatchdogJob = managerScope.launch {
+            if (isActiveDashAbr) {
+                while (isActive && player.playbackState == Player.STATE_BUFFERING) {
+                    delay(AutoQualityPolicy.DASH_BUFFERING_WATCHDOG_STALL_MS)
+                    val dur = if (player.duration == C.TIME_UNSET) 0L else player.duration
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val bufPos = player.bufferedPosition.coerceAtLeast(0L)
+                    val isNearEnd = AutoQualityPolicy.isNearEndOfVideo(pos, bufPos, dur)
+                    if (player.playbackState != Player.STATE_BUFFERING || !isActiveDashAbr) break
+                    if (!player.playWhenReady ||
+                        !networkUtils.isNetworkAvailable() ||
+                        !isAutoQualityEnabled ||
+                        _isAudioOnlyMode.value ||
+                        player.isCurrentMediaItemLive ||
+                        isNearEnd
+                    ) {
+                        continue
+                    }
+
+                    // Stage 1: Step down Auto DASH max-height cap in-place without rebuilding MediaSource
+                    val currentRenderedHeight = player.videoFormat?.height?.takeIf { it > 0 }
+                    val effectiveCurrentCap = if (currentRenderedHeight != null) {
+                        minOf(activeDashAutoMaxHeight, currentRenderedHeight)
+                    } else {
+                        activeDashAutoMaxHeight
+                    }
+                    val availableHeights = activeDashVideoStreams.map {
+                        if (it.height > 0) it.height else VideoUtils.parseResolutionHeight(it.quality)
+                    }
+                    val nextLowerCap = if (dashWatchdogDowngradeCount < 2) {
+                        AutoQualityPolicy.selectNextLowerDashCap(effectiveCurrentCap, availableHeights)
+                    } else {
+                        null
+                    }
+                    if (nextLowerCap != null) {
+                        dashStartupCapActive = false
+                        activeDashAutoMaxHeight = nextLowerCap
+                        dashWatchdogDowngradeCount++
+                        lastQualitySwitchTime = System.currentTimeMillis()
+                        PTLog.w(
+                            "PlaybackManager",
+                            "DASH buffering stall (pos=$pos, bw=${bandwidthSampleTracker.bitrateEstimate}). Stepping down Auto cap to ${nextLowerCap}p."
+                        )
+                        trackManager.applyAutoVideoSelection(player, nextLowerCap)
+                        continue
+                    }
+
+                    // Stage 2: Still stalled after cap step-down (or already at lowest rung) -> fall back to single-stream
+                    PTLog.w(
+                        "PlaybackManager",
+                        "Persistent DASH buffering stall (pos=$pos). Falling back to single-stream playback."
+                    )
+                    fallbackFromDashToSingleStream(
+                        reason = "persistent DASH buffering stall",
+                        preferConservativeStartupStream = awaitingFirstFrameReset || pos < 5_000L
+                    )
+                    break
+                }
+                return@launch
+            }
+
             while (isActive && player.playbackState == Player.STATE_BUFFERING) {
                 delay(AutoQualityPolicy.BUFFERING_WATCHDOG_STALL_MS)
                 val now = System.currentTimeMillis()
@@ -1382,9 +1524,23 @@ class PlaybackManager internal constructor(
                 _duration.value = dur
                 _bufferedPosition.value = bufPos
 
-                // Dynamic ABR fallback for non-DASH streams (native DashMediaSource handles ABR silently at segment boundaries)
+                // Dynamic ABR fallback for non-DASH streams; for DASH ABR, restore any temporary watchdog cap once buffer recovers
                 val now = System.currentTimeMillis()
-                if (isAutoQualityEnabled && !isActiveDashAbr && !_isAudioOnlyMode.value && !player.isCurrentMediaItemLive && player.playWhenReady) {
+                if (isAutoQualityEnabled && isActiveDashAbr && !_isAudioOnlyMode.value && !player.isCurrentMediaItemLive && player.playWhenReady) {
+                    val bufferedAheadMs = (bufPos - currentPos).coerceAtLeast(0L)
+                    if (!dashStartupCapActive &&
+                        activeDashAutoMaxHeight < AutoQualityPolicy.AUTO_MAX_HEIGHT &&
+                        bufferedAheadMs >= AutoQualityPolicy.MIN_BUFFER_FOR_UPGRADE_MS &&
+                        now - lastQualitySwitchTime >= AutoQualityPolicy.UPGRADE_COOLDOWN_MS
+                    ) {
+                        activeDashAutoMaxHeight = AutoQualityPolicy.AUTO_MAX_HEIGHT
+                        dashWatchdogDowngradeCount = 0
+                        lastQualitySwitchTime = now
+                        PTLog.d("PlaybackManager", "Healthy DASH buffer (${bufferedAheadMs}ms); restoring Auto cap to ${AutoQualityPolicy.AUTO_MAX_HEIGHT}p")
+                        trackManager.applyAutoVideoSelection(player, AutoQualityPolicy.AUTO_MAX_HEIGHT)
+                    }
+                    consecutiveLowBufferTicks = 0
+                } else if (isAutoQualityEnabled && !isActiveDashAbr && !_isAudioOnlyMode.value && !player.isCurrentMediaItemLive && player.playWhenReady) {
                     val estimate = bandwidthSampleTracker.bitrateEstimate
                     val hasMeasured = bandwidthSampleTracker.hasMeasuredBandwidth
                     val bufferedAheadMs = (bufPos - currentPos).coerceAtLeast(0L)

@@ -150,4 +150,63 @@ class SABRDataSourceTest {
 
         verify(exactly = 1) { upstream.open(any()) }
     }
+
+    @Test
+    fun `bounded DASH segment up to FAST_NET_CHUNK_SIZE opens directly without sub-chunking`() {
+        val upstream = mockk<DataSource>(relaxed = true)
+        val segmentLength = 1_200_000L // 1.2 MB typical DASH video segment
+        val spec = DataSpec.Builder()
+            .setUri(mockUri)
+            .setPosition(1024L)
+            .setLength(segmentLength)
+            .build()
+        every { upstream.open(spec) } returns segmentLength
+
+        val dataSource = SABRDataSource(upstream, bandwidthMeter, isNetworkAvailable = { true })
+        val openedLength = dataSource.open(spec)
+
+        assertEquals(segmentLength, openedLength)
+        verify(exactly = 1) { upstream.open(spec) }
+    }
+
+    @Test
+    fun `open extracts total remaining length from Content-Range header for open-ended streams`() {
+        val upstream = mockk<DataSource>(relaxed = true)
+        every { upstream.open(any()) } returns SABRDataSource.STARTUP_CHUNK_SIZE
+        every { upstream.responseHeaders } returns mapOf(
+            "Content-Range" to listOf("bytes 1000-394215/10000000")
+        )
+
+        val dataSource = SABRDataSource(upstream, bandwidthMeter, isNetworkAvailable = { true })
+        val spec = DataSpec.Builder()
+            .setUri(mockUri)
+            .setPosition(1000L)
+            .setLength(C.LENGTH_UNSET.toLong())
+            .build()
+
+        val remaining = dataSource.open(spec)
+        assertEquals(9_999_000L, remaining)
+    }
+
+    @Test
+    fun `transient chunk open failure caps retries at MAX_RETRIES`() {
+        val upstream = mockk<DataSource>(relaxed = true)
+        every { upstream.open(any()) } throws IOException("Transient reset")
+
+        val dataSource = SABRDataSource(upstream, bandwidthMeter, isNetworkAvailable = { true })
+        val spec = DataSpec.Builder()
+            .setUri(mockUri)
+            .setPosition(0L)
+            .setLength(C.LENGTH_UNSET.toLong())
+            .build()
+
+        try {
+            dataSource.open(spec)
+            fail("Expected IOException after exhausting retries")
+        } catch (_: IOException) {
+            // expected
+        }
+
+        verify(exactly = SABRDataSource.MAX_RETRIES + 1) { upstream.open(any()) }
+    }
 }

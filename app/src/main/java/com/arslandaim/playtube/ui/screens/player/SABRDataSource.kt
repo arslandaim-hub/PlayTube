@@ -33,7 +33,8 @@ class SABRDataSource(
         internal const val MEDIUM_NET_CHUNK_SIZE = 1024 * 1024L  // 1 MB for 1.5 - 5 Mbps
         internal const val FAST_NET_CHUNK_SIZE = 2 * 1024 * 1024L // 2 MB for >= 5 Mbps
         private const val STARTUP_WINDOW_BYTES = 512 * 1024L
-        private const val MAX_RETRIES = 2
+        internal const val MAX_RETRIES = 1
+        private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
 
         internal fun selectChunkSizeBytes(position: Long, bitrateEstimateBps: Long): Long {
             if (position < STARTUP_WINDOW_BYTES) return STARTUP_CHUNK_SIZE
@@ -42,6 +43,20 @@ class SABRDataSource(
                 bitrateEstimateBps in 1_500_000L until 5_000_000L -> MEDIUM_NET_CHUNK_SIZE
                 else -> FAST_NET_CHUNK_SIZE
             }
+        }
+
+        internal fun parseTotalLengthFromHeaders(headers: Map<String, List<String>>): Long {
+            val headerValue = headers.entries
+                .firstOrNull { it.key.equals("Content-Range", ignoreCase = true) }
+                ?.value
+                ?.firstOrNull()
+                ?: return C.LENGTH_UNSET.toLong()
+            return CONTENT_RANGE_TOTAL_REGEX.find(headerValue)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+                ?: C.LENGTH_UNSET.toLong()
         }
     }
 
@@ -69,14 +84,28 @@ class SABRDataSource(
         val host = dataSpec.uri.host ?: ""
         val isNetworkStream = (scheme == "http" || scheme == "https") && host.contains("googlevideo.com")
 
-        // Enable chunking for googlevideo network streams when requested length is open-ended or larger than startup chunk
-        isChunked = isNetworkStream && (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > STARTUP_CHUNK_SIZE)
+        // Only chunk open-ended streams or very large bounded ranges (> FAST_NET_CHUNK_SIZE).
+        // DashMediaSource already issues bounded per-segment byte-range requests (typically 300 KB - 2 MB);
+        // sub-chunking them adds extra HTTP round-trips before first frame and skews bandwidth estimates.
+        isChunked = isNetworkStream &&
+            (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > FAST_NET_CHUNK_SIZE)
 
         opened = true
 
         return if (isChunked) {
             openNextChunkWithRetry()
-            if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else C.LENGTH_UNSET.toLong()
+            if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                dataSpec.length
+            } else {
+                val totalResourceLength = parseTotalLengthFromHeaders(upstream.responseHeaders)
+                if (totalResourceLength != C.LENGTH_UNSET.toLong() && totalResourceLength >= dataSpec.position) {
+                    val remaining = totalResourceLength - dataSpec.position
+                    bytesRemainingInOriginal = remaining
+                    remaining
+                } else {
+                    C.LENGTH_UNSET.toLong()
+                }
+            }
         } else {
             try {
                 val bytes = upstream.open(dataSpec)
