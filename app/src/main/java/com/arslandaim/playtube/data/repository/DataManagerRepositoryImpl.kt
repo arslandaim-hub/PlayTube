@@ -128,6 +128,10 @@ class DataManagerRepositoryImpl @Inject constructor(
             val blacklist = database.blacklistDao().getAllBlacklistedStatic()
             val localPlaylists = database.localPlaylistDao().getAllLocalPlaylistsStatic()
             val localPlaylistVideos = database.localPlaylistDao().getAllLocalPlaylistVideosStatic()
+            val musicHistory = database.musicDao().getAllHistoryStatic()
+            val musicLikes = database.musicDao().getAllLikesStatic()
+            val musicPlaylists = database.musicDao().getAllPlaylistsStatic()
+            val musicPlaylistTracks = database.musicDao().getAllPlaylistTracksStatic()
             
             val prefs = PlayTubePreferences(
                 isHistoryEnabled = preferencesManager.isHistoryEnabled.first(),
@@ -160,7 +164,7 @@ class DataManagerRepositoryImpl @Inject constructor(
             )
 
             val backup = PlayTubeBackup(
-                version = 3,
+                version = 4,
                 timestamp = System.currentTimeMillis(),
                 history = history,
                 favorites = favorites,
@@ -171,6 +175,10 @@ class DataManagerRepositoryImpl @Inject constructor(
                 blacklist = blacklist,
                 localPlaylists = localPlaylists,
                 localPlaylistVideos = localPlaylistVideos,
+                musicHistory = musicHistory,
+                musicLikes = musicLikes,
+                musicPlaylists = musicPlaylists,
+                musicPlaylistTracks = musicPlaylistTracks,
                 preferences = prefs
             )
 
@@ -270,6 +278,17 @@ class DataManagerRepositoryImpl @Inject constructor(
                     if (videos.isNotEmpty()) {
                         database.localPlaylistDao().insertLocalPlaylistVideosSync(videos)
                     }
+                }
+
+                if (parsedBackup.musicHistory != null || parsedBackup.musicLikes != null || parsedBackup.musicPlaylists != null) {
+                    database.musicDao().clearHistorySync()
+                    database.musicDao().clearLikesSync()
+                    database.musicDao().clearPlaylistTracksSync()
+                    database.musicDao().clearPlaylistsSync()
+                    database.musicDao().insertHistoryIgnoreSync(parsedBackup.musicHistory ?: emptyList())
+                    database.musicDao().insertLikesIgnoreSync(parsedBackup.musicLikes ?: emptyList())
+                    database.musicDao().insertPlaylistsIgnoreSync(parsedBackup.musicPlaylists ?: emptyList())
+                    database.musicDao().insertPlaylistTracksIgnoreSync(parsedBackup.musicPlaylistTracks ?: emptyList())
                 }
             }
 
@@ -377,6 +396,10 @@ data class PlayTubeBackup(
     @SerialName("blacklist") val blacklist: List<BlacklistEntity>? = emptyList(),
     @SerialName("localPlaylists") val localPlaylists: List<LocalPlaylistEntity>? = emptyList(),
     @SerialName("localPlaylistVideos") val localPlaylistVideos: List<LocalPlaylistVideoEntity>? = emptyList(),
+    @SerialName("musicHistory") val musicHistory: List<com.arslandaim.playtube.data.local.music.MusicHistoryEntity>? = null,
+    @SerialName("musicLikes") val musicLikes: List<com.arslandaim.playtube.data.local.music.MusicLikeEntity>? = null,
+    @SerialName("musicPlaylists") val musicPlaylists: List<com.arslandaim.playtube.data.local.music.MusicPlaylistEntity>? = null,
+    @SerialName("musicPlaylistTracks") val musicPlaylistTracks: List<com.arslandaim.playtube.data.local.music.MusicPlaylistTrackEntity>? = null,
     @SerialName("preferences") val preferences: PlayTubePreferences? = null
 )
 

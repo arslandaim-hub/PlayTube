@@ -191,6 +191,28 @@ object DatabaseModule {
             }
         }
 
+        val migration21To22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `music_history` (`videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `artistId` TEXT, `album` TEXT, `albumId` TEXT, `thumbnailUrl` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `playCount` INTEGER NOT NULL, `skipCount` INTEGER NOT NULL, `avgCompletionRatio` REAL NOT NULL, `moodTag` TEXT, `lastPlayedAt` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_music_history_lastPlayedAt` ON `music_history` (`lastPlayedAt`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `music_likes` (`videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `artistId` TEXT, `album` TEXT, `albumId` TEXT, `thumbnailUrl` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `isLiked` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_music_likes_isLiked_updatedAt` ON `music_likes` (`isLiked`, `updatedAt`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `music_artist_affinity` (`artistKey` TEXT NOT NULL, `artistId` TEXT, `artistName` TEXT NOT NULL, `thumbnailUrl` TEXT, `affinityScore` REAL NOT NULL, `playCount` INTEGER NOT NULL, `skipCount` INTEGER NOT NULL, `likeCount` INTEGER NOT NULL, `dominantMood` TEXT, `lastListenedAt` INTEGER NOT NULL, PRIMARY KEY(`artistKey`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_music_artist_affinity_affinityScore` ON `music_artist_affinity` (`affinityScore`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `music_co_play_graph` (`edgeKey` TEXT NOT NULL, `sourceVideoId` TEXT NOT NULL, `candidateVideoId` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `artistId` TEXT, `album` TEXT, `albumId` TEXT, `thumbnailUrl` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `weight` REAL NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`edgeKey`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_music_co_play_graph_candidateVideoId` ON `music_co_play_graph` (`candidateVideoId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_music_co_play_graph_updatedAt` ON `music_co_play_graph` (`updatedAt`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `music_playlists` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `description` TEXT, `thumbnailUrl` TEXT, `remoteBrowseId` TEXT, `isAlbum` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `music_playlist_tracks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `playlistId` INTEGER NOT NULL, `videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `artistId` TEXT, `album` TEXT, `albumId` TEXT, `thumbnailUrl` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `position` INTEGER NOT NULL, `addedAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_music_playlist_tracks_playlistId_videoId` ON `music_playlist_tracks` (`playlistId`, `videoId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_music_playlist_tracks_playlistId_position` ON `music_playlist_tracks` (`playlistId`, `position`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `music_downloads` (`videoId` TEXT NOT NULL, `title` TEXT NOT NULL, `artist` TEXT NOT NULL, `artistId` TEXT, `album` TEXT, `albumId` TEXT, `thumbnailUrl` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `filePath` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `bitrateKbps` INTEGER NOT NULL, `totalBytes` INTEGER NOT NULL, `downloadedBytes` INTEGER NOT NULL, `status` TEXT NOT NULL, `downloadedAt` INTEGER NOT NULL, PRIMARY KEY(`videoId`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_music_downloads_status_downloadedAt` ON `music_downloads` (`status`, `downloadedAt`)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `music_search_history` (`query` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, PRIMARY KEY(`query`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_music_search_history_timestamp` ON `music_search_history` (`timestamp`)")
+            }
+        }
+
         val legacyMigrations = (1..14).map { startVersion ->
             object : Migration(startVersion, 21) {
                 override fun migrate(db: SupportSQLiteDatabase) {
@@ -201,7 +223,7 @@ object DatabaseModule {
                 }
             } as Migration
         }
-        return (legacyMigrations + migration15To16 + migration16To17 + migration17To18 + migration18To19 + migration19To20 + migration20To21).toTypedArray()
+        return (legacyMigrations + migration15To16 + migration16To17 + migration17To18 + migration18To19 + migration19To20 + migration20To21 + migration21To22).toTypedArray()
     }
 
     @Provides
@@ -290,5 +312,10 @@ object DatabaseModule {
     @Provides
     fun provideChannelAffinityDao(database: PlayTubeDatabase): ChannelAffinityDao {
         return database.channelAffinityDao()
+    }
+
+    @Provides
+    fun provideMusicDao(database: PlayTubeDatabase): com.arslandaim.playtube.data.local.music.MusicDao {
+        return database.musicDao()
     }
 }

@@ -64,4 +64,10 @@ abstract class RepositoryModule {
     abstract fun bindShortsRepository(
         shortsRepositoryImpl: ShortsRepositoryImpl
     ): ShortsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindMusicRepository(
+        musicRepositoryImpl: MusicRepositoryImpl
+    ): MusicRepository
 }

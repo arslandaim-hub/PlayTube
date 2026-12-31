@@ -13,6 +13,7 @@ sealed interface Destination {
     val routeRoot: String get() = when (this) {
         is Home -> "Home"
         is Shorts -> "Shorts"
+        is Music -> "Music"
         is Subscriptions -> "Subscriptions"
         is Library -> "Library"
         is Search -> "Search"
@@ -33,6 +34,9 @@ sealed interface Destination {
         override val isTopLevel: Boolean get() = true
     }
     @Serializable data class Shorts(val initialVideoId: String? = null) : Destination {
+        override val isTopLevel: Boolean get() = true
+    }
+    @Serializable data object Music : Destination {
         override val isTopLevel: Boolean get() = true
     }
     @Serializable data object Subscriptions : Destination {
@@ -68,6 +72,7 @@ fun String?.toDestination(): Destination? {
     return when {
         route.contains("Home") -> Destination.Home
         route.contains("Shorts") -> Destination.Shorts()
+        route.contains("Music") -> Destination.Music
         route.contains("Subscriptions") -> Destination.Subscriptions
         route.contains("Library") -> Destination.Library
         route.contains("Search") -> {

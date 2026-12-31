@@ -8,6 +8,15 @@ package com.arslandaim.playtube.data.local
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import com.arslandaim.playtube.data.local.music.MusicArtistAffinityEntity
+import com.arslandaim.playtube.data.local.music.MusicCoPlayEntity
+import com.arslandaim.playtube.data.local.music.MusicDao
+import com.arslandaim.playtube.data.local.music.MusicDownloadEntity
+import com.arslandaim.playtube.data.local.music.MusicHistoryEntity
+import com.arslandaim.playtube.data.local.music.MusicLikeEntity
+import com.arslandaim.playtube.data.local.music.MusicPlaylistEntity
+import com.arslandaim.playtube.data.local.music.MusicPlaylistTrackEntity
+import com.arslandaim.playtube.data.local.music.MusicSearchHistoryEntity
 
 @Database(
     entities = [
@@ -28,9 +37,17 @@ import androidx.room.TypeConverters
         ChannelNotificationStateEntity::class,
         NotifiedVideoEntity::class,
         RelatedGraphEntity::class,
-        ChannelAffinityEntity::class
+        ChannelAffinityEntity::class,
+        MusicHistoryEntity::class,
+        MusicLikeEntity::class,
+        MusicArtistAffinityEntity::class,
+        MusicCoPlayEntity::class,
+        MusicPlaylistEntity::class,
+        MusicPlaylistTrackEntity::class,
+        MusicDownloadEntity::class,
+        MusicSearchHistoryEntity::class
     ],
-    version = 21
+    version = 22
 )
 @TypeConverters(Converters::class)
 abstract class PlayTubeDatabase : RoomDatabase() {
@@ -49,4 +66,5 @@ abstract class PlayTubeDatabase : RoomDatabase() {
     abstract fun notificationStateDao(): NotificationStateDao
     abstract fun relatedGraphDao(): RelatedGraphDao
     abstract fun channelAffinityDao(): ChannelAffinityDao
+    abstract fun musicDao(): MusicDao
 }

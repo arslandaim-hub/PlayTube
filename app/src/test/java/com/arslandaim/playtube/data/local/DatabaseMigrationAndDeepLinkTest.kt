@@ -31,7 +31,7 @@ class DatabaseMigrationAndDeepLinkTest {
     }
 
     @Test
-    fun `buildAllMigrations covers every schema version from 1 through 20 to 21`() {
+    fun `buildAllMigrations covers every schema version from 1 through 21 to 22`() {
         val migrations = DatabaseModule.buildAllMigrations()
         val legacyTargets = migrations.filter { it.startVersion in 1..14 }
         assertEquals(14, legacyTargets.size)
@@ -42,8 +42,41 @@ class DatabaseMigrationAndDeepLinkTest {
             .map { it.startVersion to it.endVersion }
             .toSet()
         assertEquals(
-            setOf(15 to 16, 16 to 17, 17 to 18, 18 to 19, 19 to 20, 20 to 21),
+            setOf(15 to 16, 16 to 17, 17 to 18, 18 to 19, 19 to 20, 20 to 21, 21 to 22),
             stepPairs
+        )
+    }
+
+    @Test
+    fun `migration 21 to 22 creates all isolated music tables without touching video tables`() {
+        val executedSql = mutableListOf<String>()
+        val db = mockk<SupportSQLiteDatabase>()
+        every { db.execSQL(any()) } answers {
+            executedSql.add(firstArg())
+        }
+
+        val v21To22 = DatabaseModule.buildAllMigrations().first { it.startVersion == 21 && it.endVersion == 22 }
+        v21To22.migrate(db)
+
+        val expectedTables = listOf(
+            "music_history",
+            "music_likes",
+            "music_artist_affinity",
+            "music_co_play_graph",
+            "music_playlists",
+            "music_playlist_tracks",
+            "music_downloads",
+            "music_search_history"
+        )
+        expectedTables.forEach { table ->
+            assertTrue(
+                "Expected migration 21->22 to create table $table",
+                executedSql.any { it.contains("CREATE TABLE IF NOT EXISTS `$table`") }
+            )
+        }
+        assertTrue(
+            "Migration 21->22 must never DROP or ALTER existing video tables",
+            executedSql.none { it.contains("DROP TABLE", ignoreCase = true) }
         )
     }
 

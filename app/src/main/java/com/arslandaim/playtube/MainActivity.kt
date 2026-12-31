@@ -33,9 +33,11 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.*
@@ -76,8 +78,14 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.arslandaim.playtube.data.repository.MusicDownloadManager
 import com.arslandaim.playtube.domain.model.VideoItem
+import com.arslandaim.playtube.domain.music.MediaAudioCoordinator
+import com.arslandaim.playtube.domain.repository.MusicRepository
+import com.arslandaim.playtube.services.MusicPlaybackService
 import com.arslandaim.playtube.services.PlaybackService
+import com.arslandaim.playtube.ui.screens.music.player.MusicPlaybackManager
+import com.arslandaim.playtube.ui.screens.music.player.MusicPlayerOverlay
 import com.arslandaim.playtube.ui.components.ActionTabsSkeleton
 import com.arslandaim.playtube.ui.components.GlassSurface
 import com.arslandaim.playtube.ui.components.main.ACTION_TAB_HOME_INDEX
@@ -161,6 +169,10 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var miniPlayerManager: MiniPlayerManager
     @Inject lateinit var shortsRepository: com.arslandaim.playtube.domain.repository.ShortsRepository
     @Inject lateinit var inlineFeedPlayerManager: com.arslandaim.playtube.ui.screens.home.InlineFeedPlayerManager
+    @Inject lateinit var musicPlaybackManager: MusicPlaybackManager
+    @Inject lateinit var musicDownloadManager: MusicDownloadManager
+    @Inject lateinit var musicRepository: MusicRepository
+    @Inject lateinit var mediaAudioCoordinator: MediaAudioCoordinator
     
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -324,10 +336,41 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // Pause main player audio cleanly when user enters the Shorts tab
+                // Pause main player and music audio cleanly when user enters the Shorts tab
                 LaunchedEffect(isShortsRoute) {
-                    if (isShortsRoute && playerViewModel.player.isPlaying) {
-                        playerViewModel.player.pause()
+                    if (isShortsRoute) {
+                        if (playerViewModel.player.isPlaying) {
+                            playerViewModel.player.pause()
+                        }
+                        mediaAudioCoordinator.onVideoPlaybackStarted()
+                    }
+                }
+
+                // Register video pauser with MediaAudioCoordinator so Music playback cleanly pauses Video/Inline without coupling
+                DisposableEffect(Unit) {
+                    val unregister = mediaAudioCoordinator.registerVideoPauser {
+                        if (playerViewModel.player.isPlaying) {
+                            playerViewModel.player.pause()
+                        }
+                        inlineFeedPlayerManager.stopInlinePlayback()
+                    }
+                    onDispose { unregister() }
+                }
+
+                val isMusicMiniPlayerVisible by musicPlaybackManager.isMiniPlayerVisible.collectAsStateWithLifecycle()
+                DisposableEffect(isMusicMiniPlayerVisible) {
+                    if (!isMusicMiniPlayerVisible) {
+                        onDispose { }
+                    } else {
+                        val musicToken = SessionToken(
+                            this@MainActivity,
+                            android.content.ComponentName(this@MainActivity, MusicPlaybackService::class.java)
+                        )
+                        val musicControllerFuture = MediaController.Builder(this@MainActivity, musicToken).buildAsync()
+                        musicControllerFuture.addListener({}, MoreExecutors.directExecutor())
+                        onDispose {
+                            MediaController.releaseFuture(musicControllerFuture)
+                        }
                     }
                 }
 
@@ -337,7 +380,10 @@ class MainActivity : AppCompatActivity() {
 
                 val showTopBarActual by remember(showBars, currentScreen) {
                     derivedStateOf {
-                        showBars && currentScreen !is Destination.Search && currentScreen !is Destination.Shorts
+                        showBars &&
+                            currentScreen !is Destination.Search &&
+                            currentScreen !is Destination.Shorts &&
+                            currentScreen !is Destination.Music
                     }
                 }
 
@@ -369,6 +415,9 @@ class MainActivity : AppCompatActivity() {
                 DisposableEffect(playerViewModel.player, isExpanded) {
                     val listener = object : androidx.media3.common.Player.Listener {
                         override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            if (isPlaying) {
+                                mediaAudioCoordinator.onVideoPlaybackStarted()
+                            }
                             if (isPlaying && isExpanded) {
                                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                             } else {
@@ -617,6 +666,31 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
 
+                val isVideoMiniPlayerActive = playerVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Minimized
+                MusicPlayerOverlay(
+                    playbackManager = musicPlaybackManager,
+                    downloadManager = musicDownloadManager,
+                    musicRepository = musicRepository,
+                    bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgress else 0.dp,
+                    isVideoPlayerExpanded = isExpanded,
+                    isVideoMiniPlayerActive = isVideoMiniPlayerActive,
+                    onWatchVideo = { videoId ->
+                        playerViewModel.loadVideo(
+                            VideoItem(
+                                id = videoId,
+                                title = "Loading...",
+                                thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                                uploaderName = "",
+                                uploaderUrl = null,
+                                viewCount = 0L,
+                                uploadDate = null,
+                                duration = 0L,
+                                isShort = false
+                            )
+                        )
+                    }
+                )
+
                 // Global Offline Notification (stays visible until reconnected or dismissed; hidden on Downloads & Player)
                 var offlineBannerDismissed by remember { mutableStateOf(false) }
                 LaunchedEffect(isOffline) {
@@ -802,6 +876,8 @@ class MainActivity : AppCompatActivity() {
             playerViewModel.player.clearMediaItems()
             miniPlayerManager.clear()
             stopService(Intent(this, PlaybackService::class.java))
+            musicPlaybackManager.stopAndDismiss()
+            stopService(Intent(this, MusicPlaybackService::class.java))
         }
     }
 
@@ -843,6 +919,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleDeepLink(intent: Intent, navController: NavHostController) {
+        if (intent.getBooleanExtra(MusicPlaybackService.EXTRA_OPEN_MUSIC_PLAYER, false)) {
+            musicPlaybackManager.expandPlayer()
+            intent.removeExtra(MusicPlaybackService.EXTRA_OPEN_MUSIC_PLAYER)
+        }
+
         if (intent.getBooleanExtra("OPEN_PLAYER", false)) {
             playerViewModel.expandFromMiniPlayer()
             intent.removeExtra("OPEN_PLAYER")
@@ -959,6 +1040,7 @@ fun PlayTubeBottomBar(
         listOf(
             BottomNavTab(Destination.Home, Icons.Rounded.Home, Icons.Outlined.Home, R.string.tab_home),
             BottomNavTab(Destination.Shorts(), null, null, R.string.shorts),
+            BottomNavTab(Destination.Music, Icons.Rounded.MusicNote, Icons.Outlined.MusicNote, R.string.nav_music),
             BottomNavTab(Destination.Search(""), Icons.Rounded.Search, Icons.Outlined.Search, R.string.search),
             BottomNavTab(Destination.Library, Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, R.string.library)
         )

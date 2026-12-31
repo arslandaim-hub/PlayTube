@@ -44,6 +44,9 @@ import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionFeedScreen
 import com.arslandaim.playtube.ui.screens.subscriptions.SubscriptionsFeedViewModel
 import com.arslandaim.playtube.ui.screens.shorts.ShortsScreen
 import com.arslandaim.playtube.ui.screens.shorts.ShortsViewModel
+import com.arslandaim.playtube.ui.screens.music.MusicScreen
+import com.arslandaim.playtube.ui.screens.music.MusicViewModel
+import com.arslandaim.playtube.domain.model.VideoItem
 
 import androidx.navigation.toRoute
 
@@ -198,6 +201,27 @@ fun NavGraph(
                     navController.navigate(Destination.Search()) {
                         launchSingleTop = true
                     }
+                }
+            )
+        }
+        composable<Destination.Music> {
+            val musicViewModel: MusicViewModel = hiltViewModel(activity)
+            MusicScreen(
+                viewModel = musicViewModel,
+                onWatchVideo = { videoId ->
+                    playerViewModel.loadVideo(
+                        VideoItem(
+                            id = videoId,
+                            title = "Loading...",
+                            thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                            uploaderName = "",
+                            uploaderUrl = null,
+                            viewCount = 0L,
+                            uploadDate = null,
+                            duration = 0L,
+                            isShort = false
+                        )
+                    )
                 }
             )
         }
