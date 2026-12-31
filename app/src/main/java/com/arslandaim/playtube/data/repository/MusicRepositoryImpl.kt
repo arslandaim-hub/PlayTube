@@ -36,6 +36,7 @@ import com.arslandaim.playtube.domain.repository.ResolvedMusicStream
 import com.arslandaim.playtube.domain.repository.VideoRepository
 import com.arslandaim.playtube.utils.PTLog
 import com.arslandaim.playtube.utils.VideoUtils
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -47,6 +48,7 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -59,6 +61,14 @@ class MusicRepositoryImpl @Inject constructor(
     private val preferencesManager: PreferencesManager
 ) : MusicRepository {
 
+    private data class CachedAudioStream(
+        val stream: ResolvedMusicStream,
+        val expiresAtMs: Long
+    )
+
+    private val streamCache = ConcurrentHashMap<String, CachedAudioStream>()
+    private val inFlightStreams = ConcurrentHashMap<String, CompletableDeferred<ResolvedMusicStream?>>()
+
     private suspend fun getCountryCode(): String {
         return runCatching { preferencesManager.contentCountry.first() }
             .getOrNull()
@@ -70,6 +80,12 @@ class MusicRepositoryImpl @Inject constructor(
         val country = getCountryCode()
         youTubeMusicClient.fetchHomeShelves(moodParams = moodParams, countryCode = country)
     }
+
+    override suspend fun fetchHomeFeed(moodParams: String?): YouTubeMusicClient.HomeFeedResponse =
+        withContext(Dispatchers.IO) {
+            val country = getCountryCode()
+            youTubeMusicClient.fetchHomeFeed(moodParams = moodParams, countryCode = country)
+        }
 
     override suspend fun fetchExploreShelves(): List<MusicShelf> = withContext(Dispatchers.IO) {
         val country = getCountryCode()
@@ -222,21 +238,97 @@ class MusicRepositoryImpl @Inject constructor(
             }
         }
 
-        // 2. Read-only stream extraction (does not mutate video playback state)
+        val cacheKey = "${videoId}:${quality.name}"
+        val now = System.currentTimeMillis()
+        if (forceRefresh) {
+            // Invalidate all quality entries for this videoId on forced refresh (e.g. expired URL)
+            streamCache.keys.removeIf { it.startsWith("$videoId:") }
+        } else {
+            val cached = streamCache[cacheKey]
+            if (cached != null && cached.expiresAtMs > now) {
+                return@withContext cached.stream
+            }
+            // Coalesce concurrent requests (e.g. user pressed Next while prefetch was already running)
+            val existing = inFlightStreams[cacheKey]
+            if (existing != null) {
+                return@withContext existing.await()
+            }
+        }
+
+        val deferred = CompletableDeferred<ResolvedMusicStream?>()
+        val previous = if (!forceRefresh) inFlightStreams.putIfAbsent(cacheKey, deferred) else null
+        if (previous != null) {
+            return@withContext previous.await()
+        }
+
+        try {
+            val resolved = resolveAudioStreamUncached(videoId, quality, forceRefresh)
+            if (resolved != null) {
+                pruneStreamCacheIfNeeded(now)
+                streamCache[cacheKey] = CachedAudioStream(
+                    stream = resolved,
+                    expiresAtMs = now + STREAM_CACHE_TTL_MS
+                )
+            }
+            deferred.complete(resolved)
+            resolved
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            throw t
+        } finally {
+            inFlightStreams.remove(cacheKey, deferred)
+        }
+    }
+
+    override suspend fun prefetchAudioStream(
+        videoId: String,
+        quality: MusicAudioQuality
+    ): ResolvedMusicStream? {
+        return runCatching {
+            resolveAudioStream(videoId = videoId, quality = quality, forceRefresh = false)
+        }.getOrNull()
+    }
+
+    override fun clearStreamCache() {
+        streamCache.clear()
+    }
+
+    private suspend fun resolveAudioStreamUncached(
+        videoId: String,
+        quality: MusicAudioQuality,
+        forceRefresh: Boolean
+    ): ResolvedMusicStream? {
+        // Fast path: lightweight InnerTube ANDROID_VR /player extraction (~200-350ms, audio-only)
+        val direct = runCatching { youTubeMusicClient.fetchDirectAudioStreams(videoId) }.getOrNull()
+        if (direct != null && direct.streams.isNotEmpty()) {
+            val chosen = selectAudioStream(direct.streams, quality)
+            if (chosen != null && chosen.url.isNotBlank()) {
+                return ResolvedMusicStream(
+                    uri = chosen.url,
+                    isLocalFile = false,
+                    mimeType = chosen.mimeType ?: "audio/mp4",
+                    bitrateKbps = kbps(chosen).takeIf { it > 0 } ?: 128,
+                    durationMs = direct.durationMs,
+                    userAgent = direct.userAgent
+                )
+            }
+        }
+
+        // Resilient fallback: full extractor stream bundle (read-only, does not mutate video playback state)
         val bundle = runCatching {
             videoRepository.getStreamBundle(videoId, forceRefresh = forceRefresh)
         }.onFailure { e ->
             PTLog.w(TAG, "Audio stream resolution failed for $videoId: ${e.message}")
-        }.getOrNull() ?: return@withContext null
+        }.getOrNull() ?: return null
 
         val chosen = selectAudioStream(bundle.audioStreams, quality)
         val url = chosen?.url
             ?: bundle.bestAudioStreamUrl
             ?: bundle.lowBitrateAudioStreamUrl
             ?: bundle.videoStreams.firstOrNull()?.url
-            ?: return@withContext null
+            ?: return null
 
-        ResolvedMusicStream(
+        return ResolvedMusicStream(
             uri = url,
             isLocalFile = false,
             mimeType = chosen?.mimeType ?: "audio/mp4",
@@ -244,6 +336,18 @@ class MusicRepositoryImpl @Inject constructor(
             durationMs = bundle.durationMs,
             userAgent = bundle.clientUserAgent
         )
+    }
+
+    private fun pruneStreamCacheIfNeeded(now: Long) {
+        if (streamCache.size < MAX_STREAM_CACHE_ENTRIES) return
+        streamCache.entries.removeIf { it.value.expiresAtMs <= now }
+        if (streamCache.size >= MAX_STREAM_CACHE_ENTRIES) {
+            val oldestKeys = streamCache.entries
+                .sortedBy { it.value.expiresAtMs }
+                .take(streamCache.size - MAX_STREAM_CACHE_ENTRIES / 2)
+                .map { it.key }
+            oldestKeys.forEach { streamCache.remove(it) }
+        }
     }
 
     private fun selectAudioStream(streams: List<StreamItem>, quality: MusicAudioQuality): StreamItem? {
@@ -276,6 +380,7 @@ class MusicRepositoryImpl @Inject constructor(
 
     override fun observeHistory(limit: Int): Flow<List<MusicHistoryEntity>> = musicDao.observeRecentHistory(limit)
     override suspend fun getRecentHistory(limit: Int): List<MusicHistoryEntity> = musicDao.getRecentHistory(limit)
+    override suspend fun getMostPlayedHistory(limit: Int): List<MusicHistoryEntity> = musicDao.getMostPlayedHistory(limit)
     override suspend fun getHistoryItem(videoId: String): MusicHistoryEntity? = musicDao.getHistoryItem(videoId)
     override suspend fun upsertHistory(entity: MusicHistoryEntity) = musicDao.upsertHistory(entity)
     override suspend fun deleteHistoryItem(videoId: String) = musicDao.deleteHistoryItem(videoId)
@@ -346,6 +451,11 @@ class MusicRepositoryImpl @Inject constructor(
 
     override suspend fun pruneOldCoPlayEdges(cutoffMs: Long) =
         musicDao.pruneOldCoPlayEdges(cutoffMs)
+
+    override suspend fun resetTasteProfile() {
+        musicDao.clearArtistAffinities()
+        musicDao.clearCoPlayEdges()
+    }
 
     // --- Local Playlists & Saved Collections ---
 
@@ -476,5 +586,7 @@ class MusicRepositoryImpl @Inject constructor(
 
     companion object {
         private const val TAG = "MusicRepository"
+        private const val STREAM_CACHE_TTL_MS = 25L * 60L * 1000L // 25 minutes
+        private const val MAX_STREAM_CACHE_ENTRIES = 80
     }
 }

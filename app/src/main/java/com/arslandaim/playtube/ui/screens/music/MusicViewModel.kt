@@ -8,12 +8,14 @@ package com.arslandaim.playtube.ui.screens.music
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.arslandaim.playtube.data.local.PreferencesManager
 import com.arslandaim.playtube.data.local.music.MusicDownloadEntity
 import com.arslandaim.playtube.data.local.music.MusicHistoryEntity
 import com.arslandaim.playtube.data.local.music.MusicLikeEntity
 import com.arslandaim.playtube.data.local.music.MusicPlaylistEntity
 import com.arslandaim.playtube.data.local.music.MusicSearchHistoryEntity
 import com.arslandaim.playtube.data.repository.MusicDownloadManager
+import com.arslandaim.playtube.domain.model.music.MusicAudioQuality
 import com.arslandaim.playtube.domain.model.music.MusicCollectionDetail
 import com.arslandaim.playtube.domain.model.music.MusicCollectionItem
 import com.arslandaim.playtube.domain.model.music.MusicCollectionType
@@ -50,15 +52,6 @@ enum class MusicSectionTab {
     LIBRARY
 }
 
-enum class MusicLibraryFilter {
-    ALL,
-    PLAYLISTS,
-    SONGS,
-    ALBUMS,
-    DOWNLOADS,
-    HISTORY
-}
-
 sealed interface MusicDetailSource {
     data class Remote(val item: MusicCollectionItem) : MusicDetailSource
     data class LocalPlaylist(val playlistId: Long) : MusicDetailSource
@@ -88,6 +81,7 @@ class MusicViewModel @Inject constructor(
     private val musicRepository: MusicRepository,
     private val recommendationEngine: MusicRecommendationEngine,
     private val downloadManager: MusicDownloadManager,
+    private val preferencesManager: PreferencesManager,
     val playbackManager: MusicPlaybackManager
 ) : ViewModel() {
 
@@ -148,12 +142,45 @@ class MusicViewModel @Inject constructor(
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // --- Library ---
-    private val _libraryFilter = MutableStateFlow(MusicLibraryFilter.ALL)
-    val libraryFilter: StateFlow<MusicLibraryFilter> = _libraryFilter.asStateFlow()
-
     val likedTracks: StateFlow<List<MusicLikeEntity>> =
         musicRepository.observeLikedTracks()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // --- Music Settings ---
+    private val _isSettingsOpen = MutableStateFlow(false)
+    val isSettingsOpen: StateFlow<Boolean> = _isSettingsOpen.asStateFlow()
+
+    val streamingQuality: StateFlow<MusicAudioQuality> = playbackManager.audioQuality
+
+    val downloadQuality: StateFlow<MusicAudioQuality> =
+        preferencesManager.musicDownloadQuality
+            .map { saved ->
+                MusicAudioQuality.entries.firstOrNull { it.name.equals(saved, ignoreCase = true) }
+                    ?: MusicAudioQuality.HIGH
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MusicAudioQuality.HIGH)
+
+    val wifiOnlyDownloads: StateFlow<Boolean> =
+        preferencesManager.isMusicWifiOnlyDownloads
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val autoplayEnabled: StateFlow<Boolean> = playbackManager.queueManager.isAutoplayEnabled
+
+    val skipSilenceEnabled: StateFlow<Boolean> = playbackManager.skipSilenceEnabled
+
+    val loudnessNormalizationEnabled: StateFlow<Boolean> = playbackManager.loudnessNormalizationEnabled
+
+    val musicHistoryPaused: StateFlow<Boolean> =
+        preferencesManager.isMusicHistoryPaused
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val amoledDynamicColorEnabled: StateFlow<Boolean> = playbackManager.amoledDynamicColorEnabled
+
+    private val _audioCacheSizeBytes = MutableStateFlow(0L)
+    val audioCacheSizeBytes: StateFlow<Long> = _audioCacheSizeBytes.asStateFlow()
+
+    private val _downloadedStorageBytes = MutableStateFlow(0L)
+    val downloadedStorageBytes: StateFlow<Long> = _downloadedStorageBytes.asStateFlow()
 
     val likedVideoIds: StateFlow<Set<String>> = likedTracks
         .map { list -> list.mapTo(HashSet(list.size)) { it.videoId } }
@@ -204,8 +231,87 @@ class MusicViewModel @Inject constructor(
         }
     }
 
-    fun selectLibraryFilter(filter: MusicLibraryFilter) {
-        _libraryFilter.value = filter
+    // --- Music Settings Actions ---
+
+    fun openSettings() {
+        _isSettingsOpen.value = true
+        refreshStorageStats()
+    }
+
+    fun closeSettings() {
+        _isSettingsOpen.value = false
+    }
+
+    fun refreshStorageStats() {
+        viewModelScope.launch {
+            _audioCacheSizeBytes.value = runCatching { playbackManager.getAudioCacheSizeBytes() }.getOrDefault(0L)
+            _downloadedStorageBytes.value = runCatching { downloadManager.getTotalDownloadedBytes() }.getOrDefault(0L)
+        }
+    }
+
+    fun setStreamingQuality(quality: MusicAudioQuality) {
+        playbackManager.setAudioQuality(quality)
+        emitMessage("Streaming quality set to ${quality.label}")
+    }
+
+    fun setDownloadQuality(quality: MusicAudioQuality) {
+        viewModelScope.launch {
+            preferencesManager.setMusicDownloadQuality(quality.name)
+            emitMessage("Download quality set to ${quality.label}")
+        }
+    }
+
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setMusicWifiOnlyDownloads(enabled)
+        }
+    }
+
+    fun setAutoplayEnabled(enabled: Boolean) {
+        playbackManager.setAutoplayEnabled(enabled)
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        playbackManager.setSkipSilenceEnabled(enabled)
+    }
+
+    fun setLoudnessNormalizationEnabled(enabled: Boolean) {
+        playbackManager.setLoudnessNormalizationEnabled(enabled)
+    }
+
+    fun setMusicHistoryPaused(paused: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setMusicHistoryPaused(paused)
+            emitMessage(if (paused) "Music listening history paused" else "Music listening history resumed")
+        }
+    }
+
+    fun setAmoledDynamicColorEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setMusicAmoledDynamicColorEnabled(enabled)
+        }
+    }
+
+    fun clearAudioCache() {
+        viewModelScope.launch {
+            val freed = runCatching { playbackManager.clearAudioCache() }.getOrDefault(0L)
+            refreshStorageStats()
+            val formatted = formatStorageSize(freed)
+            emitMessage(if (freed > 0L) "Cleared audio cache ($formatted freed)" else "Audio cache cleared")
+        }
+    }
+
+    fun resetTasteProfile() {
+        viewModelScope.launch {
+            musicRepository.resetTasteProfile()
+            recommendationEngine.invalidateCache()
+            loadHome(forceRefresh = true)
+            emitMessage("Music taste profile reset")
+        }
+    }
+
+    fun showFeedback(message: String) {
+        emitMessage(message)
     }
 
     fun selectMood(mood: MusicMoodChip?) {
@@ -347,6 +453,7 @@ class MusicViewModel @Inject constructor(
     fun clearSearchHistory() {
         viewModelScope.launch {
             musicRepository.clearSearchHistory()
+            emitMessage("Cleared music search history")
         }
     }
 
@@ -637,7 +744,7 @@ class MusicViewModel @Inject constructor(
 
     fun downloadTrack(track: MusicTrack) {
         viewModelScope.launch {
-            downloadManager.downloadTrack(track, playbackManager.audioQuality.value)
+            downloadManager.downloadTrack(track)
             emitMessage("Downloading ${track.title}")
         }
     }
@@ -645,7 +752,7 @@ class MusicViewModel @Inject constructor(
     fun downloadTracks(tracks: List<MusicTrack>) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
-            downloadManager.downloadTracks(tracks, playbackManager.audioQuality.value)
+            downloadManager.downloadTracks(tracks)
             emitMessage("Downloading ${tracks.size} songs")
         }
     }
@@ -742,5 +849,17 @@ class MusicViewModel @Inject constructor(
 
     companion object {
         private const val TAG = "MusicViewModel"
+
+        fun formatStorageSize(bytes: Long): String {
+            if (bytes <= 0L) return "0 MB"
+            val kb = bytes / 1024.0
+            val mb = kb / 1024.0
+            val gb = mb / 1024.0
+            return when {
+                gb >= 1.0 -> String.format(java.util.Locale.US, "%.2f GB", gb)
+                mb >= 1.0 -> String.format(java.util.Locale.US, "%.1f MB", mb)
+                else -> String.format(java.util.Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
+            }
+        }
     }
 }

@@ -245,4 +245,107 @@ class YouTubeMusicClientTest {
         assertEquals(listOf("daft punk", "daft punk instant crush"), suggestions)
         assertTrue(suggestions.size == 2)
     }
+
+    @Test
+    fun `parseDirectAudioStreams extracts audio adaptive formats and ignores video formats`() {
+        val payload = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "videoDetails": { "lengthSeconds": "214" },
+              "streamingData": {
+                "adaptiveFormats": [
+                  {
+                    "itag": 137,
+                    "url": "https://rr1---sn.googlevideo.com/videoplayback?itag=137&c=ANDROID_VR",
+                    "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+                    "bitrate": 2400000
+                  },
+                  {
+                    "itag": 140,
+                    "url": "https://rr1---sn.googlevideo.com/videoplayback?itag=140&c=ANDROID_VR",
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 129800,
+                    "contentLength": "3456789"
+                  },
+                  {
+                    "itag": 251,
+                    "url": "https://rr1---sn.googlevideo.com/videoplayback?itag=251&c=ANDROID_VR",
+                    "mimeType": "audio/webm; codecs=\"opus\"",
+                    "bitrate": 160000,
+                    "contentLength": "4123456"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val result = client.parseDirectAudioStreams(payload)
+        assertNotNull(result)
+        assertEquals(214_000L, result?.durationMs)
+        assertEquals(2, result?.streams?.size)
+        assertEquals(140, result?.streams?.get(0)?.itag)
+        assertEquals("M4A", result?.streams?.get(0)?.format)
+        assertEquals("mp4a.40.2", result?.streams?.get(0)?.codec)
+        assertEquals(251, result?.streams?.get(1)?.itag)
+        assertEquals("WEBMA", result?.streams?.get(1)?.format)
+        assertEquals("opus", result?.streams?.get(1)?.codec)
+    }
+
+    @Test
+    fun `parseHomeMoodChips extracts live FEmusic_home mood chips and ignores non-home chips`() {
+        val payload = """
+            {
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "header": {
+                            "chipCloudRenderer": {
+                              "chips": [
+                                {
+                                  "chipCloudChipRenderer": {
+                                    "text": { "runs": [{ "text": "Workout" }] },
+                                    "navigationEndpoint": {
+                                      "browseEndpoint": { "browseId": "FEmusic_home", "params": "liveWorkoutParam123" }
+                                    }
+                                  }
+                                },
+                                {
+                                  "chipCloudChipRenderer": {
+                                    "text": { "runs": [{ "text": "Focus" }] },
+                                    "navigationEndpoint": {
+                                      "browseEndpoint": { "browseId": "FEmusic_home", "params": "liveFocusParam456" }
+                                    }
+                                  }
+                                },
+                                {
+                                  "chipCloudChipRenderer": {
+                                    "text": { "runs": [{ "text": "Explore Other" }] },
+                                    "navigationEndpoint": {
+                                      "browseEndpoint": { "browseId": "FEmusic_explore", "params": "ignoredParam" }
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val chips = client.parseHomeMoodChips(payload)
+        assertEquals(2, chips.size)
+        assertEquals("workout", chips[0].id)
+        assertEquals("Workout", chips[0].label)
+        assertEquals("liveWorkoutParam123", chips[0].params)
+        assertEquals("focus", chips[1].id)
+        assertEquals("liveFocusParam456", chips[1].params)
+    }
 }

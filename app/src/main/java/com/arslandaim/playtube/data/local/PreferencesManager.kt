@@ -82,6 +82,24 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
     open val playbackPitch: Flow<Float> = safeData.map { it[PLAYBACK_PITCH] ?: 1.0f }
     open val repeatMode: Flow<String> = safeData.map { it[REPEAT_MODE] ?: "OFF" }
 
+    // --- PlayTube Music Preferences (isolated from video playback settings) ---
+    open val musicStreamingQuality: Flow<String> =
+        safeData.map { it[MUSIC_STREAMING_QUALITY] ?: "HIGH" }.distinctUntilChanged()
+    open val musicDownloadQuality: Flow<String> =
+        safeData.map { it[MUSIC_DOWNLOAD_QUALITY] ?: "HIGH" }.distinctUntilChanged()
+    open val isMusicWifiOnlyDownloads: Flow<Boolean> =
+        safeData.map { it[MUSIC_WIFI_ONLY_DOWNLOADS] ?: false }.distinctUntilChanged()
+    open val isMusicAutoplayEnabled: Flow<Boolean> =
+        safeData.map { it[MUSIC_AUTOPLAY_ENABLED] ?: true }.distinctUntilChanged()
+    open val isMusicSkipSilenceEnabled: Flow<Boolean> =
+        safeData.map { it[MUSIC_SKIP_SILENCE] ?: false }.distinctUntilChanged()
+    open val isMusicLoudnessNormalizationEnabled: Flow<Boolean> =
+        safeData.map { it[MUSIC_LOUDNESS_NORMALIZATION] ?: false }.distinctUntilChanged()
+    open val isMusicHistoryPaused: Flow<Boolean> =
+        safeData.map { it[MUSIC_HISTORY_PAUSED] ?: false }.distinctUntilChanged()
+    open val isMusicAmoledDynamicColorEnabled: Flow<Boolean> =
+        safeData.map { it[MUSIC_AMOLED_DYNAMIC_COLOR] ?: true }.distinctUntilChanged()
+
     suspend fun setHistoryEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[HISTORY_ENABLED] = enabled
@@ -310,6 +328,54 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         }
     }
 
+    suspend fun setMusicStreamingQuality(quality: String) {
+        dataStore.edit { preferences ->
+            preferences[MUSIC_STREAMING_QUALITY] = quality
+        }
+    }
+
+    suspend fun setMusicDownloadQuality(quality: String) {
+        dataStore.edit { preferences ->
+            preferences[MUSIC_DOWNLOAD_QUALITY] = quality
+        }
+    }
+
+    suspend fun setMusicWifiOnlyDownloads(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[MUSIC_WIFI_ONLY_DOWNLOADS] = enabled
+        }
+    }
+
+    suspend fun setMusicAutoplayEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[MUSIC_AUTOPLAY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setMusicSkipSilenceEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[MUSIC_SKIP_SILENCE] = enabled
+        }
+    }
+
+    suspend fun setMusicLoudnessNormalizationEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[MUSIC_LOUDNESS_NORMALIZATION] = enabled
+        }
+    }
+
+    suspend fun setMusicHistoryPaused(paused: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[MUSIC_HISTORY_PAUSED] = paused
+        }
+    }
+
+    suspend fun setMusicAmoledDynamicColorEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[MUSIC_AMOLED_DYNAMIC_COLOR] = enabled
+        }
+    }
+
     companion object {
         val HISTORY_ENABLED = booleanPreferencesKey("history_enabled")
         val SEARCH_HISTORY_PAUSED = booleanPreferencesKey("search_history_paused")
@@ -353,6 +419,15 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val PLAYBACK_PITCH = floatPreferencesKey("playback_pitch")
         val REPEAT_MODE = stringPreferencesKey("repeat_mode")
+
+        val MUSIC_STREAMING_QUALITY = stringPreferencesKey("music_streaming_quality")
+        val MUSIC_DOWNLOAD_QUALITY = stringPreferencesKey("music_download_quality")
+        val MUSIC_WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("music_wifi_only_downloads")
+        val MUSIC_AUTOPLAY_ENABLED = booleanPreferencesKey("music_autoplay_enabled")
+        val MUSIC_SKIP_SILENCE = booleanPreferencesKey("music_skip_silence")
+        val MUSIC_LOUDNESS_NORMALIZATION = booleanPreferencesKey("music_loudness_normalization")
+        val MUSIC_HISTORY_PAUSED = booleanPreferencesKey("music_history_paused")
+        val MUSIC_AMOLED_DYNAMIC_COLOR = booleanPreferencesKey("music_amoled_dynamic_color")
 
         const val FALLBACK_CONTENT_COUNTRY = "US"
 

@@ -37,6 +37,11 @@ data class ResolvedMusicStream(
 interface MusicRepository {
     // --- Remote YouTube Music ---
     suspend fun fetchHomeShelves(moodParams: String? = null): List<MusicShelf>
+    suspend fun fetchHomeFeed(moodParams: String? = null): com.arslandaim.playtube.data.network.music.YouTubeMusicClient.HomeFeedResponse =
+        com.arslandaim.playtube.data.network.music.YouTubeMusicClient.HomeFeedResponse(
+            shelves = fetchHomeShelves(moodParams),
+            moodChips = emptyList()
+        )
     suspend fun fetchExploreShelves(): List<MusicShelf>
     suspend fun searchMusic(query: String, filter: MusicSearchFilter = MusicSearchFilter.ALL): MusicSearchResult
     suspend fun fetchSearchSuggestions(query: String): List<String>
@@ -55,9 +60,17 @@ interface MusicRepository {
         forceRefresh: Boolean = false
     ): ResolvedMusicStream?
 
+    suspend fun prefetchAudioStream(
+        videoId: String,
+        quality: MusicAudioQuality = MusicAudioQuality.HIGH
+    ): ResolvedMusicStream? = resolveAudioStream(videoId, quality, forceRefresh = false)
+
+    fun clearStreamCache() {}
+
     // --- Local Music History & Behavioral Graph ---
     fun observeHistory(limit: Int = 100): Flow<List<MusicHistoryEntity>>
     suspend fun getRecentHistory(limit: Int = 100): List<MusicHistoryEntity>
+    suspend fun getMostPlayedHistory(limit: Int = 50): List<MusicHistoryEntity> = getRecentHistory(limit)
     suspend fun getHistoryItem(videoId: String): MusicHistoryEntity?
     suspend fun upsertHistory(entity: MusicHistoryEntity)
     suspend fun deleteHistoryItem(videoId: String)
@@ -78,6 +91,7 @@ interface MusicRepository {
     suspend fun getCoPlayEdgesForSource(sourceVideoId: String, limit: Int = 30): List<MusicCoPlayEntity>
     suspend fun upsertCoPlayEdges(edges: List<MusicCoPlayEntity>)
     suspend fun pruneOldCoPlayEdges(cutoffMs: Long)
+    suspend fun resetTasteProfile() {}
 
     // --- Local Music Playlists & Saved Collections ---
     fun observePlaylists(): Flow<List<MusicPlaylistEntity>>

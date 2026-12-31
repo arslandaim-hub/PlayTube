@@ -274,13 +274,14 @@ class MainActivity : AppCompatActivity() {
             val isMainRoute = currentScreen?.isTopLevel == true
             val isOnboarding = currentScreen is Destination.Onboarding
             val isShortsRoute = currentScreen is Destination.Shorts
+            val isMusicPlayerExpanded by musicPlaybackManager.isPlayerExpanded.collectAsStateWithLifecycle()
 
             PlayTubeTheme(
                 darkTheme = darkTheme,
                 isDynamicColorEnabled = mainViewModel.isDynamicColorEnabled.collectAsStateWithLifecycle().value,
                 appThemeColor = mainViewModel.appThemeColor.collectAsStateWithLifecycle().value,
                 isOledTheme = isOled,
-                useLightStatusBarIcons = darkTheme || isOled || isShortsRoute,
+                useLightStatusBarIcons = darkTheme || isOled || (isShortsRoute && !isMusicPlayerExpanded),
                 useLightNavigationBarIcons = darkTheme || isOled
             ) {
                 CompositionLocalProvider(
@@ -351,6 +352,9 @@ class MainActivity : AppCompatActivity() {
                     val unregister = mediaAudioCoordinator.registerVideoPauser {
                         if (playerViewModel.player.isPlaying) {
                             playerViewModel.player.pause()
+                        }
+                        if (miniPlayerManager.visibilityState.value == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Minimized) {
+                            miniPlayerManager.close { playerViewModel.stopPlayback() }
                         }
                         inlineFeedPlayerManager.stopInlinePlayback()
                     }
@@ -666,15 +670,34 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
 
-                val isVideoMiniPlayerActive = playerVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Minimized
+                val isVideoPlayerActive = playerVisibility != com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Hidden
+
+                // Video/Audio Handoff Sync:
+                // 1. Whenever the video player is active (Expanded OR Minimized), suspend audio UI so
+                //    the Music mini-bar disappears completely with zero overlap.
+                // 2. When the user closes the video player and enters (or is in) the Music section,
+                //    cleanly restore the Music mini-bar there.
+                LaunchedEffect(playerVisibility) {
+                    if (playerVisibility != com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Hidden) {
+                        musicPlaybackManager.suspendForVideoMode()
+                    }
+                }
+                LaunchedEffect(currentScreen, playerVisibility) {
+                    if (currentScreen is Destination.Music &&
+                        playerVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Hidden
+                    ) {
+                        musicPlaybackManager.restoreFromVideoMode()
+                    }
+                }
+
                 MusicPlayerOverlay(
                     playbackManager = musicPlaybackManager,
                     downloadManager = musicDownloadManager,
                     musicRepository = musicRepository,
                     bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgress else 0.dp,
-                    isVideoPlayerExpanded = isExpanded,
-                    isVideoMiniPlayerActive = isVideoMiniPlayerActive,
+                    isVideoPlayerActive = isVideoPlayerActive,
                     onWatchVideo = { videoId ->
+                        musicPlaybackManager.suspendForVideoMode()
                         playerViewModel.loadVideo(
                             VideoItem(
                                 id = videoId,

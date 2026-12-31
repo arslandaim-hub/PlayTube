@@ -6,10 +6,12 @@
 package com.arslandaim.playtube.data.network.music
 
 import com.arslandaim.playtube.di.ExtractorHttpClient
+import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.model.music.MusicCollectionDetail
 import com.arslandaim.playtube.domain.model.music.MusicCollectionItem
 import com.arslandaim.playtube.domain.model.music.MusicCollectionType
 import com.arslandaim.playtube.domain.model.music.MusicLyrics
+import com.arslandaim.playtube.domain.model.music.MusicMoodChip
 import com.arslandaim.playtube.domain.model.music.MusicNextResult
 import com.arslandaim.playtube.domain.model.music.MusicSearchFilter
 import com.arslandaim.playtube.domain.model.music.MusicSearchResult
@@ -49,9 +51,148 @@ class YouTubeMusicClient @Inject constructor(
         isLenient = true
     }
 
+    data class DirectAudioResult(
+        val streams: List<StreamItem>,
+        val durationMs: Long,
+        val userAgent: String
+    )
+
+    data class HomeFeedResponse(
+        val shelves: List<MusicShelf>,
+        val moodChips: List<MusicMoodChip>
+    )
+
     fun fetchHomeShelves(moodParams: String? = null, countryCode: String = defaultCountry()): List<MusicShelf> {
         val body = post("browse", buildBrowsePayload("FEmusic_home", moodParams, countryCode)) ?: return emptyList()
         return parseBrowseShelves(body)
+    }
+
+    fun fetchHomeFeed(moodParams: String? = null, countryCode: String = defaultCountry()): HomeFeedResponse {
+        val body = post("browse", buildBrowsePayload("FEmusic_home", moodParams, countryCode))
+            ?: return HomeFeedResponse(emptyList(), emptyList())
+        return HomeFeedResponse(
+            shelves = parseBrowseShelves(body),
+            moodChips = parseHomeMoodChips(body)
+        )
+    }
+
+    /**
+     * Lightweight audio-only stream resolution via InnerTube `/player` (ANDROID_VR client).
+     * Resolves direct adaptive audio URLs in ~200-350ms without scraping full video pages,
+     * subtitles, comments, or related videos. Returns null when unavailable so callers can
+     * transparently fall back to full extractor resolution.
+     */
+    fun fetchDirectAudioStreams(videoId: String, countryCode: String = defaultCountry()): DirectAudioResult? {
+        if (videoId.isBlank()) return null
+        val lang = Locale.getDefault().language.ifBlank { "en" }
+        val payload = buildJsonObject {
+            put("videoId", videoId)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", VR_CLIENT_NAME)
+                    put("clientVersion", VR_CLIENT_VERSION)
+                    put("deviceMake", "Oculus")
+                    put("deviceModel", "Quest 3")
+                    put("osName", "Android")
+                    put("osVersion", "12L")
+                    put("androidSdkVersion", 32)
+                    put("hl", lang)
+                    put("gl", countryCode.uppercase(Locale.ROOT).ifBlank { "US" })
+                }
+            }
+        }.toString()
+
+        val request = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .header("User-Agent", VR_USER_AGENT)
+            .header("X-YouTube-Client-Name", VR_CLIENT_NAME_ID)
+            .header("X-YouTube-Client-Version", VR_CLIENT_VERSION)
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val body = runCatching {
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                response.body.string()
+            }
+        }.onFailure { e ->
+            PTLog.w(TAG, "Direct audio /player failed for $videoId: ${e.message}")
+        }.getOrNull() ?: return null
+
+        return parseDirectAudioStreams(body)
+    }
+
+    internal fun parseDirectAudioStreams(jsonBody: String): DirectAudioResult? {
+        val root = parseRootObject(jsonBody) ?: return null
+        val status = root.obj("playabilityStatus")?.str("status")
+        if (!status.equals("OK", ignoreCase = true)) return null
+
+        val durationSec = root.obj("videoDetails")?.str("lengthSeconds")?.toLongOrNull() ?: 0L
+        val adaptiveFormats = root.obj("streamingData")?.get("adaptiveFormats") as? JsonArray ?: return null
+
+        val audioStreams = mutableListOf<StreamItem>()
+        for (entry in adaptiveFormats) {
+            val fmt = entry as? JsonObject ?: continue
+            val url = fmt.str("url")?.takeIf { it.isNotBlank() } ?: continue
+            val mimeType = fmt.str("mimeType").orEmpty()
+            if (!mimeType.startsWith("audio/", ignoreCase = true)) continue
+            val bitrate = fmt.str("bitrate")?.toIntOrNull()
+                ?: fmt.str("averageBitrate")?.toIntOrNull()
+                ?: 128_000
+            val format = if (mimeType.contains("webm", ignoreCase = true)) "WEBMA" else "M4A"
+            val kbps = if (bitrate > 1000) bitrate / 1000 else bitrate
+            val itag = fmt.str("itag")?.toIntOrNull() ?: -1
+            val contentLength = fmt.str("contentLength")?.toLongOrNull() ?: -1L
+            audioStreams.add(
+                StreamItem(
+                    url = url,
+                    quality = "${kbps}kbps",
+                    format = format,
+                    size = contentLength,
+                    isAdaptive = true,
+                    clientUserAgent = VR_USER_AGENT,
+                    bitrate = bitrate,
+                    codec = mimeType.substringAfter("codecs=\"", "").substringBefore("\"").ifBlank { null },
+                    mimeType = mimeType.substringBefore(';'),
+                    itag = itag
+                )
+            )
+        }
+        if (audioStreams.isEmpty()) return null
+        return DirectAudioResult(
+            streams = audioStreams,
+            durationMs = durationSec * 1000L,
+            userAgent = VR_USER_AGENT
+        )
+    }
+
+    internal fun parseHomeMoodChips(jsonBody: String): List<MusicMoodChip> {
+        val root = parseRootObject(jsonBody) ?: return emptyList()
+        val chips = mutableListOf<MusicMoodChip>()
+        val seen = HashSet<String>()
+        val renderers = collectAllObjects(root, setOf("chipCloudChipRenderer"))
+        for (chip in renderers) {
+            val label = extractRunsText(chip.obj("text"))?.trim()?.takeIf { it.isNotBlank() } ?: continue
+            val endpoint = chip.obj("navigationEndpoint")?.obj("browseEndpoint") ?: continue
+            val browseId = endpoint.str("browseId")
+            val params = endpoint.str("params")?.takeIf { it.isNotBlank() } ?: continue
+            if (browseId != null && !browseId.equals("FEmusic_home", ignoreCase = true)) continue
+            val key = label.lowercase(Locale.ROOT)
+            if (seen.add(key)) {
+                chips.add(
+                    MusicMoodChip(
+                        id = key.replace(Regex("[^a-z0-9]+"), "_").trim('_'),
+                        label = label,
+                        params = params,
+                        query = "$label music songs"
+                    )
+                )
+            }
+        }
+        return chips
     }
 
     fun fetchExploreShelves(countryCode: String = defaultCountry()): List<MusicShelf> {
@@ -826,6 +967,10 @@ class YouTubeMusicClient @Inject constructor(
         private const val CLIENT_NAME = "WEB_REMIX"
         private const val CLIENT_NAME_ID = "67"
         private const val CLIENT_VERSION = "1.20260301.01.00"
+        private const val VR_CLIENT_NAME = "ANDROID_VR"
+        private const val VR_CLIENT_NAME_ID = "28"
+        private const val VR_CLIENT_VERSION = "1.60.19"
+        private const val VR_USER_AGENT = Constants.ANDROID_VR_USER_AGENT
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val DURATION_REGEX = Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$")
     }

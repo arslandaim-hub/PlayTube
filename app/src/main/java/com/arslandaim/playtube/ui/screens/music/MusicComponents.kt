@@ -89,6 +89,8 @@ import com.arslandaim.playtube.domain.model.music.MusicShelfLayout
 import com.arslandaim.playtube.domain.model.music.MusicTrack
 import java.util.Locale
 
+// Legacy fallback accent; prefer MaterialTheme.colorScheme.primary across UI composables.
+@Suppress("unused")
 internal val MusicAccentRed = Color(0xFFFF0033)
 
 internal fun formatMusicDuration(durationMs: Long): String {
@@ -312,7 +314,7 @@ internal fun MusicCompactTrackRow(
             Text(
                 text = leadingIndex.toString(),
                 style = MaterialTheme.typography.labelLarge,
-                color = if (isPlayingThis) MusicAccentRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isPlayingThis) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (isPlayingThis) FontWeight.Bold else FontWeight.Medium,
                 modifier = Modifier.width(28.dp)
             )
@@ -349,7 +351,7 @@ internal fun MusicCompactTrackRow(
                 text = track.title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isPlayingThis) MusicAccentRed else MaterialTheme.colorScheme.onBackground,
+                color = if (isPlayingThis) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -468,7 +470,7 @@ internal fun MusicSquareTrackTile(
                     text = track.title,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isPlayingThis) MusicAccentRed else MaterialTheme.colorScheme.onBackground,
+                    color = if (isPlayingThis) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -654,7 +656,7 @@ internal fun MusicTrackOptionsSheet(
                 } else {
                     stringResource(R.string.music_add_to_liked)
                 },
-                tint = if (isLiked) MusicAccentRed else MaterialTheme.colorScheme.onSurface,
+                tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 onClick = {
                     onDismiss()
                     onToggleLike()

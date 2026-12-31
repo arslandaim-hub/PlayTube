@@ -54,13 +54,23 @@ class MusicDownloadManager @Inject constructor(
 
     suspend fun downloadTrack(
         track: MusicTrack,
-        quality: MusicAudioQuality = MusicAudioQuality.HIGH
+        quality: MusicAudioQuality? = null
     ) {
         if (track.videoId.isBlank()) return
         val existing = musicRepository.getDownload(track.videoId)
         if (existing?.status == MusicDownloadStatus.COMPLETED && File(existing.filePath).exists()) {
             return
         }
+
+        val resolvedQuality = quality ?: runCatching {
+            val saved = preferencesManager.musicDownloadQuality.first()
+            MusicAudioQuality.entries.firstOrNull { it.name.equals(saved, ignoreCase = true) }
+                ?: MusicAudioQuality.HIGH
+        }.getOrDefault(MusicAudioQuality.HIGH)
+
+        val wifiOnly = runCatching {
+            preferencesManager.isMusicWifiOnlyDownloads.first()
+        }.getOrDefault(false)
 
         musicRepository.upsertDownload(
             MusicDownloadEntity(
@@ -81,7 +91,7 @@ class MusicDownloadManager @Inject constructor(
         val request = OneTimeWorkRequestBuilder<MusicDownloadWorker>()
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                     .build()
             )
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
@@ -95,7 +105,7 @@ class MusicDownloadManager @Inject constructor(
                     MusicDownloadWorker.KEY_ALBUM_ID to track.albumId,
                     MusicDownloadWorker.KEY_THUMBNAIL_URL to track.thumbnailUrl,
                     MusicDownloadWorker.KEY_DURATION_MS to track.durationMs,
-                    MusicDownloadWorker.KEY_QUALITY to quality.name
+                    MusicDownloadWorker.KEY_QUALITY to resolvedQuality.name
                 )
             )
             .addTag("playtube_music_download")
@@ -109,17 +119,28 @@ class MusicDownloadManager @Inject constructor(
         WorkManager.getInstance(context)
             .enqueueUniqueWork(workName(track.videoId), policy, request)
 
-        val isIncognito = runCatching { !preferencesManager.isHistoryEnabled.first() }.getOrDefault(false)
+        val isIncognito = runCatching {
+            !preferencesManager.isHistoryEnabled.first() || preferencesManager.isMusicHistoryPaused.first()
+        }.getOrDefault(false)
         recommendationEngine.recordSaveOrDownloadSignal(track, isIncognito = isIncognito)
     }
 
     suspend fun downloadTracks(
         tracks: List<MusicTrack>,
-        quality: MusicAudioQuality = MusicAudioQuality.HIGH
+        quality: MusicAudioQuality? = null
     ) {
         tracks.distinctBy { it.videoId }.forEach { track ->
             downloadTrack(track, quality)
         }
+    }
+
+    suspend fun getTotalDownloadedBytes(): Long = withContext(Dispatchers.IO) {
+        val dir = MusicDownloadWorker.musicDownloadsDir(context)
+        if (!dir.exists()) return@withContext 0L
+        dir.listFiles()
+            ?.filter { it.isFile && !it.name.endsWith(".part") }
+            ?.sumOf { it.length() }
+            ?: 0L
     }
 
     suspend fun cancelOrDeleteDownload(videoId: String) {

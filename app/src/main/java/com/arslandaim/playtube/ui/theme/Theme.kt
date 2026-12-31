@@ -16,7 +16,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -35,6 +37,11 @@ fun PlayTubeTheme(
     content: @Composable () -> Unit
 ) {
     val palette = getThemePalette(appThemeColor)
+    val context = LocalContext.current
+    val isAmoledDisplay = remember(context) {
+        DisplayCapabilityUtils.isAmoledDisplay(context)
+    }
+    val effectiveDarkTheme = darkTheme || isOledTheme
 
     val darkColors = darkColorScheme(
         primary = palette.primary,
@@ -122,8 +129,7 @@ fun PlayTubeTheme(
 
     val colorScheme = when {
         isDynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme || isOledTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (effectiveDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         isOledTheme -> oledColors
         darkTheme -> darkColors
@@ -144,12 +150,17 @@ fun PlayTubeTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        shapes = Shapes,
-        content = content
-    )
+    CompositionLocalProvider(
+        LocalIsAmoledDisplay provides isAmoledDisplay,
+        LocalIsDarkTheme provides effectiveDarkTheme
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            shapes = Shapes,
+            content = content
+        )
+    }
 }
 
 @Composable

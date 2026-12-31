@@ -66,7 +66,9 @@ data class MusicMoodChip(
     val id: String,
     val label: String,
     val params: String? = null,
-    val query: String
+    val query: String,
+    val playlistsQuery: String = "$label music playlist",
+    val subtitle: String = ""
 )
 
 @Immutable
@@ -131,15 +133,85 @@ enum class MusicLikeStatus {
 
 object MusicMoodPresets {
     val defaultMoods: List<MusicMoodChip> = listOf(
-        MusicMoodChip("energize", "Energize", "ggMPOg1uX1JOQWZFeDByc2Jm", "energetic upbeat pop electronic music"),
-        MusicMoodChip("relax", "Relax", "ggMPOg1uX2lRZUZiMnNrQnJW", "relaxing chill acoustic lofi music"),
-        MusicMoodChip("workout", "Workout", "ggMPOg1uX09LWkhnTjRGRUJh", "workout gym hip hop electronic hype music"),
-        MusicMoodChip("focus", "Focus", "ggMPOg1uX0NvNGNhWThMYWRh", "deep focus instrumental ambient study music"),
-        MusicMoodChip("feel_good", "Feel good", "ggMPOg1uXzZQbDB5eThLRTQ3", "feel good happy upbeat hits music"),
-        MusicMoodChip("commute", "Commute", "ggMPOg1uX044Z2o5WERLckpU", "driving commute indie pop hits music"),
-        MusicMoodChip("party", "Party", "ggMPOg1uX0V6S29uT0h1", "party dance club remix music"),
-        MusicMoodChip("romance", "Romance", "ggMPOg1uX054d1h0Z2h2", "romantic love ballads r&b music"),
-        MusicMoodChip("sad", "Sad", "ggMPOg1uX1N6a1l5", "sad emotional indie acoustic songs"),
-        MusicMoodChip("sleep", "Sleep", "ggMPOg1uX1M4a1l5", "sleep calm piano rain ambient music")
+        MusicMoodChip(
+            id = "workout",
+            label = "Workout",
+            params = null,
+            query = "best workout gym training hype songs",
+            playlistsQuery = "workout gym motivation music playlist",
+            subtitle = "HIGH-ENERGY GYM & TRAINING"
+        ),
+        MusicMoodChip(
+            id = "energize",
+            label = "Energize",
+            params = null,
+            query = "energetic upbeat high energy pop electronic songs",
+            playlistsQuery = "energy boost upbeat hits playlist",
+            subtitle = "UPBEAT ENERGY BOOST"
+        ),
+        MusicMoodChip(
+            id = "relax",
+            label = "Relax",
+            params = null,
+            query = "relaxing chill acoustic lofi calm songs",
+            playlistsQuery = "chill relax unwind music playlist",
+            subtitle = "CHILL & UNWIND"
+        ),
+        MusicMoodChip(
+            id = "focus",
+            label = "Focus",
+            params = null,
+            query = "deep focus study instrumental lofi beats",
+            playlistsQuery = "deep focus study instrumental playlist",
+            subtitle = "DEEP FOCUS & STUDY"
+        ),
+        MusicMoodChip(
+            id = "feel_good",
+            label = "Feel good",
+            params = null,
+            query = "feel good happy upbeat pop hits songs",
+            playlistsQuery = "feel good happy mood playlist",
+            subtitle = "GOOD VIBES ONLY"
+        ),
+        MusicMoodChip(
+            id = "commute",
+            label = "Commute",
+            params = null,
+            query = "road trip driving indie pop hits songs",
+            playlistsQuery = "driving commute road trip music playlist",
+            subtitle = "MADE FOR THE DRIVE"
+        ),
+        MusicMoodChip(
+            id = "party",
+            label = "Party",
+            params = null,
+            query = "party dance club edm remix hits songs",
+            playlistsQuery = "party dance club hits playlist",
+            subtitle = "DANCE & CLUB HITS"
+        ),
+        MusicMoodChip(
+            id = "romance",
+            label = "Romance",
+            params = null,
+            query = "romantic love songs r&b slow ballads",
+            playlistsQuery = "romantic love songs r&b playlist",
+            subtitle = "LOVE SONGS & BALLADS"
+        ),
+        MusicMoodChip(
+            id = "sad",
+            label = "Sad",
+            params = null,
+            query = "sad emotional heartbreak acoustic indie songs",
+            playlistsQuery = "sad emotional songs playlist",
+            subtitle = "EMOTIONAL & HEARTFELT"
+        ),
+        MusicMoodChip(
+            id = "sleep",
+            label = "Sleep",
+            params = null,
+            query = "sleep calm peaceful piano ambient music",
+            playlistsQuery = "deep sleep relaxing ambient piano playlist",
+            subtitle = "CALM & RESTFUL SLEEP"
+        )
     )
 }

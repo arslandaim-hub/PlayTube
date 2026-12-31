@@ -15,16 +15,19 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -57,6 +60,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.TrendingUp
@@ -65,11 +69,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -102,6 +108,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.arslandaim.playtube.MainActivity
 import com.arslandaim.playtube.R
 import com.arslandaim.playtube.data.local.music.MusicDownloadEntity
 import com.arslandaim.playtube.data.local.music.MusicDownloadStatus
@@ -116,6 +123,9 @@ import com.arslandaim.playtube.domain.model.music.MusicSearchFilter
 import com.arslandaim.playtube.domain.model.music.MusicSearchResult
 import com.arslandaim.playtube.domain.model.music.MusicShelf
 import com.arslandaim.playtube.domain.model.music.MusicTrack
+import com.arslandaim.playtube.ui.theme.DisplayCapabilityUtils
+import com.arslandaim.playtube.ui.theme.LocalIsAmoledDisplay
+import com.arslandaim.playtube.ui.theme.LocalIsDarkTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,7 +157,6 @@ fun MusicScreen(
     val isSearching by viewModel.isSearching.collectAsState()
     val searchError by viewModel.searchError.collectAsState()
 
-    val libraryFilter by viewModel.libraryFilter.collectAsState()
     val likedTracks by viewModel.likedTracks.collectAsState()
     val likedVideoIds by viewModel.likedVideoIds.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
@@ -156,9 +165,23 @@ fun MusicScreen(
     val downloadsByVideoId by viewModel.downloadsByVideoId.collectAsState()
     val recentHistory by viewModel.recentHistory.collectAsState()
 
+    val isSettingsOpen by viewModel.isSettingsOpen.collectAsState()
+    val streamingQuality by viewModel.streamingQuality.collectAsState()
+    val downloadQuality by viewModel.downloadQuality.collectAsState()
+    val wifiOnlyDownloads by viewModel.wifiOnlyDownloads.collectAsState()
+    val autoplayEnabled by viewModel.autoplayEnabled.collectAsState()
+    val skipSilenceEnabled by viewModel.skipSilenceEnabled.collectAsState()
+    val loudnessNormalizationEnabled by viewModel.loudnessNormalizationEnabled.collectAsState()
+    val musicHistoryPaused by viewModel.musicHistoryPaused.collectAsState()
+    val amoledDynamicColorEnabled by viewModel.amoledDynamicColorEnabled.collectAsState()
+    val audioCacheSizeBytes by viewModel.audioCacheSizeBytes.collectAsState()
+    val downloadedStorageBytes by viewModel.downloadedStorageBytes.collectAsState()
+
     val activeDetail by viewModel.activeDetail.collectAsState()
     val currentTrack by viewModel.playbackManager.queueManager.currentTrack.collectAsState()
     val isMiniPlayerVisible by viewModel.playbackManager.isMiniPlayerVisible.collectAsState()
+    val isSuspendedForVideoMode by viewModel.playbackManager.isSuspendedForVideoMode.collectAsState()
+    val isEffectiveMiniBarVisible = isMiniPlayerVisible && !isSuspendedForVideoMode
 
     var optionsTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var optionsLocalPlaylistId by remember { mutableStateOf<Long?>(null) }
@@ -172,53 +195,64 @@ fun MusicScreen(
         }
     }
 
-    BackHandler(enabled = activeDetail != null || isSearchOpen) {
+    BackHandler(enabled = activeDetail != null || isSettingsOpen || isSearchOpen) {
         when {
             activeDetail != null -> viewModel.navigateBackDetail()
+            isSettingsOpen -> viewModel.closeSettings()
             isSearchOpen -> viewModel.closeSearch()
         }
     }
 
-    val bottomContentPadding = if (isMiniPlayerVisible) 156.dp else 96.dp
-    val isDark = isSystemInDarkTheme()
-    val ambientTopColor = remember(selectedMood?.id, activeTab, isDark) {
-        val base = when (selectedMood?.id) {
-            "energize", "workout", "party" -> Color(0xFFB71C1C)
+    val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomContentPadding = navBarBottomPadding + MainActivity.BOTTOM_BAR_HEIGHT +
+        if (isEffectiveMiniBarVisible) 84.dp else 24.dp
+    val isDark = LocalIsDarkTheme.current
+    val isAmoledDisplay = LocalIsAmoledDisplay.current
+    val effectiveAmoled = isAmoledDisplay && amoledDynamicColorEnabled
+    val baseBackground = MaterialTheme.colorScheme.background
+    val appPrimary = MaterialTheme.colorScheme.primary
+
+    // Hardware-gated + user-toggleable AMOLED ambient header: pure theme background on non-AMOLED panels
+    val ambientTopColor = remember(selectedMood?.id, activeTab, isDark, effectiveAmoled, baseBackground, appPrimary) {
+        val moodTint = when (selectedMood?.id) {
+            "workout", "energize", "party" -> Color(0xFFB71C1C)
             "relax", "sleep" -> Color(0xFF0D47A1)
             "focus" -> Color(0xFF004D40)
             "feel_good" -> Color(0xFFE65100)
             "romance" -> Color(0xFF880E4F)
             "sad" -> Color(0xFF283593)
-            else -> when (activeTab) {
-                MusicSectionTab.EXPLORE -> Color(0xFF311B92)
-                MusicSectionTab.LIBRARY -> Color(0xFF1A237E)
-                MusicSectionTab.HOME -> Color(0xFF4A1025)
-            }
+            else -> appPrimary
         }
-        base.copy(alpha = if (isDark) 0.42f else 0.14f)
+        DisplayCapabilityUtils.resolveAmbientHeaderColor(
+            baseBackground = baseBackground,
+            tintColor = moodTint,
+            isDarkTheme = isDark,
+            supportsAmoledDynamicColor = effectiveAmoled
+        )
     }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = {
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = if (isMiniPlayerVisible) 76.dp else 8.dp)
-            )
-        }
+        containerColor = baseBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { innerPadding ->
+        val containerBackgroundModifier = if (effectiveAmoled && ambientTopColor != baseBackground) {
+            Modifier.background(
+                Brush.verticalGradient(
+                    0f to ambientTopColor,
+                    0.26f to baseBackground,
+                    1f to baseBackground
+                )
+            )
+        } else {
+            Modifier.background(baseBackground)
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = innerPadding.calculateBottomPadding())
-                .background(
-                    Brush.verticalGradient(
-                        0f to ambientTopColor,
-                        0.32f to MaterialTheme.colorScheme.background,
-                        1f to MaterialTheme.colorScheme.background
-                    )
-                )
+                .padding(innerPadding)
+                .then(containerBackgroundModifier)
         ) {
             when {
                 activeDetail != null -> {
@@ -294,6 +328,39 @@ fun MusicScreen(
                     )
                 }
 
+                isSettingsOpen -> {
+                    MusicSettingsScreen(
+                        streamingQuality = streamingQuality,
+                        downloadQuality = downloadQuality,
+                        wifiOnlyDownloads = wifiOnlyDownloads,
+                        autoplayEnabled = autoplayEnabled,
+                        skipSilenceEnabled = skipSilenceEnabled,
+                        loudnessNormalizationEnabled = loudnessNormalizationEnabled,
+                        musicHistoryPaused = musicHistoryPaused,
+                        amoledDynamicColorEnabled = amoledDynamicColorEnabled,
+                        audioCacheSizeBytes = audioCacheSizeBytes,
+                        downloadedStorageBytes = downloadedStorageBytes,
+                        downloadedTrackCount = completedDownloads.size,
+                        audioSessionId = viewModel.playbackManager.getAudioSessionId(),
+                        bottomPadding = bottomContentPadding,
+                        onBack = { viewModel.closeSettings() },
+                        onSelectStreamingQuality = { viewModel.setStreamingQuality(it) },
+                        onSelectDownloadQuality = { viewModel.setDownloadQuality(it) },
+                        onToggleWifiOnlyDownloads = { viewModel.setWifiOnlyDownloads(it) },
+                        onToggleAutoplay = { viewModel.setAutoplayEnabled(it) },
+                        onToggleSkipSilence = { viewModel.setSkipSilenceEnabled(it) },
+                        onToggleLoudnessNormalization = { viewModel.setLoudnessNormalizationEnabled(it) },
+                        onToggleMusicHistoryPaused = { viewModel.setMusicHistoryPaused(it) },
+                        onToggleAmoledDynamicColor = { viewModel.setAmoledDynamicColorEnabled(it) },
+                        onOpenDownloadedSongs = { viewModel.openDownloadedSongs() },
+                        onClearAudioCache = { viewModel.clearAudioCache() },
+                        onClearMusicHistory = { viewModel.clearHistory() },
+                        onClearMusicSearchHistory = { viewModel.clearSearchHistory() },
+                        onResetTasteProfile = { viewModel.resetTasteProfile() },
+                        onShowMessage = { viewModel.showFeedback(it) }
+                    )
+                }
+
                 else -> {
                     Column(
                         modifier = Modifier
@@ -303,7 +370,8 @@ fun MusicScreen(
                         MusicTopBar(
                             activeTab = activeTab,
                             onSelectTab = { viewModel.selectTab(it) },
-                            onOpenSearch = { viewModel.openSearch() }
+                            onOpenSearch = { viewModel.openSearch() },
+                            onOpenSettings = { viewModel.openSettings() }
                         )
 
                         AnimatedContent(
@@ -376,16 +444,12 @@ fun MusicScreen(
 
                                 MusicSectionTab.LIBRARY -> {
                                     MusicLibraryContent(
-                                        filter = libraryFilter,
                                         likedTracks = likedTracks,
                                         playlists = playlists,
                                         downloads = downloads,
                                         completedDownloads = completedDownloads,
                                         history = recentHistory,
-                                        activeVideoId = currentTrack?.videoId,
-                                        downloadsByVideoId = downloadsByVideoId,
                                         bottomPadding = bottomContentPadding,
-                                        onSelectFilter = { viewModel.selectLibraryFilter(it) },
                                         onOpenLiked = { viewModel.openLikedSongs() },
                                         onOpenDownloads = { viewModel.openDownloadedSongs() },
                                         onOpenHistory = { viewModel.openRecentHistory() },
@@ -393,18 +457,6 @@ fun MusicScreen(
                                         onCreatePlaylist = {
                                             pendingTrackForNewPlaylist = null
                                             showCreatePlaylistDialog = true
-                                        },
-                                        onTrackClick = { track, queue ->
-                                            viewModel.playTrack(
-                                                track = track,
-                                                queue = queue,
-                                                startIndex = queue.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0),
-                                                startRadio = false
-                                            )
-                                        },
-                                        onTrackOptions = { track ->
-                                            optionsTrack = track
-                                            optionsLocalPlaylistId = null
                                         }
                                     )
                                 }
@@ -412,6 +464,27 @@ fun MusicScreen(
                         }
                     }
                 }
+            }
+
+            // Floating SnackbarHost cleanly positioned above PlayTube's overlay BottomBar + MiniPlayer
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = MainActivity.BOTTOM_BAR_HEIGHT + if (isEffectiveMiniBarVisible) 74.dp else 12.dp
+                    )
+            ) { snackbarData ->
+                Snackbar(
+                    snackbarData = snackbarData,
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    actionColor = MaterialTheme.colorScheme.inversePrimary
+                )
             }
         }
     }
@@ -444,7 +517,7 @@ fun MusicScreen(
             onSaveToPlaylist = { saveToPlaylistTrack = track },
             onGoToArtist = { viewModel.openArtist(track.artistId, track.artist) },
             onWatchVideo = {
-                viewModel.playbackManager.pause()
+                viewModel.playbackManager.suspendForVideoMode()
                 onWatchVideo(track.videoId)
             },
             onShare = {
@@ -488,15 +561,15 @@ fun MusicScreen(
 private fun MusicTopBar(
     activeTab: MusicSectionTab,
     onSelectTab: (MusicSectionTab) -> Unit,
-    onOpenSearch: () -> Unit
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Brand & Action Header Row
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -505,7 +578,7 @@ private fun MusicTopBar(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(MusicAccentRed),
+                        .background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -515,7 +588,7 @@ private fun MusicTopBar(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(9.dp))
                 Text(
                     text = stringResource(R.string.nav_music),
                     style = MaterialTheme.typography.titleLarge,
@@ -524,25 +597,7 @@ private fun MusicTopBar(
                 )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                MusicSectionTabPill(
-                    label = stringResource(R.string.music_tab_home),
-                    selected = activeTab == MusicSectionTab.HOME,
-                    onClick = { onSelectTab(MusicSectionTab.HOME) }
-                )
-                MusicSectionTabPill(
-                    label = stringResource(R.string.music_tab_explore),
-                    selected = activeTab == MusicSectionTab.EXPLORE,
-                    onClick = { onSelectTab(MusicSectionTab.EXPLORE) }
-                )
-                MusicSectionTabPill(
-                    label = stringResource(R.string.library),
-                    selected = activeTab == MusicSectionTab.LIBRARY,
-                    onClick = { onSelectTab(MusicSectionTab.LIBRARY) }
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onOpenSearch) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -550,36 +605,67 @@ private fun MusicTopBar(
                         tint = MaterialTheme.colorScheme.onBackground
                     )
                 }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = stringResource(R.string.music_settings_title),
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
             }
         }
-    }
-}
 
-@Composable
-private fun MusicSectionTabPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) {
-            MaterialTheme.colorScheme.onBackground
-        } else {
-            Color.Transparent
+        // Dedicated Section Navigation Tab Strip directly below the top bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val tabs = listOf(
+                MusicSectionTab.HOME to R.string.music_tab_home,
+                MusicSectionTab.EXPLORE to R.string.music_tab_explore,
+                MusicSectionTab.LIBRARY to R.string.library
+            )
+            tabs.forEach { (tab, labelRes) ->
+                val selected = activeTab == tab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                        .clickable { onSelectTab(tab) }
+                        .padding(top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = stringResource(labelRes),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onBackground
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.56f)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+                            )
+                    )
+                }
+            }
         }
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) {
-                MaterialTheme.colorScheme.background
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         )
     }
 }
@@ -610,7 +696,7 @@ private fun MusicHomeContent(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomPadding),
+            contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             // Mood chips bar
@@ -658,7 +744,7 @@ private fun MusicHomeContent(
                             .padding(vertical = 84.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = MusicAccentRed)
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
                 }
             } else if (error != null && shelves.isEmpty()) {
@@ -733,7 +819,7 @@ private fun MusicExploreContent(
                         .padding(vertical = 84.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = MusicAccentRed)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
         } else if (error != null && shelves.isEmpty()) {
@@ -852,231 +938,152 @@ private fun ExploreQuickCard(
 
 @Composable
 private fun MusicLibraryContent(
-    filter: MusicLibraryFilter,
     likedTracks: List<MusicLikeEntity>,
     playlists: List<MusicPlaylistEntity>,
     downloads: List<MusicDownloadEntity>,
     completedDownloads: List<MusicDownloadEntity>,
     history: List<MusicHistoryEntity>,
-    activeVideoId: String?,
-    downloadsByVideoId: Map<String, MusicDownloadEntity>,
     bottomPadding: androidx.compose.ui.unit.Dp,
-    onSelectFilter: (MusicLibraryFilter) -> Unit,
     onOpenLiked: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenPlaylist: (MusicPlaylistEntity) -> Unit,
-    onCreatePlaylist: () -> Unit,
-    onTrackClick: (MusicTrack, List<MusicTrack>) -> Unit,
-    onTrackOptions: (MusicTrack) -> Unit
+    onCreatePlaylist: () -> Unit
 ) {
+    val activeDownloadCount = remember(downloads) {
+        downloads.count {
+            it.status == MusicDownloadStatus.QUEUED || it.status == MusicDownloadStatus.DOWNLOADING
+        }
+    }
+    val userPlaylists = remember(playlists) { playlists.filter { !it.isAlbum } }
+    val savedAlbums = remember(playlists) { playlists.filter { it.isAlbum } }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        item(key = "library_filters") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        item(key = "library_pinned_liked") {
+            LibrarySmartRow(
+                title = stringResource(R.string.music_liked_songs),
+                subtitle = "${likedTracks.size} songs",
+                icon = Icons.Rounded.Favorite,
+                gradient = listOf(Color(0xFFFF1744), Color(0xFF880E4F)),
+                onClick = onOpenLiked
+            )
+        }
+
+        item(key = "library_pinned_downloads") {
+            val subtitle = if (activeDownloadCount > 0) {
+                "${completedDownloads.size} offline • $activeDownloadCount downloading"
+            } else {
+                "${completedDownloads.size} offline songs"
+            }
+            LibrarySmartRow(
+                title = stringResource(R.string.music_downloaded_songs),
+                subtitle = subtitle,
+                icon = Icons.Rounded.DownloadDone,
+                gradient = listOf(Color(0xFF00BFA5), Color(0xFF004D40)),
+                onClick = onOpenDownloads
+            )
+        }
+
+        item(key = "library_pinned_history") {
+            LibrarySmartRow(
+                title = stringResource(R.string.music_listening_history),
+                subtitle = "${history.size} recently played",
+                icon = Icons.Rounded.History,
+                gradient = listOf(Color(0xFF536DFE), Color(0xFF1A237E)),
+                onClick = onOpenHistory
+            )
+        }
+
+        item(key = "library_playlists_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val chips = listOf(
-                    MusicLibraryFilter.ALL to R.string.music_filter_all,
-                    MusicLibraryFilter.PLAYLISTS to R.string.music_filter_playlists,
-                    MusicLibraryFilter.SONGS to R.string.music_filter_songs,
-                    MusicLibraryFilter.ALBUMS to R.string.music_filter_albums,
-                    MusicLibraryFilter.DOWNLOADS to R.string.downloads,
-                    MusicLibraryFilter.HISTORY to R.string.history
+                Text(
+                    text = stringResource(R.string.music_filter_playlists),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
-                items(chips) { (itemFilter, labelRes) ->
-                    val selected = filter == itemFilter
-                    Surface(
-                        onClick = { onSelectFilter(itemFilter) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.onBackground
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                        }
-                    ) {
-                        Text(
-                            text = stringResource(labelRes),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.background
-                            } else {
-                                MaterialTheme.colorScheme.onBackground
-                            },
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        if (filter == MusicLibraryFilter.ALL || filter == MusicLibraryFilter.PLAYLISTS) {
-            item(key = "library_new_playlist") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                FilledTonalButton(
+                    onClick = onCreatePlaylist,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.music_your_library),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    FilledTonalButton(
-                        onClick = onCreatePlaylist,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.music_new_playlist))
-                    }
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.music_new_playlist))
                 }
             }
+        }
 
-            item(key = "library_pinned_liked") {
-                LibrarySmartRow(
-                    title = stringResource(R.string.music_liked_songs),
-                    subtitle = "${likedTracks.size} songs",
-                    icon = Icons.Rounded.Favorite,
-                    gradient = listOf(Color(0xFFFF1744), Color(0xFF880E4F)),
-                    onClick = onOpenLiked
+        if (userPlaylists.isEmpty()) {
+            item(key = "library_playlists_empty") {
+                MusicEmptyHint(text = stringResource(R.string.music_no_playlists_yet))
+            }
+        } else {
+            items(userPlaylists, key = { "pl_${it.id}" }) { pl ->
+                LibraryCollectionRow(playlist = pl, onClick = { onOpenPlaylist(pl) })
+            }
+        }
+
+        if (savedAlbums.isNotEmpty()) {
+            item(key = "library_albums_header") {
+                Text(
+                    text = stringResource(R.string.music_filter_albums),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
                 )
             }
-
-            item(key = "library_pinned_downloads") {
-                LibrarySmartRow(
-                    title = stringResource(R.string.music_downloaded_songs),
-                    subtitle = "${completedDownloads.size} offline songs",
-                    icon = Icons.Rounded.DownloadDone,
-                    gradient = listOf(Color(0xFF00BFA5), Color(0xFF004D40)),
-                    onClick = onOpenDownloads
-                )
-            }
-
-            item(key = "library_pinned_history") {
-                LibrarySmartRow(
-                    title = stringResource(R.string.music_listening_history),
-                    subtitle = "${history.size} recently played",
-                    icon = Icons.Rounded.History,
-                    gradient = listOf(Color(0xFF536DFE), Color(0xFF1A237E)),
-                    onClick = onOpenHistory
-                )
+            items(savedAlbums, key = { "alb_${it.id}" }) { album ->
+                LibraryCollectionRow(playlist = album, onClick = { onOpenPlaylist(album) })
             }
         }
+    }
+}
 
-        val displayedPlaylists = when (filter) {
-            MusicLibraryFilter.ALBUMS -> playlists.filter { it.isAlbum }
-            MusicLibraryFilter.PLAYLISTS -> playlists.filter { !it.isAlbum }
-            MusicLibraryFilter.ALL -> playlists
-            else -> emptyList()
-        }
-
-        if (displayedPlaylists.isNotEmpty()) {
-            items(displayedPlaylists, key = { "pl_${it.id}" }) { pl ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenPlaylist(pl) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MusicArtwork(
-                        url = pl.thumbnailUrl.orEmpty(),
-                        contentDescription = pl.name,
-                        cornerRadius = 8.dp,
-                        modifier = Modifier.size(54.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = pl.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = pl.description ?: if (pl.isAlbum) "Saved Album" else "Playlist",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        } else if (filter == MusicLibraryFilter.ALBUMS) {
-            item(key = "empty_albums") {
-                MusicEmptyHint(text = stringResource(R.string.music_no_saved_albums))
-            }
-        }
-
-        if (filter == MusicLibraryFilter.SONGS) {
-            val songTracks = likedTracks.map { it.toMusicTrack() }
-            if (songTracks.isEmpty()) {
-                item(key = "empty_songs") {
-                    MusicEmptyHint(text = stringResource(R.string.music_no_liked_songs))
-                }
-            } else {
-                items(songTracks, key = { "liked_${it.videoId}" }) { track ->
-                    MusicCompactTrackRow(
-                        track = track,
-                        isPlayingThis = track.videoId == activeVideoId,
-                        downloadState = downloadsByVideoId[track.videoId],
-                        onClick = { onTrackClick(track, songTracks) },
-                        onMoreClick = { onTrackOptions(track) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                }
-            }
-        }
-
-        if (filter == MusicLibraryFilter.DOWNLOADS) {
-            if (downloads.isEmpty()) {
-                item(key = "empty_downloads") {
-                    MusicEmptyHint(text = stringResource(R.string.music_no_downloads))
-                }
-            } else {
-                val dlTracks = downloads.map { it.toMusicTrack() }
-                items(downloads, key = { "dl_${it.videoId}" }) { dl ->
-                    val track = dl.toMusicTrack()
-                    MusicCompactTrackRow(
-                        track = track,
-                        isPlayingThis = track.videoId == activeVideoId,
-                        downloadState = dl,
-                        onClick = { onTrackClick(track, dlTracks) },
-                        onMoreClick = { onTrackOptions(track) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                }
-            }
-        }
-
-        if (filter == MusicLibraryFilter.HISTORY) {
-            val histTracks = history.map { it.toMusicTrack() }
-            if (histTracks.isEmpty()) {
-                item(key = "empty_history") {
-                    MusicEmptyHint(text = stringResource(R.string.music_no_history))
-                }
-            } else {
-                items(histTracks, key = { "hist_${it.videoId}" }) { track ->
-                    MusicCompactTrackRow(
-                        track = track,
-                        isPlayingThis = track.videoId == activeVideoId,
-                        downloadState = downloadsByVideoId[track.videoId],
-                        onClick = { onTrackClick(track, histTracks) },
-                        onMoreClick = { onTrackOptions(track) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                }
-            }
+@Composable
+private fun LibraryCollectionRow(
+    playlist: MusicPlaylistEntity,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MusicArtwork(
+            url = playlist.thumbnailUrl.orEmpty(),
+            contentDescription = playlist.name,
+            cornerRadius = 8.dp,
+            modifier = Modifier.size(54.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = playlist.name,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = playlist.description ?: if (playlist.isAlbum) "Saved Album" else "Playlist",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1203,7 +1210,7 @@ private fun MusicSearchOverlay(
                                 color = MaterialTheme.colorScheme.onBackground,
                                 fontSize = MaterialTheme.typography.bodyLarge.fontSize
                             ),
-                            cursorBrush = SolidColor(MusicAccentRed),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(
                                 onSearch = {
@@ -1284,7 +1291,7 @@ private fun MusicSearchOverlay(
                             .padding(vertical = 64.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = MusicAccentRed)
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
                 }
             } else if (result != null) {
@@ -1715,7 +1722,7 @@ private fun MusicCollectionDetailView(
                                 Icon(
                                     imageVector = if (detail.isSavedToLibrary) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                     contentDescription = stringResource(R.string.music_save_to_library),
-                                    tint = if (detail.isSavedToLibrary) MusicAccentRed else MaterialTheme.colorScheme.onBackground
+                                    tint = if (detail.isSavedToLibrary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
                                 )
                             }
                         }
@@ -1731,7 +1738,7 @@ private fun MusicCollectionDetailView(
                             .padding(vertical = 48.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = MusicAccentRed)
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
                 }
             } else if (detail.error != null && detail.tracks.isEmpty()) {

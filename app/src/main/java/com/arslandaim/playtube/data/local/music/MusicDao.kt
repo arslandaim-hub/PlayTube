@@ -21,6 +21,9 @@ interface MusicDao {
     @Query("SELECT * FROM music_history ORDER BY lastPlayedAt DESC LIMIT :limit")
     suspend fun getRecentHistory(limit: Int = 100): List<MusicHistoryEntity>
 
+    @Query("SELECT * FROM music_history ORDER BY playCount DESC, avgCompletionRatio DESC, lastPlayedAt DESC LIMIT :limit")
+    suspend fun getMostPlayedHistory(limit: Int = 50): List<MusicHistoryEntity>
+
     @Query("SELECT * FROM music_history WHERE videoId = :videoId LIMIT 1")
     suspend fun getHistoryItem(videoId: String): MusicHistoryEntity?
 
@@ -98,6 +101,9 @@ interface MusicDao {
 
     @Query("DELETE FROM music_co_play_graph WHERE updatedAt < :cutoffMs")
     suspend fun pruneOldCoPlayEdges(cutoffMs: Long)
+
+    @Query("DELETE FROM music_co_play_graph")
+    suspend fun clearCoPlayEdges()
 
     // --- Playlists & Saved Collections ---
     @Query("SELECT * FROM music_playlists ORDER BY updatedAt DESC")

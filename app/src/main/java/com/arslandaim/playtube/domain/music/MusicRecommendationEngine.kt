@@ -13,6 +13,7 @@ import com.arslandaim.playtube.domain.model.music.MusicCollectionItem
 import com.arslandaim.playtube.domain.model.music.MusicCollectionType
 import com.arslandaim.playtube.domain.model.music.MusicLikeStatus
 import com.arslandaim.playtube.domain.model.music.MusicMoodChip
+import com.arslandaim.playtube.domain.model.music.MusicSearchFilter
 import com.arslandaim.playtube.domain.model.music.MusicShelf
 import com.arslandaim.playtube.domain.model.music.MusicShelfLayout
 import com.arslandaim.playtube.domain.model.music.MusicTrack
@@ -24,6 +25,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.exp
@@ -55,9 +57,16 @@ class MusicRecommendationEngine @Inject constructor(
     @Volatile
     private var lastFetchAtMs: Long = 0L
 
+    @Volatile
+    private var lastUnfilteredHomeTrackIds: Set<String> = emptySet()
+
+    private val liveMoodParamsByKey = ConcurrentHashMap<String, String>()
+    private val moodShelvesCache = ConcurrentHashMap<String, Pair<Long, List<MusicShelf>>>()
+
     fun invalidateCache() {
         cachedHomeShelves = null
         lastFetchAtMs = 0L
+        moodShelvesCache.clear()
     }
 
     // --- Behavioral Signal Recording ---
@@ -231,12 +240,14 @@ class MusicRecommendationEngine @Inject constructor(
 
         // Load local taste graph in parallel
         val historyDeferred = async { repository.getRecentHistory(120) }
+        val mostPlayedDeferred = async { repository.getMostPlayedHistory(40) }
         val likedDeferred = async { repository.getLikedTracks() }
         val dislikedDeferred = async { repository.getDislikedVideoIds() }
         val affinitiesDeferred = async { repository.getTopArtistAffinities(60) }
         val coPlayDeferred = async { repository.getRecentCoPlayEdges(240) }
 
         val history = historyDeferred.await()
+        val mostPlayed = mostPlayedDeferred.await()
         val liked = likedDeferred.await()
         val dislikedIds = dislikedDeferred.await()
         val affinities = affinitiesDeferred.await()
@@ -247,24 +258,34 @@ class MusicRecommendationEngine @Inject constructor(
         val likedIds = liked.map { it.videoId }.toSet()
 
         if (selectedMood != null) {
+            val cachedMoodEntry = if (!forceRefresh) moodShelvesCache[selectedMood.id] else null
+            if (cachedMoodEntry != null && (now - cachedMoodEntry.first) < HOME_CACHE_TTL_MS) {
+                return@coroutineScope cachedMoodEntry.second
+            }
             val moodShelves = buildMoodShelves(selectedMood, affinityMap, historyById, likedIds, dislikedIds, now)
+            if (moodShelves.isNotEmpty()) {
+                moodShelvesCache[selectedMood.id] = now to moodShelves
+            }
             cachedHomeShelves = moodShelves
             cachedMoodId = moodId
             lastFetchAtMs = now
             return@coroutineScope moodShelves
         }
 
-        // Fetch YTMusic Home + live RDAMVM seeds from user's top recent/liked songs in parallel
+        // Fetch YTMusic Home (with live mood chip params) + live RDAMVM seeds in parallel
         val remoteHomeDeferred = async {
             withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
-                runCatching { repository.fetchHomeShelves() }.getOrDefault(emptyList())
-            }.orEmpty()
+                runCatching { repository.fetchHomeFeed() }.getOrNull()
+            }
         }
 
         val seedIds = buildSeedVideoIds(history, liked, limit = 2)
-        val radioSeedDeferreds = seedIds.map { seedId ->
+        val mostPlayedSeedIds = buildMostPlayedSeedVideoIds(mostPlayed, dislikedIds, excludeIds = seedIds.toSet(), limit = 2)
+        val allSeedIds = (seedIds + mostPlayedSeedIds).distinct()
+
+        val radioSeedDeferreds = allSeedIds.map { seedId ->
             async {
-                withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                seedId to withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
                     runCatching {
                         val next = repository.fetchNext(seedId)
                         if (next.radioTracks.isNotEmpty()) {
@@ -276,8 +297,26 @@ class MusicRecommendationEngine @Inject constructor(
             }
         }
 
-        val remoteHomeShelves = remoteHomeDeferred.await()
-        val radioSeedTracks = radioSeedDeferreds.awaitAll().flatten()
+        val homeFeed = remoteHomeDeferred.await()
+        val remoteHomeShelves = homeFeed?.shelves.orEmpty()
+        homeFeed?.moodChips.orEmpty().forEach { chip ->
+            val p = chip.params?.takeIf { it.isNotBlank() } ?: return@forEach
+            liveMoodParamsByKey[chip.id.lowercase(Locale.ROOT)] = p
+            liveMoodParamsByKey[chip.label.trim().lowercase(Locale.ROOT)] = p
+        }
+        val unfilteredRemoteIds = remoteHomeShelves
+            .flatMap { it.tracks }
+            .mapTo(HashSet()) { it.videoId }
+        if (unfilteredRemoteIds.isNotEmpty()) {
+            lastUnfilteredHomeTrackIds = unfilteredRemoteIds
+        }
+        val radioBySeed = radioSeedDeferreds.awaitAll().toMap()
+        val radioSeedTracks = radioBySeed.values.flatten()
+        val mostPlayedSeedSet = (mostPlayed.take(5).map { it.videoId } + mostPlayedSeedIds).toSet()
+        val mostPlayedRadioTracks = radioBySeed
+            .filterKeys { it in mostPlayedSeedSet }
+            .values
+            .flatten()
 
         val resultShelves = mutableListOf<MusicShelf>()
 
@@ -315,7 +354,25 @@ class MusicRecommendationEngine @Inject constructor(
             )
         }
 
-        // 2. LISTEN AGAIN (Recently played high-completion tracks)
+        // 2. FOR YOU (Personalized recommendations anchored on user's most-played songs & artists)
+        val forYouShelf = buildForYouShelf(
+            mostPlayed = mostPlayed,
+            affinities = affinities,
+            coPlayEdges = coPlayEdges,
+            mostPlayedRadioTracks = mostPlayedRadioTracks,
+            candidatePool = (mostPlayedRadioTracks + radioSeedTracks + coPlayTracks + allRemoteTracks),
+            excludeQuickPickIds = rankedQuickPicks.mapTo(HashSet()) { it.videoId },
+            historyById = historyById,
+            likedIds = likedIds,
+            dislikedIds = dislikedIds,
+            affinityMap = affinityMap,
+            nowMs = now
+        )
+        if (forYouShelf != null) {
+            resultShelves.add(forYouShelf)
+        }
+
+        // 3. LISTEN AGAIN (Recently played high-completion tracks)
         val listenAgain = buildListenAgain(history, dislikedIds, now, limit = 12)
         if (listenAgain.size >= 2) {
             resultShelves.add(
@@ -402,61 +459,169 @@ class MusicRecommendationEngine @Inject constructor(
         likedIds: Set<String>,
         dislikedIds: Set<String>,
         nowMs: Long
-    ): List<MusicShelf> {
-        val remote = withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
-            runCatching { repository.fetchHomeShelves(moodParams = mood.params) }.getOrDefault(emptyList())
-        }.orEmpty()
+    ): List<MusicShelf> = coroutineScope {
+        // Resolve ONLY live params captured from FEmusic_home (or explicitly supplied on chip).
+        val liveParams = mood.params?.takeIf { it.isNotBlank() }
+            ?: liveMoodParamsByKey[mood.id.lowercase(Locale.ROOT)]
+            ?: liveMoodParamsByKey[mood.label.trim().lowercase(Locale.ROOT)]
 
-        val filteredRemote = remote.mapNotNull { shelf ->
-            val tracks = rankCandidates(
-                candidates = shelf.tracks.filterNot { it.videoId in dislikedIds },
-                affinityMap = affinityMap,
-                coPlayStrength = emptyMap(),
-                historyById = historyById,
-                likedIds = likedIds,
-                nowMs = nowMs
-            )
-            if (tracks.isEmpty() && shelf.collections.isEmpty()) null
-            else shelf.copy(tracks = tracks)
+        // Execute live mood browse (when available) IN PARALLEL with targeted mood SONGS & PLAYLISTS queries
+        val remoteMoodDeferred = async {
+            if (liveParams.isNullOrBlank()) {
+                emptyList()
+            } else {
+                withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                    runCatching { repository.fetchHomeShelves(moodParams = liveParams) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
         }
-        if (filteredRemote.isNotEmpty()) return filteredRemote
+        val moodSongsDeferred = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                runCatching { repository.searchMusic(mood.query, MusicSearchFilter.SONGS) }.getOrNull()
+            }
+        }
+        val moodPlaylistsDeferred = async {
+            withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                runCatching { repository.searchMusic(mood.playlistsQuery, MusicSearchFilter.PLAYLISTS) }.getOrNull()
+            }
+        }
 
-        // Graceful fallback to mood-targeted search when browse params differ by region
-        val search = withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
-            runCatching { repository.searchMusic(mood.query) }.getOrNull()
+        val rawRemoteShelves = remoteMoodDeferred.await()
+        val songsResult = moodSongsDeferred.await()
+        val playlistsResult = moodPlaylistsDeferred.await()
+
+        // Guard: YouTube Music silently ignores stale/unsupported mood params and returns the
+        // generic unfiltered Home feed. Reject remote browse shelves if they substantially overlap
+        // with the unfiltered Home tracks.
+        val validatedRemoteShelves = if (isGenuineMoodBrowseResponse(rawRemoteShelves, lastUnfilteredHomeTrackIds)) {
+            rawRemoteShelves
+        } else {
+            emptyList()
         }
-        val tracks = rankCandidates(
-            candidates = search?.tracks.orEmpty().filterNot { it.videoId in dislikedIds },
+
+        val remoteMoodTracks = validatedRemoteShelves
+            .flatMap { it.tracks }
+            .filterNot { it.videoId in dislikedIds }
+        val searchedMoodTracks = songsResult?.tracks.orEmpty()
+            .filterNot { it.videoId in dislikedIds }
+
+        // Put mood-verified search songs first when remote browse was empty/unverified,
+        // and blend gently with taste affinity so the mood identity is NEVER lost.
+        val combinedTracks = (searchedMoodTracks + remoteMoodTracks)
+            .distinctBy { it.videoId }
+            .map { it.copy(moodTag = mood.id) }
+
+        val rankedMoodTracks = rankMoodTracksPreservingRelevance(
+            candidates = combinedTracks,
             affinityMap = affinityMap,
-            coPlayStrength = emptyMap(),
             historyById = historyById,
             likedIds = likedIds,
             nowMs = nowMs
-        ).map { it.copy(moodTag = mood.id) }
+        )
+
+        val primaryPicks = enforceArtistDiversity(rankedMoodTracks, maxPerArtist = 2, limit = 16)
+        val primaryIds = primaryPicks.mapTo(HashSet()) { it.videoId }
+        val secondaryTracks = enforceArtistDiversity(
+            rankedMoodTracks.filterNot { it.videoId in primaryIds },
+            maxPerArtist = 2,
+            limit = 12
+        )
+
+        val moodPlaylists = (playlistsResult?.collections.orEmpty() +
+            validatedRemoteShelves.flatMap { it.collections })
+            .distinctBy { it.id }
+            .take(12)
 
         val shelves = mutableListOf<MusicShelf>()
-        if (tracks.isNotEmpty()) {
+
+        if (primaryPicks.isNotEmpty()) {
             shelves.add(
                 MusicShelf(
                     id = "mood_${mood.id}_picks",
                     title = "${mood.label} picks",
+                    subtitle = mood.subtitle.ifBlank { "${mood.label.uppercase(Locale.ROOT)} RADIO" },
                     layout = MusicShelfLayout.QUICK_PICKS_GRID,
-                    tracks = enforceArtistDiversity(tracks, maxPerArtist = 2, limit = 16)
+                    tracks = primaryPicks
                 )
             )
         }
-        val collections = search?.collections.orEmpty()
-        if (collections.isNotEmpty()) {
+
+        if (moodPlaylists.isNotEmpty()) {
             shelves.add(
                 MusicShelf(
                     id = "mood_${mood.id}_playlists",
-                    title = "${mood.label} playlists & albums",
+                    title = "${mood.label} playlists & mixes",
                     layout = MusicShelfLayout.COLLECTION_CAROUSEL,
-                    collections = collections
+                    collections = moodPlaylists
                 )
             )
         }
-        return shelves
+
+        if (secondaryTracks.size >= 3) {
+            shelves.add(
+                MusicShelf(
+                    id = "mood_${mood.id}_more",
+                    title = "More ${mood.label.lowercase(Locale.ROOT)} songs",
+                    layout = MusicShelfLayout.TRACK_CAROUSEL,
+                    tracks = secondaryTracks
+                )
+            )
+        }
+
+        // Append any additional validated mood-specific shelves (distinct from what we already built)
+        val usedCollectionIds = moodPlaylists.mapTo(HashSet()) { it.id }
+        val usedTrackIds = (primaryPicks + secondaryTracks).mapTo(HashSet()) { it.videoId }
+        for (shelf in validatedRemoteShelves) {
+            val freshTracks = shelf.tracks.filterNot { it.videoId in dislikedIds || it.videoId in usedTrackIds }
+            val freshCollections = shelf.collections.filterNot { it.id in usedCollectionIds }
+            if (freshTracks.isEmpty() && freshCollections.isEmpty()) continue
+            shelves.add(
+                shelf.copy(
+                    tracks = freshTracks.map { it.copy(moodTag = mood.id) },
+                    collections = freshCollections
+                )
+            )
+        }
+
+        shelves
+    }
+
+    /**
+     * Validates that a mood-filtered Home browse response is genuinely mood-specific and NOT
+     * YouTube Music silently falling back to the generic unfiltered Home feed.
+     */
+    internal fun isGenuineMoodBrowseResponse(
+        remoteShelves: List<MusicShelf>,
+        unfilteredHomeTrackIds: Set<String>
+    ): Boolean {
+        if (remoteShelves.isEmpty()) return false
+        val remoteTrackIds = remoteShelves.flatMap { it.tracks }.map { it.videoId }.distinct()
+        if (remoteTrackIds.isEmpty()) {
+            return remoteShelves.any { it.collections.isNotEmpty() }
+        }
+        if (unfilteredHomeTrackIds.isEmpty()) return true
+        val overlapCount = remoteTrackIds.count { it in unfilteredHomeTrackIds }
+        val overlapRatio = overlapCount.toFloat() / remoteTrackIds.size.toFloat()
+        return overlapRatio < MOOD_UNFILTERED_OVERLAP_REJECT_THRESHOLD
+    }
+
+    /**
+     * Keeps mood search relevance order as the dominant factor (~75%) while applying a light
+     * taste-graph nudge (~25%) so tapping Workout always delivers true Workout songs first.
+     */
+    internal fun rankMoodTracksPreservingRelevance(
+        candidates: List<MusicTrack>,
+        affinityMap: Map<String, Float>,
+        historyById: Map<String, MusicHistoryEntity>,
+        likedIds: Set<String>,
+        nowMs: Long
+    ): List<MusicTrack> {
+        if (candidates.size <= 1) return candidates
+        return candidates.mapIndexed { idx, track ->
+            val relevanceRank = ((candidates.size - idx).toFloat() / candidates.size.toFloat()) * 0.75f
+            val tasteNudge = scoreCandidate(track, affinityMap, emptyMap(), historyById, likedIds, nowMs) * 0.25f
+            track to (relevanceRank + tasteNudge)
+        }.sortedByDescending { it.second }.map { it.first }
     }
 
     // --- Smart Endless Radio / Autoplay ---
@@ -751,6 +916,120 @@ class MusicRecommendationEngine @Inject constructor(
         return mixes
     }
 
+    /**
+     * Builds the personalized "For you" shelf driven by what the user listens to most:
+     * - Anchors artist weighting on cumulative play counts & completion ratios from [mostPlayed].
+     * - Boosts tracks adjacent to top most-played songs in both live radio seeds and the local co-play graph.
+     * - Deduplicates against Quick Picks so Home offers genuinely distinct suggestions.
+     */
+    internal fun buildForYouShelf(
+        mostPlayed: List<MusicHistoryEntity>,
+        affinities: List<MusicArtistAffinityEntity>,
+        coPlayEdges: List<MusicCoPlayEntity>,
+        mostPlayedRadioTracks: List<MusicTrack>,
+        candidatePool: List<MusicTrack>,
+        excludeQuickPickIds: Set<String>,
+        historyById: Map<String, MusicHistoryEntity>,
+        likedIds: Set<String>,
+        dislikedIds: Set<String>,
+        affinityMap: Map<String, Float>,
+        nowMs: Long,
+        limit: Int = 16
+    ): MusicShelf? {
+        val cleanMostPlayed = mostPlayed.filterNot { it.videoId in dislikedIds }
+        val topPlayedIds = cleanMostPlayed.take(10).mapTo(HashSet()) { it.videoId }
+
+        // Weight each artist by how heavily the user replays their tracks
+        val artistPlayWeight = HashMap<String, Float>()
+        for (item in cleanMostPlayed) {
+            val key = normalizeArtistKey(item.artistId, item.artist)
+            if (key.isBlank()) continue
+            val engagement = item.playCount.coerceAtLeast(1) * (0.4f + 0.6f * item.avgCompletionRatio.coerceIn(0f, 1f))
+            artistPlayWeight[key] = (artistPlayWeight[key] ?: 0f) + engagement
+        }
+        val maxArtistPlayWeight = artistPlayWeight.values.maxOrNull()?.coerceAtLeast(1f) ?: 1f
+
+        // Direct radio/co-play strength specifically from the user's most-played songs
+        val mostPlayedCoPlayStrength = HashMap<String, Float>()
+        for (edge in coPlayEdges) {
+            if (edge.sourceVideoId in topPlayedIds) {
+                mostPlayedCoPlayStrength[edge.candidateVideoId] =
+                    (mostPlayedCoPlayStrength[edge.candidateVideoId] ?: 0f) + edge.weight
+            }
+        }
+        val mostPlayedRadioIds = mostPlayedRadioTracks.mapTo(HashSet()) { it.videoId }
+
+        val distinctCandidates = candidatePool
+            .distinctBy { it.videoId }
+            .filterNot { it.videoId in dislikedIds }
+        if (distinctCandidates.isEmpty()) return null
+
+        val scored = distinctCandidates.map { track ->
+            val artistKey = normalizeArtistKey(track.artistId, track.artist)
+            val mostPlayedArtistBoost = ((artistPlayWeight[artistKey] ?: 0f) / maxArtistPlayWeight) * 1.15f
+            val radioNeighborBoost = if (track.videoId in mostPlayedRadioIds) 0.85f else 0f
+            val coPlayBoost = ((mostPlayedCoPlayStrength[track.videoId] ?: 0f) / 2.5f).coerceIn(0f, 1.1f)
+            val baseTaste = scoreCandidate(track, affinityMap, mostPlayedCoPlayStrength, historyById, likedIds, nowMs) * 0.55f
+            // Slightly prefer fresh / similar tracks over songs already played 5+ times so "For you" suggests discoveries
+            val replayAdjust = if (track.videoId in topPlayedIds) -0.25f else 0.15f
+
+            track to (mostPlayedArtistBoost + radioNeighborBoost + coPlayBoost + baseTaste + replayAdjust)
+        }.sortedByDescending { it.second }.map { it.first }
+
+        val freshFromQuickPicks = scored.filterNot { it.videoId in excludeQuickPickIds }
+        val primarySelection = enforceArtistDiversity(freshFromQuickPicks, maxPerArtist = 2, limit = limit)
+        val finalTracks = if (primarySelection.size >= 4) {
+            primarySelection
+        } else {
+            val selectedIds = primarySelection.mapTo(HashSet()) { it.videoId }
+            val backfill = scored.filterNot { it.videoId in selectedIds }
+            enforceArtistDiversity(primarySelection + backfill, maxPerArtist = 2, limit = limit)
+        }
+        if (finalTracks.isEmpty()) return null
+
+        val topPlayedArtists = cleanMostPlayed
+            .filter { it.artist.isNotBlank() }
+            .groupBy { normalizeArtistKey(it.artistId, it.artist) }
+            .entries
+            .sortedByDescending { (_, items) -> items.sumOf { it.playCount } }
+            .mapNotNull { (_, items) -> items.firstOrNull()?.artist?.takeIf { it.isNotBlank() } }
+            .distinct()
+            .take(2)
+
+        val subtitle = when {
+            topPlayedArtists.isNotEmpty() -> "BASED ON YOUR MOST PLAYED • ${topPlayedArtists.joinToString(", ")}"
+            affinities.isNotEmpty() -> {
+                val names = affinities.take(2).mapNotNull { it.artistName.takeIf { n -> n.isNotBlank() } }
+                if (names.isNotEmpty()) "INSPIRED BY ${names.joinToString(", ")}" else "CURATED FOR YOUR TASTE"
+            }
+            else -> "CURATED FOR YOUR TASTE"
+        }
+
+        return MusicShelf(
+            id = "personalized_for_you",
+            title = "For you",
+            subtitle = subtitle,
+            layout = MusicShelfLayout.TRACK_CAROUSEL,
+            tracks = finalTracks
+        )
+    }
+
+    private fun buildMostPlayedSeedVideoIds(
+        mostPlayed: List<MusicHistoryEntity>,
+        dislikedIds: Set<String>,
+        excludeIds: Set<String>,
+        limit: Int
+    ): List<String> {
+        return mostPlayed
+            .asSequence()
+            .filterNot { it.videoId in dislikedIds || it.videoId in excludeIds }
+            .filter { it.playCount >= 1 && it.avgCompletionRatio >= 0.35f }
+            .map { it.videoId }
+            .distinct()
+            .take(limit)
+            .toList()
+    }
+
     private fun buildSeedVideoIds(
         history: List<MusicHistoryEntity>,
         liked: List<MusicLikeEntity>,
@@ -795,6 +1074,7 @@ class MusicRecommendationEngine @Inject constructor(
         private const val WEIGHT_LIKE = 3.0f
         private const val WEIGHT_DISLIKE = -3.5f
         private const val WEIGHT_SAVE_OR_DOWNLOAD = 1.2f
+        private const val MOOD_UNFILTERED_OVERLAP_REJECT_THRESHOLD = 0.60f
 
         internal fun normalizeArtistKey(artistId: String?, artistName: String): String {
             return artistId?.takeIf { it.isNotBlank() }?.lowercase(Locale.ROOT)

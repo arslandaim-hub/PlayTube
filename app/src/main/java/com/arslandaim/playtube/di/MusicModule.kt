@@ -94,8 +94,8 @@ object MusicModule {
             .setBufferDurationsMs(
                 15_000, // minBufferMs
                 45_000, // maxBufferMs
-                350,    // fast audio start
-                1_000   // quick rebuffer resume
+                250,    // instant audio start
+                600     // ultra-fast rebuffer resume
             )
             .setTargetBufferBytes(12 * 1024 * 1024)
             .setBackBuffer(30_000, false)
