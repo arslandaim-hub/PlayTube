@@ -43,6 +43,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -52,8 +53,10 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -736,16 +739,9 @@ private fun MusicHomeContent(
                 }
             }
 
-            if (isLoading && shelves.isEmpty()) {
+            if (isLoading && !isRefreshing) {
                 item(key = "home_loading") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 84.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    }
+                    MusicHomeSkeleton()
                 }
             } else if (error != null && shelves.isEmpty()) {
                 item(key = "home_error") {
@@ -786,7 +782,7 @@ private fun MusicExploreContent(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding),
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item(key = "explore_shortcuts") {
@@ -813,14 +809,7 @@ private fun MusicExploreContent(
 
         if (isLoading && shelves.isEmpty()) {
             item(key = "explore_loading") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 84.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
+                MusicExploreSkeleton()
             }
         } else if (error != null && shelves.isEmpty()) {
             item(key = "explore_error") {
@@ -841,57 +830,59 @@ private fun MusicExploreContent(
         }
 
         // Moods & Genres color strips (YouTube Music signature grid)
-        item(key = "explore_mood_strips") {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                Text(
-                    text = stringResource(R.string.music_moods_genres),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                val accentColors = listOf(
-                    Color(0xFFFF5252), Color(0xFF448AFF), Color(0xFF00E676),
-                    Color(0xFFFFAB40), Color(0xFFE040FB), Color(0xFF40C4FF),
-                    Color(0xFFFF4081), Color(0xFFFFD740), Color(0xFF7C4DFF),
-                    Color(0xFF64FFDA)
-                )
-                moods.chunked(2).forEachIndexed { rowIdx, pair ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        pair.forEachIndexed { colIdx, chip ->
-                            val stripe = accentColors[(rowIdx * 2 + colIdx) % accentColors.size]
-                            Surface(
-                                onClick = { onOpenMood(chip) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(6.dp)
-                                            .height(48.dp)
-                                            .background(stripe)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = chip.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+        if (!(isLoading && shelves.isEmpty())) {
+            item(key = "explore_mood_strips") {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text(
+                        text = stringResource(R.string.music_moods_genres),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val accentColors = listOf(
+                        Color(0xFFFF5252), Color(0xFF448AFF), Color(0xFF00E676),
+                        Color(0xFFFFAB40), Color(0xFFE040FB), Color(0xFF40C4FF),
+                        Color(0xFFFF4081), Color(0xFFFFD740), Color(0xFF7C4DFF),
+                        Color(0xFF64FFDA)
+                    )
+                    moods.chunked(2).forEachIndexed { rowIdx, pair ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEachIndexed { colIdx, chip ->
+                                val stripe = accentColors[(rowIdx * 2 + colIdx) % accentColors.size]
+                                Surface(
+                                    onClick = { onOpenMood(chip) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(6.dp)
+                                                .height(48.dp)
+                                                .background(stripe)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = chip.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
+                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                         }
-                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -1239,22 +1230,22 @@ private fun MusicSearchOverlay(
             }
         }
 
-        // Filter Chips when showing results
-        if (result != null || isSearching) {
+        // Filter Chips when showing results or loading (All combines Songs + All)
+        if (result != null || isSearching || error != null) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val filterItems = listOf(
                     MusicSearchFilter.ALL to R.string.music_filter_all,
-                    MusicSearchFilter.SONGS to R.string.music_filter_songs,
                     MusicSearchFilter.ALBUMS to R.string.music_filter_albums,
                     MusicSearchFilter.ARTISTS to R.string.music_filter_artists,
                     MusicSearchFilter.PLAYLISTS to R.string.music_filter_playlists,
                     MusicSearchFilter.VIDEOS to R.string.music_filter_videos
                 )
                 items(filterItems) { (f, labelRes) ->
-                    val selected = filter == f
+                    val selected = filter == f ||
+                        (f == MusicSearchFilter.ALL && filter == MusicSearchFilter.SONGS)
                     Surface(
                         onClick = { onSelectFilter(f) },
                         shape = RoundedCornerShape(10.dp),
@@ -1285,174 +1276,227 @@ private fun MusicSearchOverlay(
         ) {
             if (isSearching) {
                 item(key = "searching_loader") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 64.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    }
+                    MusicSearchSkeleton(filter = filter)
+                }
+            } else if (error != null && result == null) {
+                item(key = "search_error") {
+                    MusicErrorState(
+                        message = error,
+                        onRetry = { onSubmit(query) }
+                    )
                 }
             } else if (result != null) {
-                if (result.topResultTrack != null) {
-                    val top = result.topResultTrack
-                    item(key = "top_result_track") {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(
-                                text = stringResource(R.string.music_top_result),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                onClick = { onTrackClick(top, listOf(top)) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        MusicArtwork(
-                                            url = top.thumbnailUrl,
-                                            contentDescription = top.title,
-                                            cornerRadius = 8.dp,
-                                            modifier = Modifier.size(64.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = top.title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = top.artist,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Button(
-                                            onClick = { onTrackClick(top, listOf(top)) },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = MaterialTheme.colorScheme.onBackground,
-                                                contentColor = MaterialTheme.colorScheme.background
-                                            ),
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(stringResource(R.string.music_play))
-                                        }
-                                        OutlinedButton(
-                                            onClick = { onStartRadio(top) },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(Icons.Rounded.Radio, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(stringResource(R.string.music_radio))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else if (result.topResultCollection != null) {
-                    val topCol = result.topResultCollection
-                    item(key = "top_result_collection") {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(
-                                text = stringResource(R.string.music_top_result),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                onClick = { onCollectionClick(topCol) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    MusicArtwork(
-                                        url = topCol.thumbnailUrl,
-                                        contentDescription = topCol.title,
-                                        cornerRadius = 8.dp,
-                                        isCircle = topCol.type == MusicCollectionType.ARTIST,
-                                        modifier = Modifier.size(64.dp)
+                when (filter) {
+                    MusicSearchFilter.ALL, MusicSearchFilter.SONGS -> {
+                        if (result.topResultTrack != null) {
+                            val top = result.topResultTrack
+                            item(key = "top_result_track") {
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.music_top_result),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
                                     )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = topCol.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (topCol.subtitle.isNotBlank()) {
-                                            Text(
-                                                text = topCol.subtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Surface(
+                                        onClick = { onTrackClick(top, listOf(top)) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                MusicArtwork(
+                                                    url = top.thumbnailUrl,
+                                                    contentDescription = top.title,
+                                                    cornerRadius = 8.dp,
+                                                    modifier = Modifier.size(64.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = top.title,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = top.artist,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Button(
+                                                    onClick = { onTrackClick(top, listOf(top)) },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MaterialTheme.colorScheme.onBackground,
+                                                        contentColor = MaterialTheme.colorScheme.background
+                                                    ),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(stringResource(R.string.music_play))
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onStartRadio(top) },
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Rounded.Radio, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(stringResource(R.string.music_radio))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (result.topResultCollection != null) {
+                            val topCol = result.topResultCollection
+                            item(key = "top_result_collection") {
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.music_top_result),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Surface(
+                                        onClick = { onCollectionClick(topCol) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            MusicArtwork(
+                                                url = topCol.thumbnailUrl,
+                                                contentDescription = topCol.title,
+                                                cornerRadius = 8.dp,
+                                                isCircle = topCol.type == MusicCollectionType.ARTIST,
+                                                modifier = Modifier.size(64.dp)
                                             )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = topCol.title,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (topCol.subtitle.isNotBlank()) {
+                                                    Text(
+                                                        text = topCol.subtitle,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                }
 
-                if (result.tracks.isNotEmpty()) {
-                    item(key = "search_songs_header") {
-                        Text(
-                            text = stringResource(R.string.music_filter_songs),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
-                    items(result.tracks, key = { "sr_${it.videoId}" }) { track ->
-                        MusicCompactTrackRow(
-                            track = track,
-                            isPlayingThis = track.videoId == activeVideoId,
-                            downloadState = downloadsByVideoId[track.videoId],
-                            onClick = { onTrackClick(track, result.tracks) },
-                            onMoreClick = { onTrackOptions(track) },
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                    }
-                }
+                        if (result.tracks.isNotEmpty()) {
+                            item(key = "search_songs_header") {
+                                Text(
+                                    text = stringResource(R.string.music_filter_songs),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            items(result.tracks, key = { "sr_${it.videoId}" }) { track ->
+                                MusicCompactTrackRow(
+                                    track = track,
+                                    isPlayingThis = track.videoId == activeVideoId,
+                                    downloadState = downloadsByVideoId[track.videoId],
+                                    onClick = { onTrackClick(track, result.tracks) },
+                                    onMoreClick = { onTrackOptions(track) },
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                        }
 
-                if (result.collections.isNotEmpty()) {
-                    item(key = "search_collections_header") {
-                        Text(
-                            text = stringResource(R.string.music_albums_artists_playlists),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
+                        if (result.collections.isNotEmpty()) {
+                            item(key = "search_collections_header") {
+                                Text(
+                                    text = stringResource(R.string.music_albums_artists_playlists),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                )
+                            }
+                            item(key = "search_collections_row") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    items(result.collections, key = { "sc_${it.id}" }) { col ->
+                                        MusicCollectionCard(item = col, onClick = { onCollectionClick(col) })
+                                    }
+                                }
+                            }
+                        }
                     }
-                    item(key = "search_collections_row") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(result.collections, key = { "sc_${it.id}" }) { col ->
-                                MusicCollectionCard(item = col, onClick = { onCollectionClick(col) })
+
+                    MusicSearchFilter.ALBUMS, MusicSearchFilter.ARTISTS, MusicSearchFilter.PLAYLISTS -> {
+                        val mergedCollections = (listOfNotNull(result.topResultCollection) + result.collections)
+                            .distinctBy { it.id }
+                        if (mergedCollections.isNotEmpty()) {
+                            item(key = "collection_list_top_spacer") {
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                            items(mergedCollections, key = { "scl_${it.id}" }) { col ->
+                                MusicSearchCollectionRow(
+                                    item = col,
+                                    isCircle = filter == MusicSearchFilter.ARTISTS ||
+                                        col.type == MusicCollectionType.ARTIST,
+                                    onClick = { onCollectionClick(col) }
+                                )
+                            }
+                        }
+                        if (mergedCollections.isEmpty() && result.tracks.isNotEmpty()) {
+                            items(result.tracks, key = { "sr_fb_${it.videoId}" }) { track ->
+                                MusicCompactTrackRow(
+                                    track = track,
+                                    isPlayingThis = track.videoId == activeVideoId,
+                                    downloadState = downloadsByVideoId[track.videoId],
+                                    onClick = { onTrackClick(track, result.tracks) },
+                                    onMoreClick = { onTrackOptions(track) },
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    MusicSearchFilter.VIDEOS -> {
+                        val mergedVideos = (listOfNotNull(result.topResultTrack) + result.tracks)
+                            .distinctBy { it.videoId }
+                        if (mergedVideos.isNotEmpty()) {
+                            item(key = "videos_list_top_spacer") {
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                            items(mergedVideos, key = { "sv_${it.videoId}" }) { track ->
+                                MusicSearchVideoRow(
+                                    track = track,
+                                    isPlayingThis = track.videoId == activeVideoId,
+                                    downloadState = downloadsByVideoId[track.videoId],
+                                    onClick = { onTrackClick(track, mergedVideos) },
+                                    onMoreClick = { onTrackOptions(track) }
+                                )
                             }
                         }
                     }
@@ -1564,6 +1608,166 @@ private fun MusicSearchOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MusicSearchCollectionRow(
+    item: MusicCollectionItem,
+    isCircle: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MusicArtwork(
+            url = item.thumbnailUrl,
+            contentDescription = item.title,
+            cornerRadius = 8.dp,
+            isCircle = isCircle,
+            modifier = Modifier.size(56.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (item.subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = item.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
+private fun MusicSearchVideoRow(
+    track: MusicTrack,
+    isPlayingThis: Boolean,
+    downloadState: MusicDownloadEntity?,
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (isPlayingThis) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                else Color.Transparent
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(96.dp)
+                .height(54.dp)
+        ) {
+            MusicArtwork(
+                url = track.thumbnailUrl,
+                contentDescription = track.title,
+                cornerRadius = 6.dp,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isPlayingThis) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            } else if (track.durationMs > 0L) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.74f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = formatMusicDuration(track.durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isPlayingThis) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (isPlayingThis) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (downloadState?.status == MusicDownloadStatus.COMPLETED) {
+                    Icon(
+                        imageVector = Icons.Rounded.DownloadDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .padding(end = 2.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Text(
+                    text = track.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        IconButton(
+            onClick = onMoreClick,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = stringResource(R.string.music_more_options),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

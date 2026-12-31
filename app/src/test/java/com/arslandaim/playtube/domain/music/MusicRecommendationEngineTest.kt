@@ -312,7 +312,6 @@ class MusicRecommendationEngineTest {
 
         val shelf = engine.buildForYouShelf(
             mostPlayed = mostPlayed,
-            affinities = emptyList(),
             coPlayEdges = listOf(
                 com.arslandaim.playtube.data.local.music.MusicCoPlayEntity(
                     edgeKey = "fav1->radio_neighbor",
@@ -337,10 +336,7 @@ class MusicRecommendationEngineTest {
 
         assertTrue("For you shelf should be produced", shelf != null)
         assertEquals("For you", shelf!!.title)
-        assertTrue(
-            "Subtitle should reference top played artists, got: ${shelf.subtitle}",
-            shelf.subtitle.orEmpty().contains("The Weeknd") && shelf.subtitle.orEmpty().contains("Daft Punk")
-        )
+        assertEquals("For you shelf header should stay clean without eyebrow subtitle", null, shelf.subtitle)
         val ids = shelf.tracks.map { it.videoId }
         assertFalse("Disliked tracks must be excluded", "disliked_wknd" in ids)
         assertFalse("Quick Picks tracks should be deduplicated when fresh candidates exist", "qp1" in ids)
@@ -397,6 +393,7 @@ class MusicRecommendationEngineTest {
             val forYou = shelves.firstOrNull { it.id == "personalized_for_you" }
             assertTrue("Expected personalized_for_you shelf on Music Home", forYou != null)
             assertEquals("For you", forYou!!.title)
+            assertTrue("All Music Home shelves should have clean headers without eyebrow subtitles", shelves.all { it.subtitle == null })
             assertTrue("For you shelf should have tracks", forYou.tracks.isNotEmpty())
         }
 

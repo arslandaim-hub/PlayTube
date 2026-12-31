@@ -347,7 +347,7 @@ class MusicRecommendationEngine @Inject constructor(
                 MusicShelf(
                     id = "personalized_quick_picks",
                     title = "Quick picks",
-                    subtitle = if (seedIds.isNotEmpty()) "START RADIO FROM A SONG" else "POPULAR RIGHT NOW",
+                    subtitle = null,
                     layout = MusicShelfLayout.QUICK_PICKS_GRID,
                     tracks = rankedQuickPicks
                 )
@@ -357,7 +357,6 @@ class MusicRecommendationEngine @Inject constructor(
         // 2. FOR YOU (Personalized recommendations anchored on user's most-played songs & artists)
         val forYouShelf = buildForYouShelf(
             mostPlayed = mostPlayed,
-            affinities = affinities,
             coPlayEdges = coPlayEdges,
             mostPlayedRadioTracks = mostPlayedRadioTracks,
             candidatePool = (mostPlayedRadioTracks + radioSeedTracks + coPlayTracks + allRemoteTracks),
@@ -424,7 +423,7 @@ class MusicRecommendationEngine @Inject constructor(
             }
             val filteredTracks = shelf.tracks.filterNot { it.videoId in dislikedIds }
             if (filteredTracks.isEmpty() && shelf.collections.isEmpty()) continue
-            resultShelves.add(shelf.copy(tracks = filteredTracks))
+            resultShelves.add(shelf.copy(subtitle = null, tracks = filteredTracks))
         }
 
         // 6. Cold-start fallback if remote home returned empty (e.g. regional throttle)
@@ -438,7 +437,7 @@ class MusicRecommendationEngine @Inject constructor(
                     MusicShelf(
                         id = "fallback_quick_picks",
                         title = "Quick picks",
-                        subtitle = "TRENDING MUSIC",
+                        subtitle = null,
                         layout = MusicShelfLayout.QUICK_PICKS_GRID,
                         tracks = fallbackTracks.take(16)
                     )
@@ -539,7 +538,7 @@ class MusicRecommendationEngine @Inject constructor(
                 MusicShelf(
                     id = "mood_${mood.id}_picks",
                     title = "${mood.label} picks",
-                    subtitle = mood.subtitle.ifBlank { "${mood.label.uppercase(Locale.ROOT)} RADIO" },
+                    subtitle = null,
                     layout = MusicShelfLayout.QUICK_PICKS_GRID,
                     tracks = primaryPicks
                 )
@@ -577,6 +576,7 @@ class MusicRecommendationEngine @Inject constructor(
             if (freshTracks.isEmpty() && freshCollections.isEmpty()) continue
             shelves.add(
                 shelf.copy(
+                    subtitle = null,
                     tracks = freshTracks.map { it.copy(moodTag = mood.id) },
                     collections = freshCollections
                 )
@@ -924,7 +924,6 @@ class MusicRecommendationEngine @Inject constructor(
      */
     internal fun buildForYouShelf(
         mostPlayed: List<MusicHistoryEntity>,
-        affinities: List<MusicArtistAffinityEntity>,
         coPlayEdges: List<MusicCoPlayEntity>,
         mostPlayedRadioTracks: List<MusicTrack>,
         candidatePool: List<MusicTrack>,
@@ -987,28 +986,10 @@ class MusicRecommendationEngine @Inject constructor(
         }
         if (finalTracks.isEmpty()) return null
 
-        val topPlayedArtists = cleanMostPlayed
-            .filter { it.artist.isNotBlank() }
-            .groupBy { normalizeArtistKey(it.artistId, it.artist) }
-            .entries
-            .sortedByDescending { (_, items) -> items.sumOf { it.playCount } }
-            .mapNotNull { (_, items) -> items.firstOrNull()?.artist?.takeIf { it.isNotBlank() } }
-            .distinct()
-            .take(2)
-
-        val subtitle = when {
-            topPlayedArtists.isNotEmpty() -> "BASED ON YOUR MOST PLAYED • ${topPlayedArtists.joinToString(", ")}"
-            affinities.isNotEmpty() -> {
-                val names = affinities.take(2).mapNotNull { it.artistName.takeIf { n -> n.isNotBlank() } }
-                if (names.isNotEmpty()) "INSPIRED BY ${names.joinToString(", ")}" else "CURATED FOR YOUR TASTE"
-            }
-            else -> "CURATED FOR YOUR TASTE"
-        }
-
         return MusicShelf(
             id = "personalized_for_you",
             title = "For you",
-            subtitle = subtitle,
+            subtitle = null,
             layout = MusicShelfLayout.TRACK_CAROUSEL,
             tracks = finalTracks
         )

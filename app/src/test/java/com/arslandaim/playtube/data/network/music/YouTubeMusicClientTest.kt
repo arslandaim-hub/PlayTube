@@ -348,4 +348,86 @@ class YouTubeMusicClientTest {
         assertEquals("focus", chips[1].id)
         assertEquals("liveFocusParam456", chips[1].params)
     }
+
+    @Test
+    fun `mergeAllAndSongsSearchResults combines full song list with ALL top result and collections`() {
+        val topTrack = com.arslandaim.playtube.domain.model.music.MusicTrack(
+            videoId = "top1",
+            title = "Blinding Lights",
+            artist = "The Weeknd",
+            thumbnailUrl = "https://img/top1.jpg"
+        )
+        val song1 = com.arslandaim.playtube.domain.model.music.MusicTrack(
+            videoId = "s1",
+            title = "Starboy",
+            artist = "The Weeknd",
+            thumbnailUrl = "https://img/s1.jpg"
+        )
+        val song2 = com.arslandaim.playtube.domain.model.music.MusicTrack(
+            videoId = "s2",
+            title = "Save Your Tears",
+            artist = "The Weeknd",
+            thumbnailUrl = "https://img/s2.jpg"
+        )
+        val allOnlyTrack = com.arslandaim.playtube.domain.model.music.MusicTrack(
+            videoId = "v3",
+            title = "Live Performance",
+            artist = "The Weeknd",
+            thumbnailUrl = "https://img/v3.jpg"
+        )
+        val album = com.arslandaim.playtube.domain.model.music.MusicCollectionItem(
+            id = "MPREb_after_hours",
+            title = "After Hours",
+            subtitle = "Album • The Weeknd",
+            thumbnailUrl = "https://img/ah.jpg",
+            type = com.arslandaim.playtube.domain.model.music.MusicCollectionType.ALBUM
+        )
+
+        val merged = com.arslandaim.playtube.data.repository.MusicRepositoryImpl.mergeAllAndSongsSearchResults(
+            allResult = com.arslandaim.playtube.domain.model.music.MusicSearchResult(
+                topResultTrack = topTrack,
+                tracks = listOf(song1, allOnlyTrack),
+                collections = listOf(album)
+            ),
+            songsResult = com.arslandaim.playtube.domain.model.music.MusicSearchResult(
+                tracks = listOf(song1, song2)
+            )
+        )
+
+        assertEquals(topTrack, merged.topResultTrack)
+        assertEquals(listOf("s1", "s2", "v3"), merged.tracks.map { it.videoId })
+        assertEquals(listOf("MPREb_after_hours"), merged.collections.map { it.id })
+    }
+
+    @Test
+    fun `mergeAllAndSongsSearchResults preserves top artist collection from ALL search`() {
+        val artistTop = com.arslandaim.playtube.domain.model.music.MusicCollectionItem(
+            id = "UC_artist",
+            title = "Daft Punk",
+            subtitle = "Artist",
+            thumbnailUrl = "https://img/dp.jpg",
+            type = com.arslandaim.playtube.domain.model.music.MusicCollectionType.ARTIST
+        )
+        val song = com.arslandaim.playtube.domain.model.music.MusicTrack(
+            videoId = "dp1",
+            title = "Get Lucky",
+            artist = "Daft Punk",
+            thumbnailUrl = "https://img/dp1.jpg"
+        )
+
+        val merged = com.arslandaim.playtube.data.repository.MusicRepositoryImpl.mergeAllAndSongsSearchResults(
+            allResult = com.arslandaim.playtube.domain.model.music.MusicSearchResult(
+                topResultCollection = artistTop,
+                collections = listOf(artistTop)
+            ),
+            songsResult = com.arslandaim.playtube.domain.model.music.MusicSearchResult(
+                topResultTrack = song,
+                tracks = listOf(song)
+            )
+        )
+
+        assertEquals(null, merged.topResultTrack)
+        assertEquals(artistTop, merged.topResultCollection)
+        assertEquals(listOf("dp1"), merged.tracks.map { it.videoId })
+    }
 }

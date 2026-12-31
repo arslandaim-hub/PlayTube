@@ -36,8 +36,11 @@ import com.arslandaim.playtube.domain.repository.ResolvedMusicStream
 import com.arslandaim.playtube.domain.repository.VideoRepository
 import com.arslandaim.playtube.utils.PTLog
 import com.arslandaim.playtube.utils.VideoUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -100,7 +103,32 @@ class MusicRepositoryImpl @Inject constructor(
         if (trimmed.isEmpty()) return@withContext MusicSearchResult()
 
         val country = getCountryCode()
-        val ytmResult = youTubeMusicClient.search(trimmed, filter, country)
+        val ytmResult = if (filter == MusicSearchFilter.ALL) {
+            coroutineScope {
+                val allDeferred = async {
+                    try {
+                        youTubeMusicClient.search(trimmed, MusicSearchFilter.ALL, country)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        MusicSearchResult()
+                    }
+                }
+                val songsDeferred = async {
+                    try {
+                        youTubeMusicClient.search(trimmed, MusicSearchFilter.SONGS, country)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        MusicSearchResult()
+                    }
+                }
+                mergeAllAndSongsSearchResults(allDeferred.await(), songsDeferred.await())
+            }
+        } else {
+            youTubeMusicClient.search(trimmed, filter, country)
+        }
+
         if (ytmResult.tracks.isNotEmpty() || ytmResult.collections.isNotEmpty() ||
             ytmResult.topResultTrack != null || ytmResult.topResultCollection != null
         ) {
@@ -588,5 +616,28 @@ class MusicRepositoryImpl @Inject constructor(
         private const val TAG = "MusicRepository"
         private const val STREAM_CACHE_TTL_MS = 25L * 60L * 1000L // 25 minutes
         private const val MAX_STREAM_CACHE_ENTRIES = 80
+
+        /**
+         * Combines YouTube Music's unfiltered ALL search (Top Result + preview tracks +
+         * Albums/Artists/Playlists) with the dedicated SONGS search so the unified "All" tab
+         * delivers a full song catalog alongside top results and collections.
+         */
+        internal fun mergeAllAndSongsSearchResults(
+            allResult: MusicSearchResult,
+            songsResult: MusicSearchResult
+        ): MusicSearchResult {
+            val topTrack = allResult.topResultTrack
+                ?: if (allResult.topResultCollection == null) songsResult.topResultTrack else null
+            val topCollection = allResult.topResultCollection
+                ?: if (topTrack == null) songsResult.topResultCollection else null
+            val mergedTracks = (songsResult.tracks + allResult.tracks).distinctBy { it.videoId }
+            val mergedCollections = (allResult.collections + songsResult.collections).distinctBy { it.id }
+            return MusicSearchResult(
+                topResultTrack = topTrack,
+                topResultCollection = topCollection,
+                tracks = mergedTracks,
+                collections = mergedCollections
+            )
+        }
     }
 }
