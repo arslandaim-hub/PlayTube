@@ -224,6 +224,8 @@
     <string name="error_subscriptions_not_found">Файл подписок не найден в ZIP-архиве или выборе</string>
     <string name="error_malformed_history">Повреждённый файл истории</string>
     <string name="error_malformed_csv">Повреждённый CSV-файл подписок</string>
+    <string name="error_newpipe_subscriptions_not_found">Файл подписок NewPipe не найден в ZIP-архиве или выборе</string>
+    <string name="error_malformed_newpipe_subscriptions">Повреждённый файл подписок NewPipe</string>
     <string name="importing_items">Импортировано элементов: %d...</string>
 
     <!-- Player Action & Repeat Modes -->
@@ -249,6 +251,8 @@
     <string name="import_watch_history_desc">Выберите watch-history.json или ZIP из Takeout</string>
     <string name="import_subscriptions">Импорт подписок</string>
     <string name="import_subscriptions_desc">Выберите subscriptions.csv или ZIP из Takeout</string>
+    <string name="newpipe_import">Импорт из NewPipe</string>
+    <string name="import_newpipe_subscriptions_desc">Выберите JSON-файл подписок или резервный ZIP из NewPipe</string>
     <string name="playtube_native_backup">Локальная резервная копия PlayTube</string>
     <string name="create_backup">Создать резервную копию</string>
     <string name="create_backup_desc">Сохранить все данные PlayTube в файл</string>

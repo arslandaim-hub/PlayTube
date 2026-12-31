@@ -13,6 +13,9 @@ interface DataManagerRepository {
     fun importTakeoutHistory(uri: Uri): Flow<ImportProgress>
     fun importTakeoutSubscriptions(uri: Uri): Flow<ImportProgress>
 
+    // NewPipe
+    fun importNewPipeSubscriptions(uri: Uri): Flow<ImportProgress>
+
     // Native Backup
     suspend fun createBackup(uri: Uri): Result<Unit>
     suspend fun restoreBackup(uri: Uri): Result<Unit>

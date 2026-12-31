@@ -69,11 +69,28 @@ class ImportManager internal constructor(
     }
 
     fun importSubscriptions(uri: Uri) {
+        runSubscriptionImport(
+            logLabel = "Subscriptions",
+            importFlow = { dataManagerRepository.importTakeoutSubscriptions(uri) }
+        )
+    }
+
+    fun importNewPipeSubscriptions(uri: Uri) {
+        runSubscriptionImport(
+            logLabel = "NewPipe subscriptions",
+            importFlow = { dataManagerRepository.importNewPipeSubscriptions(uri) }
+        )
+    }
+
+    private fun runSubscriptionImport(
+        logLabel: String,
+        importFlow: () -> kotlinx.coroutines.flow.Flow<ImportProgress>
+    ) {
         if (!_isProcessing.compareAndSet(expect = false, update = true)) return
 
         activeJob = scope.launch {
             try {
-                dataManagerRepository.importTakeoutSubscriptions(uri).collectLatest { progress ->
+                importFlow().collectLatest { progress ->
                     _importProgress.value = progress
                     if (progress is ImportProgress.Success) {
                         _snackbarMessage.tryEmit("Successfully imported ${progress.importedCount} channels")
@@ -84,7 +101,7 @@ class ImportManager internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                runCatching { PTLog.w("ImportManager", "Subscriptions import failed: ${e.message}") }
+                runCatching { PTLog.w("ImportManager", "$logLabel import failed: ${e.message}") }
                 val msg = PlayTubeError.fromThrowable(e).getMessage()
                 _importProgress.value = ImportProgress.Error(msg)
                 _snackbarMessage.tryEmit(msg)

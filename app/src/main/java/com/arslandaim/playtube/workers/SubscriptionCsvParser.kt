@@ -12,7 +12,9 @@ import java.io.InputStreamReader
 
 data class ParsedSubscription(
     val channelId: String,
-    val title: String
+    val title: String,
+    val thumbnailUrl: String? = null,
+    val subscriberCount: Long? = null
 )
 
 /**

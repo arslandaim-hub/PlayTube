@@ -224,6 +224,8 @@
     <string name="error_subscriptions_not_found">Nie znaleziono pliku subskrypcji w ZIP lub wyborze</string>
     <string name="error_malformed_history">Nieprawidłowy format pliku historii</string>
     <string name="error_malformed_csv">Nieprawidłowy format pliku subskrypcji</string>
+    <string name="error_newpipe_subscriptions_not_found">Nie znaleziono pliku subskrypcji NewPipe w ZIP lub wyborze</string>
+    <string name="error_malformed_newpipe_subscriptions">Nieprawidłowy format pliku subskrypcji NewPipe</string>
     <string name="importing_items">Zaimportowano %d elementów...</string>
 
     <!-- Player Action & Repeat Modes -->
@@ -249,6 +251,8 @@
     <string name="import_watch_history_desc">Wybierz plik watch-history.json lub ZIP z Takeout</string>
     <string name="import_subscriptions">Importuj subskrypcje</string>
     <string name="import_subscriptions_desc">Wybierz plik subscriptions.csv lub ZIP z Takeout</string>
+    <string name="newpipe_import">Import z NewPipe</string>
+    <string name="import_newpipe_subscriptions_desc">Wybierz plik JSON subskrypcji lub kopię ZIP z NewPipe</string>
     <string name="playtube_native_backup">Natywna kopia zapasowa PlayTube</string>
     <string name="create_backup">Utwórz kopię zapasową</string>
     <string name="create_backup_desc">Zapisz wszystkie dane PlayTube do pliku</string>

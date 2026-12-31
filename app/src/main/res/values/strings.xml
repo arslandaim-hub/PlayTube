@@ -229,6 +229,8 @@
     <string name="error_subscriptions_not_found">Subscriptions file not found in ZIP or selection</string>
     <string name="error_malformed_history">Malformed history file</string>
     <string name="error_malformed_csv">Malformed subscriptions file</string>
+    <string name="error_newpipe_subscriptions_not_found">NewPipe subscriptions file not found in ZIP or selection</string>
+    <string name="error_malformed_newpipe_subscriptions">Malformed NewPipe subscriptions file</string>
     <string name="importing_items">Imported %d items...</string>
 
     <!-- Player Action & Repeat Modes -->
@@ -252,6 +254,8 @@
     <string name="import_watch_history_desc">Select your watch-history.json or Takeout ZIP</string>
     <string name="import_subscriptions">Import Subscriptions</string>
     <string name="import_subscriptions_desc">Select your subscriptions.csv or Takeout ZIP</string>
+    <string name="newpipe_import">NewPipe Import</string>
+    <string name="import_newpipe_subscriptions_desc">Select your NewPipe subscriptions JSON or backup ZIP</string>
     <string name="playtube_native_backup">PlayTube Native Backup</string>
     <string name="create_backup">Create Backup</string>
     <string name="create_backup_desc">Save all your PlayTube data to a file</string>

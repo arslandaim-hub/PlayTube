@@ -37,6 +37,10 @@ class DataManagementViewModel @Inject constructor(
         importManager.importSubscriptions(uri)
     }
 
+    fun importNewPipeSubscriptions(uri: Uri) {
+        importManager.importNewPipeSubscriptions(uri)
+    }
+
     fun createBackup(uri: Uri) {
         viewModelScope.launch {
             val result = dataManagerRepository.createBackup(uri)

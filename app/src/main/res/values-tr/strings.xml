@@ -240,6 +240,8 @@
     <string name="error_subscriptions_not_found">ZIP veya seçim içinde abonelikler dosyası bulunamadı</string>
     <string name="error_malformed_history">Hatalı geçmiş dosyası formatı</string>
     <string name="error_malformed_csv">Hatalı abonelikler dosyası formatı</string>
+    <string name="error_newpipe_subscriptions_not_found">ZIP veya seçim içinde NewPipe abonelikler dosyası bulunamadı</string>
+    <string name="error_malformed_newpipe_subscriptions">Hatalı NewPipe abonelikler dosyası formatı</string>
     <string name="importing_items">%d öğe içe aktarıldı...</string>
     <string name="audio_track">Ses parçası</string>
     <string name="select_audio_track">Ses parçası seçin</string>
@@ -251,6 +253,8 @@
     <string name="import_watch_history_desc">watch-history.json veya Takeout ZIP dosyanızı seçin</string>
     <string name="import_subscriptions">Abonelikleri İçe Aktar</string>
     <string name="import_subscriptions_desc">subscriptions.csv veya Takeout ZIP dosyanızı seçin</string>
+    <string name="newpipe_import">NewPipe İçe Aktarımı</string>
+    <string name="import_newpipe_subscriptions_desc">NewPipe abonelikler JSON veya yedek ZIP dosyanızı seçin</string>
     <string name="playtube_native_backup">PlayTube Yerel Yedekleme</string>
     <string name="create_backup">Yedek Oluştur</string>
     <string name="create_backup_desc">Tüm PlayTube verilerinizi bir dosyaya kaydedin</string>

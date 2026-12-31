@@ -64,6 +64,10 @@ fun DataManagementScreen(
         uri?.let { viewModel.importSubscriptions(it) }
     }
 
+    val newPipeSubscriptionsPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.importNewPipeSubscriptions(it) }
+    }
+
     val backupCreator = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         uri?.let { viewModel.createBackup(it) }
     }
@@ -114,6 +118,29 @@ fun DataManagementScreen(
                         subtitle = stringResource(R.string.import_subscriptions_desc),
                         icon = Icons.Default.Subscriptions,
                         onClick = { subscriptionsPicker.launch(arrayOf("text/comma-separated-values", "text/csv", "application/zip")) }
+                    )
+                }
+            }
+
+            // NewPipe Import Section
+            item {
+                SettingsGroup(title = stringResource(R.string.newpipe_import)) {
+                    SettingsItem(
+                        title = stringResource(R.string.import_subscriptions),
+                        subtitle = stringResource(R.string.import_newpipe_subscriptions_desc),
+                        icon = Icons.Default.Subscriptions,
+                        onClick = {
+                            newPipeSubscriptionsPicker.launch(
+                                arrayOf(
+                                    "application/json",
+                                    "application/zip",
+                                    "application/x-zip-compressed",
+                                    "text/plain",
+                                    "application/octet-stream",
+                                    "*/*"
+                                )
+                            )
+                        }
                     )
                 }
             }

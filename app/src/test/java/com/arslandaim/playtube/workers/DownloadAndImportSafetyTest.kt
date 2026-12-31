@@ -63,4 +63,25 @@ class DownloadAndImportSafetyTest {
         assertFalse("ImportManager failed to reset isProcessing after exception", manager.isProcessing.value)
         assertTrue(manager.importProgress.value is ImportProgress.Error)
     }
+
+    @Test
+    fun importManagerHandlesNewPipeSubscriptionsAndResetsProcessingFlag() = runBlocking {
+        val repo = mockk<DataManagerRepository>()
+        val uri = mockk<Uri>()
+        every { repo.importNewPipeSubscriptions(uri) } returns flow {
+            emit(ImportProgress.Loading(0.5f, "Saving 25 channels..."))
+            emit(ImportProgress.Success(25))
+        }
+
+        val manager = ImportManager(repo, Dispatchers.Default)
+        manager.importNewPipeSubscriptions(uri)
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (manager.isProcessing.value && System.currentTimeMillis() < deadline) {
+            delay(10)
+        }
+
+        assertFalse("ImportManager stayed locked in isProcessing=true for NewPipe import", manager.isProcessing.value)
+        assertEquals(ImportProgress.Success(25), manager.importProgress.value)
+    }
 }

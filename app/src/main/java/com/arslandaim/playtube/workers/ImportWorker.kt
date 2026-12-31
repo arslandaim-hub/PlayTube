@@ -26,6 +26,7 @@ import com.arslandaim.playtube.data.local.PlayTubeDatabase
 import com.arslandaim.playtube.data.local.SubscriptionEntity
 import com.arslandaim.playtube.domain.usecase.SyncSubscriptionMetadataUseCase
 import com.arslandaim.playtube.R
+import android.database.sqlite.SQLiteDatabase
 import android.util.JsonReader
 import android.util.JsonToken
 import com.arslandaim.playtube.data.repository.TakeoutHistoryItem
@@ -36,6 +37,9 @@ import com.arslandaim.playtube.utils.VideoUtils
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.*
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.util.zip.ZipInputStream
@@ -53,9 +57,11 @@ class ImportWorker @AssistedInject constructor(
         const val KEY_TYPE = "type"
         const val TYPE_HISTORY = "history"
         const val TYPE_SUBSCRIPTIONS = "subscriptions"
+        const val TYPE_NEWPIPE_SUBSCRIPTIONS = "newpipe_subscriptions"
         const val TYPE_SYNC_SUBSCRIPTION_METADATA = "sync_subscription_metadata"
         const val UNIQUE_SUBSCRIPTION_METADATA_SYNC = "playtube_subscription_metadata_sync"
         private const val SUBSCRIPTION_DB_BATCH_SIZE = 500
+        private const val MAX_NEWPIPE_DB_BYTES = 100L * 1024L * 1024L
         
         const val PROGRESS_KEY = "progress"
         const val STATUS_KEY = "status"
@@ -77,6 +83,7 @@ class ImportWorker @AssistedInject constructor(
             when (type) {
                 TYPE_HISTORY -> importHistory(uri)
                 TYPE_SUBSCRIPTIONS -> importSubscriptions(uri)
+                TYPE_NEWPIPE_SUBSCRIPTIONS -> importNewPipeSubscriptions(uri)
                 else -> Result.failure()
             }
         } catch (e: CancellationException) {
@@ -234,6 +241,34 @@ class ImportWorker @AssistedInject constructor(
             return Result.failure(Data.Builder().putString("error", context.getString(R.string.error_malformed_csv)).build())
         }
 
+        return persistParsedSubscriptions(parsedChannels)
+    }
+
+    private suspend fun importNewPipeSubscriptions(uri: Uri): Result {
+        updateProgress(0.05f, context.getString(R.string.loading))
+
+        val parsedChannels = when (val extractResult = readNewPipeSubscriptions(uri)) {
+            is NewPipeReadResult.Success -> extractResult.subscriptions
+            NewPipeReadResult.NotFound -> {
+                return Result.failure(
+                    Data.Builder()
+                        .putString("error", context.getString(R.string.error_newpipe_subscriptions_not_found))
+                        .build()
+                )
+            }
+            NewPipeReadResult.Malformed -> {
+                return Result.failure(
+                    Data.Builder()
+                        .putString("error", context.getString(R.string.error_malformed_newpipe_subscriptions))
+                        .build()
+                )
+            }
+        }
+
+        return persistParsedSubscriptions(parsedChannels)
+    }
+
+    private suspend fun persistParsedSubscriptions(parsedChannels: List<ParsedSubscription>): Result {
         if (parsedChannels.isEmpty()) {
             return Result.success(Data.Builder().putInt(COUNT_KEY, 0).build())
         }
@@ -257,8 +292,8 @@ class ImportWorker @AssistedInject constructor(
                     SubscriptionEntity(
                         channelId = item.channelId,
                         name = item.title.ifBlank { "Unknown Channel" },
-                        thumbnailUrl = null,
-                        subscriberCount = null,
+                        thumbnailUrl = item.thumbnailUrl,
+                        subscriberCount = item.subscriberCount,
                         notificationsEnabled = true
                     )
                 )
@@ -288,6 +323,251 @@ class ImportWorker @AssistedInject constructor(
         enqueueBackgroundMetadataSync()
 
         return Result.success(Data.Builder().putInt(COUNT_KEY, totalCount).build())
+    }
+
+    private sealed class NewPipeReadResult {
+        data class Success(val subscriptions: List<ParsedSubscription>) : NewPipeReadResult()
+        data object NotFound : NewPipeReadResult()
+        data object Malformed : NewPipeReadResult()
+    }
+
+    private fun readNewPipeSubscriptions(uri: Uri): NewPipeReadResult {
+        val cr = context.contentResolver
+        val rawStream = try {
+            cr.openInputStream(uri)
+        } catch (e: Exception) {
+            PTLog.e("ImportWorker", "Unable to open NewPipe subscriptions URI", e)
+            return NewPipeReadResult.NotFound
+        } ?: return NewPipeReadResult.NotFound
+
+        val type = cr.getType(uri)
+        val fileName = getFileName(uri) ?: ""
+
+        return rawStream.use { stream ->
+            val buffered = BufferedInputStream(stream)
+            buffered.mark(8)
+            val header = ByteArray(4)
+            val headerRead = buffered.read(header)
+            buffered.reset()
+
+            val hasZipMagic = headerRead == 4 &&
+                header[0] == 0x50.toByte() &&
+                header[1] == 0x4B.toByte() &&
+                (
+                    (header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) ||
+                    (header[2] == 0x05.toByte() && header[3] == 0x06.toByte())
+                )
+
+            val isZip = hasZipMagic ||
+                type == "application/zip" ||
+                type == "application/x-zip-compressed" ||
+                uri.path?.endsWith(".zip", ignoreCase = true) == true ||
+                fileName.endsWith(".zip", ignoreCase = true)
+
+            if (!isZip) {
+                try {
+                    NewPipeReadResult.Success(NewPipeSubscriptionParser.parse(buffered))
+                } catch (e: Exception) {
+                    PTLog.e("ImportWorker", "Failed to parse NewPipe subscriptions JSON", e)
+                    NewPipeReadResult.Malformed
+                }
+            } else {
+                readNewPipeSubscriptionsFromZip(uri, buffered)
+            }
+        }
+    }
+
+    private fun readNewPipeSubscriptionsFromZip(uri: Uri, bufferedStream: InputStream): NewPipeReadResult {
+        var fallbackJsonEntry: String? = null
+        var fallbackDbEntry: String? = null
+        var sawMalformedCandidate = false
+
+        try {
+            ZipInputStream(bufferedStream).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    val name = entry.name
+                    val baseName = name.substringAfterLast('/')
+                    if (!entry.isDirectory && !name.contains("__MACOSX")) {
+                        when {
+                            name.endsWith(".json", ignoreCase = true) -> {
+                                if (name.lowercase().contains("subscription")) {
+                                    return try {
+                                        NewPipeReadResult.Success(NewPipeSubscriptionParser.parse(zip))
+                                    } catch (e: Exception) {
+                                        PTLog.e("ImportWorker", "Malformed NewPipe subscriptions JSON in ZIP: $name", e)
+                                        NewPipeReadResult.Malformed
+                                    }
+                                }
+                                if (fallbackJsonEntry == null) {
+                                    fallbackJsonEntry = name
+                                }
+                            }
+                            baseName.equals("newpipe.db", ignoreCase = true) -> {
+                                return parseNewPipeDatabaseEntry(zip)
+                            }
+                            baseName.endsWith(".db", ignoreCase = true) -> {
+                                if (fallbackDbEntry == null) {
+                                    fallbackDbEntry = name
+                                }
+                            }
+                        }
+                    }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                }
+            }
+        } catch (e: Exception) {
+            PTLog.e("ImportWorker", "Failed to scan NewPipe ZIP archive", e)
+            return NewPipeReadResult.Malformed
+        }
+
+        fallbackJsonEntry?.let { entryName ->
+            val entryStream = openZipEntry(uri, entryName)
+            if (entryStream != null) {
+                val parsed = entryStream.use { zip ->
+                    try {
+                        NewPipeReadResult.Success(NewPipeSubscriptionParser.parse(zip))
+                    } catch (e: Exception) {
+                        PTLog.w("ImportWorker", "Fallback JSON in ZIP was not NewPipe subscriptions ($entryName): ${e.message}")
+                        sawMalformedCandidate = true
+                        null
+                    }
+                }
+                if (parsed != null) return parsed
+            }
+        }
+
+        fallbackDbEntry?.let { entryName ->
+            val entryStream = openZipEntry(uri, entryName)
+            if (entryStream != null) {
+                return entryStream.use { zip ->
+                    parseNewPipeDatabaseEntry(zip)
+                }
+            }
+        }
+
+        return if (sawMalformedCandidate) NewPipeReadResult.Malformed else NewPipeReadResult.NotFound
+    }
+
+    private fun parseNewPipeDatabaseEntry(zipStream: InputStream): NewPipeReadResult {
+        var tempFile: File? = null
+        return try {
+            tempFile = copyZipEntryToTempFile(zipStream)
+            NewPipeReadResult.Success(parseNewPipeDatabaseFile(tempFile))
+        } catch (e: Exception) {
+            PTLog.e("ImportWorker", "Failed to read NewPipe database backup", e)
+            NewPipeReadResult.Malformed
+        } finally {
+            tempFile?.let { file ->
+                runCatching { file.delete() }
+                runCatching { File("${file.absolutePath}-wal").delete() }
+                runCatching { File("${file.absolutePath}-shm").delete() }
+                runCatching { File("${file.absolutePath}-journal").delete() }
+            }
+        }
+    }
+
+    private fun copyZipEntryToTempFile(zipStream: InputStream): File {
+        val tempFile = File.createTempFile("newpipe_import_", ".db", context.cacheDir)
+        try {
+            FileOutputStream(tempFile).use { output ->
+                val buffer = ByteArray(8192)
+                var totalBytes = 0L
+                while (true) {
+                    val read = zipStream.read(buffer)
+                    if (read == -1) break
+                    totalBytes += read
+                    if (totalBytes > MAX_NEWPIPE_DB_BYTES) {
+                        throw IllegalArgumentException("NewPipe database exceeds maximum allowed size")
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
+            return tempFile
+        } catch (e: Exception) {
+            runCatching { tempFile.delete() }
+            throw e
+        }
+    }
+
+    private fun parseNewPipeDatabaseFile(dbFile: File): List<ParsedSubscription> {
+        val db = SQLiteDatabase.openDatabase(
+            dbFile.absolutePath,
+            null,
+            SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+        )
+        return db.use { sqlite ->
+            val columns = HashSet<String>()
+            sqlite.rawQuery("PRAGMA table_info(subscriptions)", null).use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0) {
+                        cursor.getString(nameIdx)?.lowercase()?.let { columns.add(it) }
+                    }
+                }
+            }
+
+            if (!columns.contains("url")) {
+                throw IllegalArgumentException("NewPipe database does not contain a valid subscriptions table")
+            }
+
+            val hasServiceId = columns.contains("service_id")
+            val hasName = columns.contains("name")
+            val hasAvatarUrl = columns.contains("avatar_url")
+            val hasSubscriberCount = columns.contains("subscriber_count")
+
+            val selectCols = buildList {
+                add("url")
+                if (hasServiceId) add("service_id")
+                if (hasName) add("name")
+                if (hasAvatarUrl) add("avatar_url")
+                if (hasSubscriberCount) add("subscriber_count")
+            }
+            val whereClause = if (hasServiceId) {
+                " WHERE service_id = ${NewPipeSubscriptionParser.YOUTUBE_SERVICE_ID}"
+            } else {
+                ""
+            }
+            val query = "SELECT ${selectCols.joinToString(", ")} FROM subscriptions$whereClause"
+
+            val byChannelId = LinkedHashMap<String, ParsedSubscription>()
+            sqlite.rawQuery(query, null).use { cursor ->
+                val urlIdx = cursor.getColumnIndex("url")
+                val serviceIdIdx = if (hasServiceId) cursor.getColumnIndex("service_id") else -1
+                val nameIdx = if (hasName) cursor.getColumnIndex("name") else -1
+                val avatarIdx = if (hasAvatarUrl) cursor.getColumnIndex("avatar_url") else -1
+                val subCountIdx = if (hasSubscriberCount) cursor.getColumnIndex("subscriber_count") else -1
+
+                while (cursor.moveToNext()) {
+                    val url = if (urlIdx >= 0 && !cursor.isNull(urlIdx)) cursor.getString(urlIdx) else null
+                    val serviceId = if (serviceIdIdx >= 0 && !cursor.isNull(serviceIdIdx)) cursor.getInt(serviceIdIdx) else null
+                    val name = if (nameIdx >= 0 && !cursor.isNull(nameIdx)) cursor.getString(nameIdx)?.trim().orEmpty() else ""
+                    val avatarUrl = if (avatarIdx >= 0 && !cursor.isNull(avatarIdx)) {
+                        NewPipeSubscriptionParser.normalizeThumbnailUrl(cursor.getString(avatarIdx))
+                    } else {
+                        null
+                    }
+                    val subCount = if (subCountIdx >= 0 && !cursor.isNull(subCountIdx)) {
+                        NewPipeSubscriptionParser.normalizeSubscriberCount(cursor.getLong(subCountIdx))
+                    } else {
+                        null
+                    }
+
+                    val channelId = NewPipeSubscriptionParser.extractYouTubeChannelId(url, serviceId) ?: continue
+                    NewPipeSubscriptionParser.addDeduplicated(
+                        target = byChannelId,
+                        candidate = ParsedSubscription(
+                            channelId = channelId,
+                            title = name,
+                            thumbnailUrl = avatarUrl,
+                            subscriberCount = subCount
+                        )
+                    )
+                }
+            }
+            byChannelId.values.toList()
+        }
     }
 
     private fun enqueueBackgroundMetadataSync() {

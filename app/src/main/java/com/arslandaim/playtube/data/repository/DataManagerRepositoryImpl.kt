@@ -41,28 +41,54 @@ class DataManagerRepositoryImpl @Inject constructor(
     private val json: Json
 ) : DataManagerRepository {
 
-    override fun importTakeoutHistory(uri: Uri): Flow<ImportProgress> = flow {
+    override fun importTakeoutHistory(uri: Uri): Flow<ImportProgress> =
+        enqueueImportWork(
+            uri = uri,
+            type = ImportWorker.TYPE_HISTORY,
+            logLabel = "History"
+        )
+
+    override fun importTakeoutSubscriptions(uri: Uri): Flow<ImportProgress> =
+        enqueueImportWork(
+            uri = uri,
+            type = ImportWorker.TYPE_SUBSCRIPTIONS,
+            logLabel = "Subscriptions"
+        )
+
+    override fun importNewPipeSubscriptions(uri: Uri): Flow<ImportProgress> =
+        enqueueImportWork(
+            uri = uri,
+            type = ImportWorker.TYPE_NEWPIPE_SUBSCRIPTIONS,
+            logLabel = "NewPipe subscriptions"
+        )
+
+    private fun enqueueImportWork(
+        uri: Uri,
+        type: String,
+        logLabel: String
+    ): Flow<ImportProgress> = flow {
         emit(ImportProgress.Loading(0f, "Queuing background import..."))
-        
+
         val workRequest = OneTimeWorkRequestBuilder<ImportWorker>()
-            .setInputData(workDataOf(
-                ImportWorker.KEY_URI to uri.toString(),
-                ImportWorker.KEY_TYPE to ImportWorker.TYPE_HISTORY
-            ))
+            .setInputData(
+                workDataOf(
+                    ImportWorker.KEY_URI to uri.toString(),
+                    ImportWorker.KEY_TYPE to type
+                )
+            )
             .build()
-        
+
         val workManager = WorkManager.getInstance(context)
         workManager.enqueue(workRequest)
 
-        // Observe the work status and emit progress
         val workInfoFlow = workManager.getWorkInfoByIdFlow(workRequest.id)
-        
+
         workInfoFlow.collect { workInfo ->
             if (workInfo == null) return@collect
-            
+
             val progress = workInfo.progress.getFloat(ImportWorker.PROGRESS_KEY, 0f)
             val status = workInfo.progress.getString(ImportWorker.STATUS_KEY) ?: "Importing..."
-            
+
             when (workInfo.state) {
                 androidx.work.WorkInfo.State.RUNNING -> {
                     emit(ImportProgress.Loading(progress, status))
@@ -77,49 +103,8 @@ class DataManagerRepositoryImpl @Inject constructor(
                     emit(ImportProgress.Error(error))
                     currentCoroutineContext().cancel()
                 }
-                else -> {}
-            }
-        }
-    }.catch { e -> 
-        if (e !is CancellationException) {
-            PTLog.w("DataManager", "History import flow failed: ${e.message}")
-            emit(ImportProgress.Error(com.arslandaim.playtube.utils.PlayTubeError.fromThrowable(e).getMessage()))
-        }
-    }.flowOn(Dispatchers.IO)
-
-    override fun importTakeoutSubscriptions(uri: Uri): Flow<ImportProgress> = flow {
-        emit(ImportProgress.Loading(0f, "Queuing background import..."))
-        
-        val workRequest = OneTimeWorkRequestBuilder<ImportWorker>()
-            .setInputData(workDataOf(
-                ImportWorker.KEY_URI to uri.toString(),
-                ImportWorker.KEY_TYPE to ImportWorker.TYPE_SUBSCRIPTIONS
-            ))
-            .build()
-        
-        val workManager = WorkManager.getInstance(context)
-        workManager.enqueue(workRequest)
-
-        val workInfoFlow = workManager.getWorkInfoByIdFlow(workRequest.id)
-        
-        workInfoFlow.collect { workInfo ->
-            if (workInfo == null) return@collect
-            
-            val progress = workInfo.progress.getFloat(ImportWorker.PROGRESS_KEY, 0f)
-            val status = workInfo.progress.getString(ImportWorker.STATUS_KEY) ?: "Importing..."
-            
-            when (workInfo.state) {
-                androidx.work.WorkInfo.State.RUNNING -> {
-                    emit(ImportProgress.Loading(progress, status))
-                }
-                androidx.work.WorkInfo.State.SUCCEEDED -> {
-                    val count = workInfo.outputData.getInt(ImportWorker.COUNT_KEY, 0)
-                    emit(ImportProgress.Success(count))
-                    currentCoroutineContext().cancel()
-                }
-                androidx.work.WorkInfo.State.FAILED -> {
-                    val error = workInfo.outputData.getString("error") ?: "Background import failed"
-                    emit(ImportProgress.Error(error))
+                androidx.work.WorkInfo.State.CANCELLED -> {
+                    emit(ImportProgress.Error("Background import cancelled"))
                     currentCoroutineContext().cancel()
                 }
                 else -> {}
@@ -127,7 +112,7 @@ class DataManagerRepositoryImpl @Inject constructor(
         }
     }.catch { e ->
         if (e !is CancellationException) {
-            PTLog.w("DataManager", "Subscriptions import flow failed: ${e.message}")
+            PTLog.w("DataManager", "$logLabel import flow failed: ${e.message}")
             emit(ImportProgress.Error(com.arslandaim.playtube.utils.PlayTubeError.fromThrowable(e).getMessage()))
         }
     }.flowOn(Dispatchers.IO)
