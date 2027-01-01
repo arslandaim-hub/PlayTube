@@ -261,7 +261,8 @@ class MusicRepositoryImpl @Inject constructor(
                     isLocalFile = true,
                     mimeType = downloaded.mimeType,
                     bitrateKbps = downloaded.bitrateKbps,
-                    durationMs = downloaded.durationMs
+                    durationMs = downloaded.durationMs,
+                    contentLength = localFile.length()
                 )
             }
         }
@@ -337,7 +338,8 @@ class MusicRepositoryImpl @Inject constructor(
                     mimeType = chosen.mimeType ?: "audio/mp4",
                     bitrateKbps = kbps(chosen).takeIf { it > 0 } ?: 128,
                     durationMs = direct.durationMs,
-                    userAgent = direct.userAgent
+                    userAgent = direct.userAgent,
+                    contentLength = chosen.size
                 )
             }
         }
@@ -362,7 +364,8 @@ class MusicRepositoryImpl @Inject constructor(
             mimeType = chosen?.mimeType ?: "audio/mp4",
             bitrateKbps = chosen?.bitrate?.let { if (it > 1000) it / 1000 else it } ?: 128,
             durationMs = bundle.durationMs,
-            userAgent = bundle.clientUserAgent
+            userAgent = bundle.clientUserAgent,
+            contentLength = chosen?.size ?: -1L
         )
     }
 

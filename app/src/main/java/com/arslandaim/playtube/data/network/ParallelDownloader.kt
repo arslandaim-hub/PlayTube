@@ -15,6 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class ParallelDownloader(
@@ -22,7 +23,42 @@ class ParallelDownloader(
     private val missionDao: MissionDao
 ) {
     private val semaphore = Semaphore(4) // Max 4 parallel chunks
-    private val CHUNK_SIZE = 4L * 1024 * 1024 // 4MB
+    private val requestCounter = AtomicInteger(1)
+
+    companion object {
+        internal const val VIDEO_CHUNK_SIZE = 4L * 1024 * 1024 // 4MB for video streams
+        internal const val AUDIO_MIN_CHUNK_SIZE = 256L * 1024 // 256KB floor for audio chunks
+        internal const val AUDIO_MAX_CHUNK_SIZE = 1024L * 1024 // 1MB ceiling to avoid YouTube CDN throttling
+        private const val AUDIO_TARGET_CHUNKS = 4L
+
+        /**
+         * Video streams keep 4 MB chunks to preserve resumable chunk cadence on large files.
+         * Audio streams (typically 2-6 MB) are split into 4 concurrent 256 KB-1 MB chunks so
+         * YouTube's googlevideo.com CDN does not throttle them to single-stream playback pacing.
+         */
+        internal fun computeChunkSize(
+            totalSize: Long,
+            type: com.arslandaim.playtube.data.local.ChunkType
+        ): Long {
+            if (type != com.arslandaim.playtube.data.local.ChunkType.AUDIO) {
+                return VIDEO_CHUNK_SIZE
+            }
+            if (totalSize <= 0L) return AUDIO_MIN_CHUNK_SIZE
+            return ((totalSize + AUDIO_TARGET_CHUNKS - 1L) / AUDIO_TARGET_CHUNKS)
+                .coerceIn(AUDIO_MIN_CHUNK_SIZE, AUDIO_MAX_CHUNK_SIZE)
+        }
+
+        /**
+         * Appends an incrementing `rn` (request number) query param to googlevideo.com URLs
+         * when not already present, matching official player range-request behavior.
+         */
+        internal fun decorateRangeUrl(url: String, requestNumber: Int): String {
+            if (!url.contains("googlevideo.com", ignoreCase = true)) return url
+            if (url.contains("&rn=") || url.contains("?rn=")) return url
+            val separator = if (url.contains('?')) '&' else '?'
+            return "$url${separator}rn=$requestNumber"
+        }
+    }
 
     suspend fun download(
         url: String,
@@ -78,11 +114,12 @@ class ParallelDownloader(
         totalSize: Long,
         type: com.arslandaim.playtube.data.local.ChunkType
     ): List<DownloadChunkEntity> {
+        val chunkSize = computeChunkSize(totalSize, type)
         val chunks = mutableListOf<DownloadChunkEntity>()
         var start = 0L
         var index = 0
         while (start < totalSize) {
-            val end = (start + CHUNK_SIZE - 1).coerceAtMost(totalSize - 1)
+            val end = (start + chunkSize - 1).coerceAtMost(totalSize - 1)
             val chunk = DownloadChunkEntity(
                 missionId = missionId,
                 chunkIndex = index++,
@@ -142,8 +179,9 @@ class ParallelDownloader(
                 return
             }
 
+            val requestUrl = decorateRangeUrl(url, requestCounter.getAndIncrement())
             val request = Request.Builder()
-                .url(url)
+                .url(requestUrl)
                 .header("User-Agent", Constants.resolveStreamUserAgent(url))
                 .header("Accept-Encoding", "identity")
                 .header("Range", "bytes=$start-${chunk.endByte}")
@@ -211,8 +249,9 @@ class ParallelDownloader(
                     }
                     
                     // Fallback: Try GET with Range 0-0 if HEAD fails or returned 0
+                    val probeUrl = decorateRangeUrl(url, requestCounter.getAndIncrement())
                     val getRequest = Request.Builder()
-                        .url(url)
+                        .url(probeUrl)
                         .header("User-Agent", streamUserAgent)
                         .header("Accept-Encoding", "identity")
                         .header("Range", "bytes=0-0")

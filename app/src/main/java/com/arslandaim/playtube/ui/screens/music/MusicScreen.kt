@@ -1412,7 +1412,7 @@ private fun MusicSearchOverlay(
                         if (result.tracks.isNotEmpty()) {
                             item(key = "search_songs_header") {
                                 Text(
-                                    text = stringResource(R.string.music_filter_songs),
+                                    text = stringResource(R.string.music_tab_related),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -1791,6 +1791,9 @@ private fun MusicCollectionDetailView(
     onCollectionClick: (MusicCollectionItem) -> Unit
 ) {
     val isArtist = detail.type == MusicCollectionType.ARTIST
+    val isDownloadedSongsView = detail.source is MusicDetailSource.DownloadedSongs
+    val allAlreadyDownloaded = detail.tracks.isNotEmpty() &&
+        detail.tracks.all { downloadsByVideoId[it.videoId]?.status == MusicDownloadStatus.COMPLETED }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1808,11 +1811,25 @@ private fun MusicCollectionDetailView(
             }
             Row {
                 if (detail.tracks.isNotEmpty()) {
-                    IconButton(onClick = onDownloadAll) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = stringResource(R.string.music_download_all)
-                        )
+                    if (!isDownloadedSongsView) {
+                        IconButton(
+                            onClick = onDownloadAll,
+                            enabled = !allAlreadyDownloaded
+                        ) {
+                            Icon(
+                                imageVector = if (allAlreadyDownloaded) {
+                                    Icons.Rounded.DownloadDone
+                                } else {
+                                    Icons.Rounded.Download
+                                },
+                                contentDescription = stringResource(R.string.music_download_all),
+                                tint = if (allAlreadyDownloaded) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground
+                                }
+                            )
+                        }
                     }
                     IconButton(onClick = onShare) {
                         Icon(

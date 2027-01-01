@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arslandaim.playtube.data.local.PreferencesManager
 import com.arslandaim.playtube.data.local.music.MusicDownloadEntity
+import com.arslandaim.playtube.data.local.music.MusicDownloadStatus
 import com.arslandaim.playtube.data.local.music.MusicHistoryEntity
 import com.arslandaim.playtube.data.local.music.MusicLikeEntity
 import com.arslandaim.playtube.data.local.music.MusicPlaylistEntity
@@ -752,8 +753,22 @@ class MusicViewModel @Inject constructor(
     fun downloadTracks(tracks: List<MusicTrack>) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
-            downloadManager.downloadTracks(tracks)
-            emitMessage("Downloading ${tracks.size} songs")
+            val existingById = downloads.value.associateBy { it.videoId }
+            val pending = tracks
+                .distinctBy { it.videoId }
+                .filter { track ->
+                    val status = existingById[track.videoId]?.status
+                    status != MusicDownloadStatus.COMPLETED &&
+                        status != MusicDownloadStatus.DOWNLOADING &&
+                        status != MusicDownloadStatus.QUEUED
+                }
+            if (pending.isEmpty()) {
+                emitMessage("All songs already downloaded")
+                return@launch
+            }
+            downloadManager.downloadTracks(pending)
+            val label = if (pending.size == 1) "song" else "songs"
+            emitMessage("Downloading ${pending.size} $label")
         }
     }
 

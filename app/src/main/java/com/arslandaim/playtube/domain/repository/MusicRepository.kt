@@ -31,7 +31,8 @@ data class ResolvedMusicStream(
     val mimeType: String?,
     val bitrateKbps: Int,
     val durationMs: Long,
-    val userAgent: String? = null
+    val userAgent: String? = null,
+    val contentLength: Long = -1L
 )
 
 interface MusicRepository {
