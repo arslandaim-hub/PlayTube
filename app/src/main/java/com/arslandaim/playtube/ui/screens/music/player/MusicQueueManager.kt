@@ -52,8 +52,15 @@ class MusicQueueManager @Inject constructor() {
             clear()
             return null
         }
+        val targetVideoId = tracks.getOrNull(startIndex)?.videoId
         val deduped = tracks.distinctBy { it.videoId }
-        val safeIndex = startIndex.coerceIn(0, deduped.lastIndex)
+        val safeIndex = if (targetVideoId != null) {
+            deduped.indexOfFirst { it.videoId == targetVideoId }
+                .takeIf { it >= 0 }
+                ?: startIndex.coerceIn(0, deduped.lastIndex)
+        } else {
+            startIndex.coerceIn(0, deduped.lastIndex)
+        }
         unshuffledQueue = deduped
 
         if (shuffle) {
@@ -259,6 +266,19 @@ class MusicQueueManager @Inject constructor() {
         val idx = _currentIndex.value
         if (list.isEmpty() || idx !in list.indices) return 0
         return (list.lastIndex - idx).coerceAtLeast(0)
+    }
+
+    fun hasNext(): Boolean {
+        val list = _queue.value
+        val idx = _currentIndex.value
+        if (list.isEmpty() || idx !in list.indices) return false
+        return idx < list.lastIndex || _repeatMode.value == MusicRepeatMode.ALL || _isAutoplayEnabled.value
+    }
+
+    fun hasPrevious(): Boolean {
+        val list = _queue.value
+        val idx = _currentIndex.value
+        return list.isNotEmpty() && idx in list.indices
     }
 
     fun clear() {

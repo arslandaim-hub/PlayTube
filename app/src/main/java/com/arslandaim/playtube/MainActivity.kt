@@ -696,6 +696,7 @@ class MainActivity : AppCompatActivity() {
                     musicRepository = musicRepository,
                     bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgress else 0.dp,
                     isVideoPlayerActive = isVideoPlayerActive,
+                    navController = navController,
                     onWatchVideo = { videoId ->
                         musicPlaybackManager.suspendForVideoMode()
                         playerViewModel.loadVideo(

@@ -8,6 +8,7 @@ package com.arslandaim.playtube.ui.screens.music.player
 import com.arslandaim.playtube.domain.model.music.MusicRepeatMode
 import com.arslandaim.playtube.domain.model.music.MusicTrack
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,6 +38,60 @@ class MusicQueueManagerTest {
             manager.queue.value.map { it.videoId }
         )
         assertEquals("next1", manager.next(isAutoAdvance = false)?.videoId)
+    }
+
+    @Test
+    fun `setQueue preserves intended track when duplicates appear before startIndex`() {
+        val manager = MusicQueueManager()
+        // History-like list with duplicate "a" before user's tapped track "c" at index 3
+        val tracks = listOf(track("a"), track("b"), track("a"), track("c"), track("d"))
+        val started = manager.setQueue(tracks, startIndex = 3)
+
+        assertEquals("c", started?.videoId)
+        assertEquals(listOf("a", "b", "c", "d"), manager.queue.value.map { it.videoId })
+        assertEquals(2, manager.currentIndex.value)
+        assertEquals("c", manager.currentTrack.value?.videoId)
+    }
+
+    @Test
+    fun `setQueue resolves duplicate tapped at later index to its deduplicated track`() {
+        val manager = MusicQueueManager()
+        val tracks = listOf(track("a"), track("b"), track("a"), track("c"))
+        val started = manager.setQueue(tracks, startIndex = 2)
+
+        assertEquals("a", started?.videoId)
+        assertEquals(0, manager.currentIndex.value)
+        assertEquals("a", manager.currentTrack.value?.videoId)
+    }
+
+    @Test
+    fun `hasNext and hasPrevious reflect queue bounds repeat mode and autoplay`() {
+        val manager = MusicQueueManager()
+        assertFalse(manager.hasNext())
+        assertFalse(manager.hasPrevious())
+
+        manager.setQueue(listOf(track("1"), track("2")), startIndex = 0)
+        assertTrue(manager.hasNext())
+        assertTrue(manager.hasPrevious()) // Previous restarts current track even at index 0
+
+        manager.jumpTo(1) // last track
+        manager.setAutoplayEnabled(false)
+        assertFalse(manager.hasNext())
+
+        // Enabling autoplay exposes next for radio continuation
+        manager.setAutoplayEnabled(true)
+        assertTrue(manager.hasNext())
+
+        // With autoplay off, Repeat ALL wraps around so hasNext is true
+        manager.setAutoplayEnabled(false)
+        manager.cycleRepeatMode() // OFF -> ALL
+        assertEquals(MusicRepeatMode.ALL, manager.repeatMode.value)
+        assertTrue(manager.hasNext())
+
+        // Repeat ONE at last track with autoplay off does not have a distinct next item
+        manager.cycleRepeatMode() // ALL -> ONE
+        assertEquals(MusicRepeatMode.ONE, manager.repeatMode.value)
+        assertFalse(manager.hasNext())
     }
 
     @Test

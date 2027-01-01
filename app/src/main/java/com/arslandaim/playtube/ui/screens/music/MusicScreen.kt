@@ -184,6 +184,7 @@ fun MusicScreen(
     val activeDetail by viewModel.activeDetail.collectAsState()
     val currentTrack by viewModel.playbackManager.queueManager.currentTrack.collectAsState()
     val isMiniPlayerVisible by viewModel.playbackManager.isMiniPlayerVisible.collectAsState()
+    val isPlayerExpanded by viewModel.playbackManager.isPlayerExpanded.collectAsState()
     val isSuspendedForVideoMode by viewModel.playbackManager.isSuspendedForVideoMode.collectAsState()
     val isEffectiveMiniBarVisible = isMiniPlayerVisible && !isSuspendedForVideoMode
 
@@ -200,7 +201,7 @@ fun MusicScreen(
         }
     }
 
-    BackHandler(enabled = activeDetail != null || isSettingsOpen || isSearchOpen) {
+    BackHandler(enabled = !isPlayerExpanded && (activeDetail != null || isSettingsOpen || isSearchOpen)) {
         when {
             activeDetail != null -> viewModel.navigateBackDetail()
             isSettingsOpen -> viewModel.closeSettings()
@@ -1163,11 +1164,7 @@ private fun MusicLibraryContent(
                 Surface(
                     onClick = onCreatePlaylist,
                     shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        width = 0.75.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    )
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1198,10 +1195,6 @@ private fun MusicLibraryContent(
                     onClick = onCreatePlaylist,
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        width = 0.75.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1256,10 +1249,6 @@ private fun MusicLibraryContent(
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        width = 0.75.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1330,10 +1319,6 @@ private fun LibraryBentoTile(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        ),
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -1344,8 +1329,8 @@ private fun LibraryBentoTile(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
                         .background(accentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1353,7 +1338,7 @@ private fun LibraryBentoTile(
                         imageVector = icon,
                         contentDescription = null,
                         tint = accentColor,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(25.dp)
                     )
                 }
                 if (showActiveIndicator) {
@@ -1399,10 +1384,6 @@ private fun LibraryWideSmartCard(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1413,8 +1394,8 @@ private fun LibraryWideSmartCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(accentColor.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -1422,7 +1403,7 @@ private fun LibraryWideSmartCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(25.dp)
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))

@@ -57,6 +57,9 @@ class MusicPlaybackService : MediaSessionService() {
             .setChannelName(R.string.music_playback_channel)
             .setNotificationId(NOTIFICATION_ID)
             .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_notification_playtube)
+            }
         setMediaNotificationProvider(notificationProvider)
 
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -75,7 +78,9 @@ class MusicPlaybackService : MediaSessionService() {
             override fun getAvailableCommands(): Player.Commands {
                 return super.getAvailableCommands().buildUpon()
                     .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     .add(Player.COMMAND_PLAY_PAUSE)
                     .add(Player.COMMAND_STOP)
                     .build()
@@ -84,18 +89,32 @@ class MusicPlaybackService : MediaSessionService() {
             override fun isCommandAvailable(command: Int): Boolean {
                 return when (command) {
                     Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> musicPlaybackManager.queueManager.hasNext()
                     Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> musicPlaybackManager.queueManager.hasPrevious()
                     Player.COMMAND_PLAY_PAUSE,
                     Player.COMMAND_STOP -> true
                     else -> super.isCommandAvailable(command)
                 }
             }
 
+            override fun hasNextMediaItem(): Boolean = musicPlaybackManager.queueManager.hasNext()
+
+            override fun hasPreviousMediaItem(): Boolean = musicPlaybackManager.queueManager.hasPrevious()
+
             override fun seekToNext() {
                 musicPlaybackManager.skipToNext(isAutoAdvance = false)
             }
 
+            override fun seekToNextMediaItem() {
+                musicPlaybackManager.skipToNext(isAutoAdvance = false)
+            }
+
             override fun seekToPrevious() {
+                musicPlaybackManager.skipToPrevious()
+            }
+
+            override fun seekToPreviousMediaItem() {
                 musicPlaybackManager.skipToPrevious()
             }
 

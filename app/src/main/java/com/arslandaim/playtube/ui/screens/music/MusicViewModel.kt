@@ -385,6 +385,9 @@ class MusicViewModel @Inject constructor(
     }
 
     fun closeSearch() {
+        searchJob?.cancel()
+        suggestionJob?.cancel()
+        _isSearching.value = false
         _isSearchOpen.value = false
         _searchQuery.value = ""
         _searchSuggestions.value = emptyList()
@@ -396,6 +399,7 @@ class MusicViewModel @Inject constructor(
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
         if (query.isBlank()) {
+            suggestionJob?.cancel()
             _searchSuggestions.value = emptyList()
             _searchResult.value = null
             _searchError.value = null
@@ -461,8 +465,8 @@ class MusicViewModel @Inject constructor(
     // --- Detail Screens ---
 
     fun openCollection(item: MusicCollectionItem) {
-        if (item.tracks.isNotEmpty()) {
-            val detail = MusicDetailUiState(
+        val detail = if (item.tracks.isNotEmpty()) {
+            MusicDetailUiState(
                 source = MusicDetailSource.Remote(item),
                 title = item.title,
                 subtitle = item.subtitle,
@@ -471,59 +475,18 @@ class MusicViewModel @Inject constructor(
                 tracks = item.tracks,
                 isLoading = false
             )
-            pushDetail(detail)
-            viewModelScope.launch {
-                val saved = musicRepository.isRemoteCollectionSaved(item.id)
-                updateCurrentDetail { it.copy(isSavedToLibrary = saved) }
-            }
-            return
+        } else {
+            MusicDetailUiState(
+                source = MusicDetailSource.Remote(item),
+                title = item.title,
+                subtitle = item.subtitle,
+                thumbnailUrl = item.thumbnailUrl,
+                type = item.type,
+                isLoading = true
+            )
         }
-
-        val placeholder = MusicDetailUiState(
-            source = MusicDetailSource.Remote(item),
-            title = item.title,
-            subtitle = item.subtitle,
-            thumbnailUrl = item.thumbnailUrl,
-            type = item.type,
-            isLoading = true
-        )
-        pushDetail(placeholder)
-        detailJob?.cancel()
-        detailJob = viewModelScope.launch {
-            try {
-                val fetched = musicRepository.fetchCollectionDetail(
-                    browseId = item.id,
-                    fallbackTitle = item.title,
-                    fallbackType = item.type
-                )
-                val saved = musicRepository.isRemoteCollectionSaved(item.id)
-                if (fetched != null) {
-                    updateCurrentDetail {
-                        it.copy(
-                            title = fetched.title.ifBlank { item.title },
-                            subtitle = fetched.subtitle.ifBlank { item.subtitle },
-                            description = fetched.description,
-                            thumbnailUrl = fetched.thumbnailUrl.ifBlank { item.thumbnailUrl },
-                            type = fetched.type,
-                            tracks = fetched.tracks,
-                            relatedCollections = fetched.relatedCollections,
-                            isLoading = false,
-                            isSavedToLibrary = saved
-                        )
-                    }
-                } else {
-                    updateCurrentDetail {
-                        it.copy(isLoading = false, error = "Could not load tracks")
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                updateCurrentDetail {
-                    it.copy(isLoading = false, error = e.message ?: "Failed to load collection")
-                }
-            }
-        }
+        pushDetail(detail)
+        bindDetailSource(detail)
     }
 
     fun openArtist(artistId: String?, artistName: String) {
@@ -544,117 +507,65 @@ class MusicViewModel @Inject constructor(
     }
 
     fun openLocalPlaylist(playlist: MusicPlaylistEntity) {
-        pushDetail(
-            MusicDetailUiState(
-                source = MusicDetailSource.LocalPlaylist(playlist.id),
-                title = playlist.name,
-                subtitle = playlist.description.orEmpty(),
-                thumbnailUrl = playlist.thumbnailUrl.orEmpty(),
-                type = if (playlist.isAlbum) MusicCollectionType.ALBUM else MusicCollectionType.PLAYLIST,
-                isLoading = true,
-                isSavedToLibrary = true,
-                localPlaylistId = playlist.id
-            )
+        val detail = MusicDetailUiState(
+            source = MusicDetailSource.LocalPlaylist(playlist.id),
+            title = playlist.name,
+            subtitle = playlist.description.orEmpty(),
+            thumbnailUrl = playlist.thumbnailUrl.orEmpty(),
+            type = if (playlist.isAlbum) MusicCollectionType.ALBUM else MusicCollectionType.PLAYLIST,
+            isLoading = true,
+            isSavedToLibrary = true,
+            localPlaylistId = playlist.id
         )
-        detailJob?.cancel()
-        detailJob = viewModelScope.launch {
-            musicRepository.observePlaylistTracks(playlist.id).collect { entities ->
-                val tracks = entities.map { it.toMusicTrack() }
-                updateCurrentDetail {
-                    it.copy(
-                        tracks = tracks,
-                        thumbnailUrl = it.thumbnailUrl.ifBlank { tracks.firstOrNull()?.thumbnailUrl.orEmpty() },
-                        subtitle = "${tracks.size} songs",
-                        isLoading = false
-                    )
-                }
-            }
-        }
+        pushDetail(detail)
+        bindDetailSource(detail)
     }
 
     fun openLikedSongs() {
-        pushDetail(
-            MusicDetailUiState(
-                source = MusicDetailSource.LikedSongs,
-                title = "Liked Music",
-                type = MusicCollectionType.PLAYLIST,
-                isLoading = true,
-                isSavedToLibrary = true
-            )
+        val detail = MusicDetailUiState(
+            source = MusicDetailSource.LikedSongs,
+            title = "Liked Music",
+            type = MusicCollectionType.PLAYLIST,
+            isLoading = true,
+            isSavedToLibrary = true
         )
-        detailJob?.cancel()
-        detailJob = viewModelScope.launch {
-            musicRepository.observeLikedTracks().collect { entities ->
-                val tracks = entities.map { it.toMusicTrack() }
-                updateCurrentDetail {
-                    it.copy(
-                        tracks = tracks,
-                        thumbnailUrl = tracks.firstOrNull()?.thumbnailUrl.orEmpty(),
-                        subtitle = "${tracks.size} liked songs",
-                        isLoading = false
-                    )
-                }
-            }
-        }
+        pushDetail(detail)
+        bindDetailSource(detail)
     }
 
     fun openDownloadedSongs() {
-        pushDetail(
-            MusicDetailUiState(
-                source = MusicDetailSource.DownloadedSongs,
-                title = "Downloaded Music",
-                type = MusicCollectionType.PLAYLIST,
-                isLoading = true,
-                isSavedToLibrary = true
-            )
+        val detail = MusicDetailUiState(
+            source = MusicDetailSource.DownloadedSongs,
+            title = "Downloaded Music",
+            type = MusicCollectionType.PLAYLIST,
+            isLoading = true,
+            isSavedToLibrary = true
         )
-        detailJob?.cancel()
-        detailJob = viewModelScope.launch {
-            downloadManager.observeCompletedDownloads().collect { entities ->
-                val tracks = entities.map { it.toMusicTrack() }
-                updateCurrentDetail {
-                    it.copy(
-                        tracks = tracks,
-                        thumbnailUrl = tracks.firstOrNull()?.thumbnailUrl.orEmpty(),
-                        subtitle = "${tracks.size} offline songs",
-                        isLoading = false
-                    )
-                }
-            }
-        }
+        pushDetail(detail)
+        bindDetailSource(detail)
     }
 
     fun openRecentHistory() {
-        pushDetail(
-            MusicDetailUiState(
-                source = MusicDetailSource.RecentHistory,
-                title = "Listening History",
-                type = MusicCollectionType.PLAYLIST,
-                isLoading = true,
-                isSavedToLibrary = true
-            )
+        val detail = MusicDetailUiState(
+            source = MusicDetailSource.RecentHistory,
+            title = "Listening History",
+            type = MusicCollectionType.PLAYLIST,
+            isLoading = true,
+            isSavedToLibrary = true
         )
-        detailJob?.cancel()
-        detailJob = viewModelScope.launch {
-            musicRepository.observeHistory(100).collect { entities ->
-                val tracks = entities.map { it.toMusicTrack() }
-                updateCurrentDetail {
-                    it.copy(
-                        tracks = tracks,
-                        thumbnailUrl = tracks.firstOrNull()?.thumbnailUrl.orEmpty(),
-                        subtitle = "${tracks.size} recently played",
-                        isLoading = false
-                    )
-                }
-            }
-        }
+        pushDetail(detail)
+        bindDetailSource(detail)
     }
 
     fun navigateBackDetail(): Boolean {
         if (detailStack.isEmpty()) return false
         detailJob?.cancel()
         detailStack.removeLast()
-        _activeDetail.value = detailStack.lastOrNull()
+        val restored = detailStack.lastOrNull()
+        _activeDetail.value = restored
+        if (restored != null) {
+            bindDetailSource(restored)
+        }
         return true
     }
 
@@ -664,9 +575,136 @@ class MusicViewModel @Inject constructor(
         _activeDetail.value = null
     }
 
+    private fun bindDetailSource(state: MusicDetailUiState) {
+        detailJob?.cancel()
+        when (val source = state.source) {
+            is MusicDetailSource.Remote -> {
+                val item = source.item
+                val needsFetch = state.isLoading || (state.tracks.isEmpty() && state.error == null)
+                detailJob = viewModelScope.launch {
+                    if (!needsFetch) {
+                        val saved = runCatching {
+                            musicRepository.isRemoteCollectionSaved(item.id)
+                        }.getOrDefault(state.isSavedToLibrary)
+                        updateDetailIfTop(source) { it.copy(isSavedToLibrary = saved) }
+                        return@launch
+                    }
+                    try {
+                        val fetched = musicRepository.fetchCollectionDetail(
+                            browseId = item.id,
+                            fallbackTitle = item.title,
+                            fallbackType = item.type
+                        )
+                        val saved = musicRepository.isRemoteCollectionSaved(item.id)
+                        if (fetched != null) {
+                            updateDetailIfTop(source) {
+                                it.copy(
+                                    title = fetched.title.ifBlank { item.title },
+                                    subtitle = fetched.subtitle.ifBlank { item.subtitle },
+                                    description = fetched.description,
+                                    thumbnailUrl = fetched.thumbnailUrl.ifBlank { item.thumbnailUrl },
+                                    type = fetched.type,
+                                    tracks = fetched.tracks,
+                                    relatedCollections = fetched.relatedCollections,
+                                    isLoading = false,
+                                    isSavedToLibrary = saved
+                                )
+                            }
+                        } else {
+                            updateDetailIfTop(source) {
+                                it.copy(isLoading = false, error = "Could not load tracks")
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        updateDetailIfTop(source) {
+                            it.copy(isLoading = false, error = e.message ?: "Failed to load collection")
+                        }
+                    }
+                }
+            }
+
+            is MusicDetailSource.LocalPlaylist -> {
+                detailJob = viewModelScope.launch {
+                    musicRepository.observePlaylistTracks(source.playlistId).collect { entities ->
+                        val tracks = entities.map { it.toMusicTrack() }
+                        updateDetailIfTop(source) {
+                            it.copy(
+                                tracks = tracks,
+                                thumbnailUrl = it.thumbnailUrl.ifBlank { tracks.firstOrNull()?.thumbnailUrl.orEmpty() },
+                                subtitle = "${tracks.size} songs",
+                                isLoading = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            MusicDetailSource.LikedSongs -> {
+                detailJob = viewModelScope.launch {
+                    musicRepository.observeLikedTracks().collect { entities ->
+                        val tracks = entities.map { it.toMusicTrack() }
+                        updateDetailIfTop(source) {
+                            it.copy(
+                                tracks = tracks,
+                                thumbnailUrl = tracks.firstOrNull()?.thumbnailUrl.orEmpty(),
+                                subtitle = "${tracks.size} liked songs",
+                                isLoading = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            MusicDetailSource.DownloadedSongs -> {
+                detailJob = viewModelScope.launch {
+                    downloadManager.observeCompletedDownloads().collect { entities ->
+                        val tracks = entities.map { it.toMusicTrack() }
+                        updateDetailIfTop(source) {
+                            it.copy(
+                                tracks = tracks,
+                                thumbnailUrl = tracks.firstOrNull()?.thumbnailUrl.orEmpty(),
+                                subtitle = "${tracks.size} offline songs",
+                                isLoading = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            MusicDetailSource.RecentHistory -> {
+                detailJob = viewModelScope.launch {
+                    musicRepository.observeHistory(100).collect { entities ->
+                        val tracks = entities.map { it.toMusicTrack() }
+                        updateDetailIfTop(source) {
+                            it.copy(
+                                tracks = tracks,
+                                thumbnailUrl = tracks.firstOrNull()?.thumbnailUrl.orEmpty(),
+                                subtitle = "${tracks.size} recently played",
+                                isLoading = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun pushDetail(state: MusicDetailUiState) {
         detailStack.addLast(state)
         _activeDetail.value = state
+    }
+
+    private fun updateDetailIfTop(
+        expectedSource: MusicDetailSource,
+        transform: (MusicDetailUiState) -> MusicDetailUiState
+    ) {
+        val top = detailStack.lastOrNull() ?: return
+        if (top.source != expectedSource) return
+        val updated = transform(top)
+        detailStack[detailStack.lastIndex] = updated
+        _activeDetail.value = updated
     }
 
     private fun updateCurrentDetail(transform: (MusicDetailUiState) -> MusicDetailUiState) {
@@ -845,7 +883,7 @@ class MusicViewModel @Inject constructor(
                     relatedCollections = detail.relatedCollections
                 )
             )
-            updateCurrentDetail { it.copy(isSavedToLibrary = true) }
+            updateDetailIfTop(remoteSource) { it.copy(isSavedToLibrary = true) }
             emitMessage("Saved to Music Library")
         }
     }

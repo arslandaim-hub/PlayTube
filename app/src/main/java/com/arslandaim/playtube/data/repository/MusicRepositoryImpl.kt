@@ -37,8 +37,10 @@ import com.arslandaim.playtube.domain.repository.VideoRepository
 import com.arslandaim.playtube.utils.PTLog
 import com.arslandaim.playtube.utils.VideoUtils
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -70,7 +72,8 @@ class MusicRepositoryImpl @Inject constructor(
     )
 
     private val streamCache = ConcurrentHashMap<String, CachedAudioStream>()
-    private val inFlightStreams = ConcurrentHashMap<String, CompletableDeferred<ResolvedMusicStream?>>()
+    private val inFlightStreams = ConcurrentHashMap<String, Deferred<ResolvedMusicStream?>>()
+    private val streamResolutionScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private suspend fun getCountryCode(): String {
         return runCatching { preferencesManager.contentCountry.first() }
@@ -277,36 +280,52 @@ class MusicRepositoryImpl @Inject constructor(
             if (cached != null && cached.expiresAtMs > now) {
                 return@withContext cached.stream
             }
-            // Coalesce concurrent requests (e.g. user pressed Next while prefetch was already running)
+            // Coalesce concurrent requests (e.g. user pressed Next while prefetch was already running).
+            // Because in-flight tasks run on streamResolutionScope, cancelling a prefetch caller never
+            // cancels or poisons a foreground playback caller awaiting the same Deferred.
             val existing = inFlightStreams[cacheKey]
             if (existing != null) {
-                return@withContext existing.await()
+                val coalesced = existing.await()
+                if (coalesced != null) return@withContext coalesced
             }
         }
 
-        val deferred = CompletableDeferred<ResolvedMusicStream?>()
-        val previous = if (!forceRefresh) inFlightStreams.putIfAbsent(cacheKey, deferred) else null
-        if (previous != null) {
-            return@withContext previous.await()
-        }
+        val deferred = streamResolutionScope.async {
+            val resolved = runCatching {
+                resolveAudioStreamUncached(videoId, quality, forceRefresh)
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                PTLog.w(TAG, "Stream resolution failed for $videoId: ${e.message}")
+            }.getOrNull()
 
-        try {
-            val resolved = resolveAudioStreamUncached(videoId, quality, forceRefresh)
             if (resolved != null) {
-                pruneStreamCacheIfNeeded(now)
+                val completedAt = System.currentTimeMillis()
+                pruneStreamCacheIfNeeded(completedAt)
                 streamCache[cacheKey] = CachedAudioStream(
                     stream = resolved,
-                    expiresAtMs = now + STREAM_CACHE_TTL_MS
+                    expiresAtMs = completedAt + STREAM_CACHE_TTL_MS
                 )
             }
-            deferred.complete(resolved)
             resolved
-        } catch (t: Throwable) {
-            deferred.complete(null)
-            throw t
-        } finally {
+        }
+        deferred.invokeOnCompletion {
             inFlightStreams.remove(cacheKey, deferred)
         }
+
+        val activeDeferred = if (forceRefresh) {
+            inFlightStreams[cacheKey] = deferred
+            deferred
+        } else {
+            val previous = inFlightStreams.putIfAbsent(cacheKey, deferred)
+            if (previous != null) {
+                deferred.cancel()
+                previous
+            } else {
+                deferred
+            }
+        }
+
+        activeDeferred.await()
     }
 
     override suspend fun prefetchAudioStream(

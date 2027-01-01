@@ -36,6 +36,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -107,10 +108,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,6 +142,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -203,6 +209,7 @@ fun MusicPlayerOverlay(
     bottomBarHeight: Dp,
     isVideoPlayerActive: Boolean,
     onWatchVideo: (String) -> Unit,
+    navController: NavHostController? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -307,11 +314,27 @@ fun MusicPlayerOverlay(
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var pendingConfirmation by remember { mutableStateOf<PlayerPendingConfirmation?>(null) }
 
-    BackHandler(enabled = isExpanded) {
-        if (activePanel != null) {
+    val currentBackStackEntry by navController?.currentBackStackEntryAsState()
+        ?: remember { mutableStateOf(null) }
+    val currentRoute = currentBackStackEntry?.destination?.route
+
+    LaunchedEffect(isExpanded) {
+        if (!isExpanded) {
             activePanel = null
-        } else {
-            playbackManager.minimizePlayer()
+        }
+    }
+
+    // Register BackHandler strictly while expanded and re-key on panel/route changes so it
+    // always sits at the TOP of OnBackPressedDispatcher above NavHost and MusicScreen.
+    if (isExpanded) {
+        key(isExpanded, activePanel, currentRoute) {
+            BackHandler(enabled = true) {
+                if (activePanel != null) {
+                    activePanel = null
+                } else {
+                    playbackManager.minimizePlayer()
+                }
+            }
         }
     }
 
@@ -413,6 +436,11 @@ fun MusicPlayerOverlay(
                     }
                     .clip(RoundedCornerShape(topStart = dismissCornerDp, topEnd = dismissCornerDp))
                     .then(backgroundModifier)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
@@ -714,8 +742,8 @@ fun MusicPlayerOverlay(
                     Spacer(modifier = Modifier.height(18.dp))
 
                     // Sleek Custom Scrubbable SeekBar + Clean Timestamps
-                    var isDraggingSlider by remember { mutableStateOf(false) }
-                    var sliderPosition by remember { mutableFloatStateOf(0f) }
+                    var isDraggingSlider by remember(track.videoId) { mutableStateOf(false) }
+                    var sliderPosition by remember(track.videoId) { mutableFloatStateOf(0f) }
                     var showRemainingTime by remember { mutableStateOf(false) }
                     val safeDuration = durationMs.coerceAtLeast(1L)
                     val displayedPosition = if (isDraggingSlider) {
@@ -743,7 +771,9 @@ fun MusicPlayerOverlay(
                             sliderPosition = frac
                         },
                         onSeekEnd = { frac ->
-                            playbackManager.seekTo((frac * safeDuration).toLong())
+                            if (durationMs > 0L) {
+                                playbackManager.seekTo((frac * safeDuration).toLong())
+                            }
                             isDraggingSlider = false
                         }
                     )
@@ -783,10 +813,14 @@ fun MusicPlayerOverlay(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Tactile Like Bounce Animation
+                    // Tactile Like Bounce Animation (only triggers on user like tap, not on track skips)
+                    var likeBounceTrigger by remember(track.videoId) { mutableIntStateOf(0) }
                     val likeScale = remember { Animatable(1f) }
-                    LaunchedEffect(likeStatus) {
-                        if (likeStatus == MusicLikeStatus.LIKED) {
+                    LaunchedEffect(track.videoId) {
+                        likeScale.snapTo(1f)
+                    }
+                    LaunchedEffect(likeBounceTrigger) {
+                        if (likeBounceTrigger > 0) {
                             likeScale.animateTo(1.24f, tween(110))
                             likeScale.animateTo(
                                 1f,
@@ -795,8 +829,6 @@ fun MusicPlayerOverlay(
                                     stiffness = Spring.StiffnessMedium
                                 )
                             )
-                        } else {
-                            likeScale.snapTo(1f)
                         }
                     }
 
@@ -808,7 +840,12 @@ fun MusicPlayerOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         IconButton(
-                            onClick = { playbackManager.toggleLikeCurrent() },
+                            onClick = {
+                                if (likeStatus != MusicLikeStatus.LIKED) {
+                                    likeBounceTrigger++
+                                }
+                                playbackManager.toggleLikeCurrent()
+                            },
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
@@ -1069,6 +1106,25 @@ fun MusicPlayerOverlay(
                             )
                         }
                     }
+                }
+
+                // --- Dimmed Tap-to-Dismiss Scrim behind Companion Drawer ---
+                AnimatedVisibility(
+                    visible = activePanel != null,
+                    enter = fadeIn(tween(200)),
+                    exit = fadeOut(tween(180)),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { activePanel = null }
+                            )
+                    )
                 }
 
                 // --- Sliding Companion Drawer (UP NEXT / LYRICS / RELATED) with Swipe-Down-to-Close ---
@@ -1880,6 +1936,9 @@ private fun MusicSleekSeekBar(
         label = "seekbar_thumb_r"
     )
     var latestFraction by remember { mutableFloatStateOf(progress) }
+    val currentOnSeekStart by rememberUpdatedState(onSeekStart)
+    val currentOnSeekChange by rememberUpdatedState(onSeekChange)
+    val currentOnSeekEnd by rememberUpdatedState(onSeekEnd)
 
     Box(
         modifier = Modifier
@@ -1888,8 +1947,8 @@ private fun MusicSleekSeekBar(
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onSeekStart(frac)
-                    onSeekEnd(frac)
+                    currentOnSeekStart(frac)
+                    currentOnSeekEnd(frac)
                 }
             }
             .pointerInput(Unit) {
@@ -1897,18 +1956,18 @@ private fun MusicSleekSeekBar(
                     onDragStart = { offset ->
                         val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         latestFraction = frac
-                        onSeekStart(frac)
+                        currentOnSeekStart(frac)
                     },
                     onHorizontalDrag = { change, _ ->
                         val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         latestFraction = frac
-                        onSeekChange(frac)
+                        currentOnSeekChange(frac)
                     },
                     onDragEnd = {
-                        onSeekEnd(latestFraction)
+                        currentOnSeekEnd(latestFraction)
                     },
                     onDragCancel = {
-                        onSeekEnd(latestFraction)
+                        currentOnSeekEnd(latestFraction)
                     }
                 )
             },
