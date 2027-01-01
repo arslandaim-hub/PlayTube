@@ -469,6 +469,7 @@
     <string name="music_settings_wifi_only">Download over Wi-Fi only</string>
     <string name="music_settings_wifi_only_desc">Only download music when connected to an unmetered Wi-Fi network</string>
     <string name="music_settings_clear_cache">Clear audio cache</string>
+    <string name="music_settings_clear_cache_confirm">Clear cached audio streams (%1$s)? Songs will re-buffer over the network when played again. Downloaded music will not be affected.</string>
     <string name="music_settings_cache_used">%s used • Frees cached stream buffers</string>
     <string name="music_settings_section_privacy">Recommendations &amp; privacy</string>
     <string name="music_settings_pause_history">Pause listening history</string>
@@ -487,4 +488,17 @@
     <string name="music_settings_amoled_color">AMOLED dynamic artwork background</string>
     <string name="music_settings_amoled_color_desc">Subtly tint the audio player background from album artwork on AMOLED displays</string>
     <string name="music_settings_amoled_unavailable">Unavailable — requires an AMOLED/OLED display</string>
+    <string name="music_remove_action">Remove</string>
+    <string name="music_confirm_delete_playlist_title">Delete playlist?</string>
+    <string name="music_confirm_delete_playlist_msg">Delete \"%1$s\"? All tracks inside this local playlist will be removed. This cannot be undone.</string>
+    <string name="music_confirm_delete_search_title">Delete search item?</string>
+    <string name="music_confirm_delete_search_msg">Remove \"%1$s\" from your recent music searches?</string>
+    <string name="music_confirm_remove_download_title">Remove download?</string>
+    <string name="music_confirm_remove_download_msg">Delete the offline audio file for \"%1$s\"? You can download it again later.</string>
+    <string name="music_confirm_cancel_download_title">Cancel download?</string>
+    <string name="music_confirm_cancel_download_msg">Stop downloading \"%1$s\"?</string>
+    <string name="music_confirm_remove_from_playlist_title">Remove from playlist?</string>
+    <string name="music_confirm_remove_from_playlist_msg">Remove \"%1$s\" from this playlist?</string>
+    <string name="music_confirm_remove_from_queue_title">Remove from queue?</string>
+    <string name="music_confirm_remove_from_queue_msg">Remove \"%1$s\" from the current queue?</string>
 </resources>

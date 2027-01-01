@@ -73,6 +73,7 @@ private enum class MusicSettingsDialog {
     NONE,
     STREAMING_QUALITY,
     DOWNLOAD_QUALITY,
+    CONFIRM_CLEAR_CACHE,
     CONFIRM_CLEAR_HISTORY,
     CONFIRM_CLEAR_SEARCH,
     CONFIRM_RESET_TASTE
@@ -118,6 +119,9 @@ fun MusicSettingsScreen(
     val context = LocalContext.current
     val isAmoledDisplay = LocalIsAmoledDisplay.current
     var activeDialog by remember { mutableStateOf(MusicSettingsDialog.NONE) }
+    val formattedCache = remember(audioCacheSizeBytes) {
+        MusicViewModel.formatStorageSize(audioCacheSizeBytes)
+    }
     val equalizerUnavailableMsg = stringResource(R.string.music_equalizer_unavailable)
 
     Column(
@@ -217,7 +221,6 @@ fun MusicSettingsScreen(
 
             // --- 2. Downloads & Storage ---
             item(key = "section_downloads") {
-                val formattedCache = MusicViewModel.formatStorageSize(audioCacheSizeBytes)
                 val formattedDownloads = MusicViewModel.formatStorageSize(downloadedStorageBytes)
                 MusicSettingsGroup(title = stringResource(R.string.music_settings_section_downloads)) {
                     MusicSettingsClickableRow(
@@ -247,7 +250,7 @@ fun MusicSettingsScreen(
                         title = stringResource(R.string.music_settings_clear_cache),
                         subtitle = stringResource(R.string.music_settings_cache_used, formattedCache),
                         showChevron = false,
-                        onClick = onClearAudioCache
+                        onClick = { activeDialog = MusicSettingsDialog.CONFIRM_CLEAR_CACHE }
                     )
                 }
             }
@@ -330,6 +333,19 @@ fun MusicSettingsScreen(
                 onDismiss = { activeDialog = MusicSettingsDialog.NONE },
                 onSelect = {
                     onSelectDownloadQuality(it)
+                    activeDialog = MusicSettingsDialog.NONE
+                }
+            )
+        }
+
+        MusicSettingsDialog.CONFIRM_CLEAR_CACHE -> {
+            MusicConfirmDialog(
+                title = stringResource(R.string.music_settings_clear_cache),
+                message = stringResource(R.string.music_settings_clear_cache_confirm, formattedCache),
+                confirmLabel = stringResource(R.string.clear),
+                onDismiss = { activeDialog = MusicSettingsDialog.NONE },
+                onConfirm = {
+                    onClearAudioCache()
                     activeDialog = MusicSettingsDialog.NONE
                 }
             )
@@ -555,31 +571,6 @@ private fun QualityPickerDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.cancel))
-            }
-        }
-    )
-}
-
-@Composable
-private fun MusicConfirmDialog(
-    title: String,
-    message: String,
-    confirmLabel: String,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = title, fontWeight = FontWeight.Bold) },
-        text = { Text(text = message, style = MaterialTheme.typography.bodyMedium) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(text = confirmLabel, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.cancel))
             }
         }
     )

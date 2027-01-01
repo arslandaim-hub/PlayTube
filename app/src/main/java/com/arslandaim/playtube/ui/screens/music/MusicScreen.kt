@@ -191,6 +191,7 @@ fun MusicScreen(
     var saveToPlaylistTrack by remember { mutableStateOf<MusicTrack?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var pendingTrackForNewPlaylist by remember { mutableStateOf<MusicTrack?>(null) }
+    var pendingConfirmation by remember { mutableStateOf<MusicPendingConfirmation?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarMessage.collect { message ->
@@ -279,10 +280,15 @@ fun MusicScreen(
                             )
                         },
                         onDeletePlaylist = detail.localPlaylistId?.let { id ->
-                            { viewModel.deletePlaylist(id) }
+                            {
+                                pendingConfirmation = MusicPendingConfirmation.DeletePlaylist(
+                                    playlistId = id,
+                                    title = detail.title
+                                )
+                            }
                         },
                         onClearHistory = if (detail.source is MusicDetailSource.RecentHistory) {
-                            { viewModel.clearHistory() }
+                            { pendingConfirmation = MusicPendingConfirmation.ClearListeningHistory }
                         } else null,
                         onTrackClick = { track ->
                             val idx = detail.tracks.indexOfFirst { it.videoId == track.videoId }.coerceAtLeast(0)
@@ -317,8 +323,12 @@ fun MusicScreen(
                         onQueryChange = { viewModel.updateSearchQuery(it) },
                         onSubmit = { viewModel.submitSearch(it) },
                         onSelectFilter = { viewModel.selectSearchFilter(it) },
-                        onDeleteHistory = { viewModel.deleteSearchHistory(it) },
-                        onClearHistory = { viewModel.clearSearchHistory() },
+                        onDeleteHistory = { query ->
+                            pendingConfirmation = MusicPendingConfirmation.DeleteSearchQuery(query)
+                        },
+                        onClearHistory = {
+                            pendingConfirmation = MusicPendingConfirmation.ClearSearchHistory
+                        },
                         onTrackClick = { track, queue ->
                             viewModel.playTrack(track = track, queue = queue, startRadio = queue.size <= 1)
                         },
@@ -512,7 +522,13 @@ fun MusicScreen(
             onToggleLike = { viewModel.toggleLike(track) },
             onDownloadOrRemove = {
                 if (dl != null && dl.status != MusicDownloadStatus.FAILED) {
-                    viewModel.removeDownload(track.videoId)
+                    val isInProgress = dl.status == MusicDownloadStatus.DOWNLOADING ||
+                        dl.status == MusicDownloadStatus.QUEUED
+                    pendingConfirmation = MusicPendingConfirmation.RemoveDownload(
+                        videoId = track.videoId,
+                        title = track.title,
+                        isInProgress = isInProgress
+                    )
                 } else {
                     viewModel.downloadTrack(track)
                 }
@@ -528,7 +544,13 @@ fun MusicScreen(
             },
             onDislike = { viewModel.dislikeTrack(track) },
             onRemoveFromLocalPlaylist = plId?.let { id ->
-                { viewModel.removeTrackFromPlaylist(id, track.videoId) }
+                {
+                    pendingConfirmation = MusicPendingConfirmation.RemoveFromPlaylist(
+                        playlistId = id,
+                        videoId = track.videoId,
+                        title = track.title
+                    )
+                }
             }
         )
     }
@@ -558,6 +580,125 @@ fun MusicScreen(
             }
         )
     }
+
+    pendingConfirmation?.let { pending ->
+        when (pending) {
+            is MusicPendingConfirmation.DeletePlaylist -> {
+                MusicConfirmDialog(
+                    title = stringResource(R.string.music_confirm_delete_playlist_title),
+                    message = stringResource(R.string.music_confirm_delete_playlist_msg, pending.title),
+                    confirmLabel = stringResource(R.string.delete),
+                    onDismiss = { pendingConfirmation = null },
+                    onConfirm = {
+                        viewModel.deletePlaylist(pending.playlistId)
+                        pendingConfirmation = null
+                    }
+                )
+            }
+
+            MusicPendingConfirmation.ClearListeningHistory -> {
+                MusicConfirmDialog(
+                    title = stringResource(R.string.music_settings_clear_history),
+                    message = stringResource(R.string.music_settings_clear_history_confirm),
+                    confirmLabel = stringResource(R.string.clear_all),
+                    onDismiss = { pendingConfirmation = null },
+                    onConfirm = {
+                        viewModel.clearHistory()
+                        pendingConfirmation = null
+                    }
+                )
+            }
+
+            MusicPendingConfirmation.ClearSearchHistory -> {
+                MusicConfirmDialog(
+                    title = stringResource(R.string.music_settings_clear_search_history),
+                    message = stringResource(R.string.music_settings_clear_search_confirm),
+                    confirmLabel = stringResource(R.string.clear_all),
+                    onDismiss = { pendingConfirmation = null },
+                    onConfirm = {
+                        viewModel.clearSearchHistory()
+                        pendingConfirmation = null
+                    }
+                )
+            }
+
+            is MusicPendingConfirmation.DeleteSearchQuery -> {
+                MusicConfirmDialog(
+                    title = stringResource(R.string.music_confirm_delete_search_title),
+                    message = stringResource(R.string.music_confirm_delete_search_msg, pending.query),
+                    confirmLabel = stringResource(R.string.delete),
+                    onDismiss = { pendingConfirmation = null },
+                    onConfirm = {
+                        viewModel.deleteSearchHistory(pending.query)
+                        pendingConfirmation = null
+                    }
+                )
+            }
+
+            is MusicPendingConfirmation.RemoveDownload -> {
+                MusicConfirmDialog(
+                    title = stringResource(
+                        if (pending.isInProgress) {
+                            R.string.music_confirm_cancel_download_title
+                        } else {
+                            R.string.music_confirm_remove_download_title
+                        }
+                    ),
+                    message = stringResource(
+                        if (pending.isInProgress) {
+                            R.string.music_confirm_cancel_download_msg
+                        } else {
+                            R.string.music_confirm_remove_download_msg
+                        },
+                        pending.title
+                    ),
+                    confirmLabel = stringResource(
+                        if (pending.isInProgress) {
+                            R.string.music_cancel_download
+                        } else {
+                            R.string.music_remove_action
+                        }
+                    ),
+                    onDismiss = { pendingConfirmation = null },
+                    onConfirm = {
+                        viewModel.removeDownload(pending.videoId)
+                        pendingConfirmation = null
+                    }
+                )
+            }
+
+            is MusicPendingConfirmation.RemoveFromPlaylist -> {
+                MusicConfirmDialog(
+                    title = stringResource(R.string.music_confirm_remove_from_playlist_title),
+                    message = stringResource(R.string.music_confirm_remove_from_playlist_msg, pending.title),
+                    confirmLabel = stringResource(R.string.music_remove_action),
+                    onDismiss = { pendingConfirmation = null },
+                    onConfirm = {
+                        viewModel.removeTrackFromPlaylist(pending.playlistId, pending.videoId)
+                        pendingConfirmation = null
+                    }
+                )
+            }
+        }
+    }
+}
+
+private sealed interface MusicPendingConfirmation {
+    data class DeletePlaylist(val playlistId: Long, val title: String) : MusicPendingConfirmation
+    data object ClearListeningHistory : MusicPendingConfirmation
+    data object ClearSearchHistory : MusicPendingConfirmation
+    data class DeleteSearchQuery(val query: String) : MusicPendingConfirmation
+    data class RemoveDownload(
+        val videoId: String,
+        val title: String,
+        val isInProgress: Boolean
+    ) : MusicPendingConfirmation
+
+    data class RemoveFromPlaylist(
+        val playlistId: Long,
+        val videoId: String,
+        val title: String
+    ) : MusicPendingConfirmation
 }
 
 @Composable
