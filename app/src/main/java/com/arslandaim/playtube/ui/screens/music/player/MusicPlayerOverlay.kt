@@ -122,13 +122,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -160,6 +164,7 @@ import com.arslandaim.playtube.ui.theme.DisplayCapabilityUtils
 import com.arslandaim.playtube.ui.theme.LocalIsAmoledDisplay
 import com.arslandaim.playtube.ui.theme.LocalIsDarkTheme
 import com.arslandaim.playtube.ui.theme.MusicPlayerSurfacePalette
+import com.arslandaim.playtube.ui.theme.PlayTubeTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -319,7 +324,7 @@ fun MusicPlayerOverlay(
             .fillMaxSize()
             .zIndex(if (isExpanded) 180f else 120f)
     ) {
-        // --- Sleek Edge-to-Edge Docked Mini Audio Player ---
+        // --- Floating Tinted Card Mini Audio Player ---
         AnimatedVisibility(
             visible = showMiniPlayer,
             enter = slideInVertically(
@@ -340,11 +345,17 @@ fun MusicPlayerOverlay(
                 palette = palette,
                 isPlaying = isPlaying,
                 isBuffering = isBuffering,
+                isLiked = likeStatus == MusicLikeStatus.LIKED,
+                isDownloaded = currentDownload?.status == MusicDownloadStatus.COMPLETED,
                 progress = if (durationMs > 0L) {
                     (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                 } else 0f,
+                bufferedProgress = if (durationMs > 0L) {
+                    (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f,
                 onExpand = { playbackManager.expandPlayer() },
                 onTogglePlayPause = { playbackManager.togglePlayPause() },
+                onToggleLike = { playbackManager.toggleLikeCurrent() },
                 onNext = { playbackManager.skipToNext() },
                 onPrevious = { playbackManager.skipToPrevious() },
                 onDismiss = { playbackManager.stopAndDismiss() }
@@ -1469,11 +1480,12 @@ private sealed interface PlayerPendingConfirmation {
 }
 
 /**
- * Flagship edge-to-edge docked YouTube Music–grade Mini Audio Player.
- * - Full-width flush above the bottom navigation bar (`64.dp` height)
- * - Crisp `0.5.dp` top hairline divider & bottom-edge `2.dp` hairline progress bar
+ * Floating Tinted Card Mini Audio Player.
+ * - Elevated rounded card (`18.dp` radius) floating cleanly above the bottom navigation bar
+ * - Hardware-gated AMOLED horizontal artwork gradient wash; crisp pure Light/Dark surface otherwise
+ * - Artwork with live playing equalizer badge, offline indicator dot, quick Like action,
+ *   high-contrast circular Play/Pause button, Skip Next, and inset rounded progress bar
  * - Swipe left/right to change track, swipe up to expand, swipe down to dismiss
- * - Strictly follows Light Mode (white), Dark Mode (black/dark), and AMOLED-only subtle tint
  */
 @Composable
 private fun MusicMiniPlayerBar(
@@ -1481,13 +1493,18 @@ private fun MusicMiniPlayerBar(
     palette: MusicPlayerSurfacePalette,
     isPlaying: Boolean,
     isBuffering: Boolean,
+    isLiked: Boolean,
+    isDownloaded: Boolean,
     progress: Float,
+    bufferedProgress: Float = 0f,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
+    onToggleLike: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     var horizontalOffset by remember(track.videoId) { mutableFloatStateOf(0f) }
     var verticalOffset by remember(track.videoId) { mutableFloatStateOf(0f) }
     val animatedOffsetX by animateFloatAsState(
@@ -1496,17 +1513,55 @@ private fun MusicMiniPlayerBar(
         label = "mini_drag_x"
     )
     val animatedOffsetY by animateFloatAsState(
-        targetValue = verticalOffset.coerceIn(0f, 36f),
+        targetValue = verticalOffset.coerceIn(-20f, 40f),
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "mini_drag_y"
     )
 
-    Column(
+    // Tactile heart bounce only when the user actively likes the current track
+    val likeScale = remember(track.videoId) { Animatable(1f) }
+    var previousLiked by remember(track.videoId) { mutableStateOf(isLiked) }
+    LaunchedEffect(isLiked) {
+        if (isLiked && !previousLiked) {
+            likeScale.animateTo(1.24f, tween(110))
+            likeScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        } else {
+            likeScale.snapTo(1f)
+        }
+        previousLiked = isLiked
+    }
+
+    val cardShape = RoundedCornerShape(18.dp)
+    val surfaceModifier = if (palette.usesDynamicArtworkTint) {
+        Modifier.background(
+            Brush.horizontalGradient(
+                colors = listOf(
+                    palette.backgroundTop,
+                    palette.miniPlayerBackground
+                )
+            )
+        )
+    } else {
+        Modifier.background(palette.miniPlayerBackground)
+    }
+    val borderColor = if (palette.isDark) {
+        Color.White.copy(alpha = 0.11f)
+    } else {
+        Color.Black.copy(alpha = 0.08f)
+    }
+    val offlineDotColor = if (palette.isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp)
             .offset { IntOffset(0, animatedOffsetY.roundToInt()) }
-            .background(palette.miniPlayerBackground)
-            .clickable(onClick = onExpand)
             .pointerInput(track.videoId) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { _, dragAmount ->
@@ -1514,8 +1569,14 @@ private fun MusicMiniPlayerBar(
                     },
                     onDragEnd = {
                         when {
-                            horizontalOffset < -95f -> onNext()
-                            horizontalOffset > 95f -> onPrevious()
+                            horizontalOffset < -95f -> {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNext()
+                            }
+                            horizontalOffset > 95f -> {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPrevious()
+                            }
                         }
                         horizontalOffset = 0f
                     },
@@ -1529,140 +1590,266 @@ private fun MusicMiniPlayerBar(
                     },
                     onDragEnd = {
                         when {
-                            verticalOffset > 85f -> onDismiss()
-                            verticalOffset < -70f -> onExpand()
+                            verticalOffset > 85f -> {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDismiss()
+                            }
+                            verticalOffset < -70f -> {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onExpand()
+                            }
                         }
                         verticalOffset = 0f
                     },
                     onDragCancel = { verticalOffset = 0f }
                 )
-            }
+            },
+        shape = cardShape,
+        color = Color.Transparent,
+        shadowElevation = if (palette.isDark) 10.dp else 6.dp,
+        border = BorderStroke(0.75.dp, borderColor)
     ) {
-        // Crisp top hairline separator
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(0.5.dp)
-                .background(palette.miniPlayerDivider)
-        )
-
-        // Main 62dp content strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(62.dp)
-                .padding(start = 12.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .then(surfaceModifier)
+                .clickable(
+                    role = Role.Button,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onExpand()
+                    }
+                )
         ) {
-            // Track artwork & metadata (smooth track crossfade + horizontal swipe nudge)
-            AnimatedContent(
-                targetState = track,
-                contentKey = { it.videoId },
-                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
-                label = "mini_track_crossfade",
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
-            ) { displayedTrack ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val artShape = RoundedCornerShape(6.dp)
-                    MusicArtwork(
-                        url = displayedTrack.thumbnailUrl,
-                        contentDescription = displayedTrack.title,
-                        cornerRadius = 6.dp,
-                        modifier = Modifier
-                            .size(46.dp)
-                            .then(
-                                if (!palette.isDark) {
-                                    Modifier.border(0.5.dp, Color.Black.copy(alpha = 0.08f), artShape)
-                                } else {
-                                    Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Track artwork & metadata (smooth track crossfade + horizontal swipe nudge)
+                AnimatedContent(
+                    targetState = track,
+                    contentKey = { it.videoId },
+                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                    label = "mini_track_crossfade",
+                    modifier = Modifier
+                        .weight(1f)
+                        .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
+                ) { displayedTrack ->
+                    val artShape = RoundedCornerShape(11.dp)
+                    val subtitleText = remember(displayedTrack.artist, displayedTrack.album, displayedTrack.title) {
+                        val album = displayedTrack.album?.trim().orEmpty()
+                        if (album.isNotEmpty() &&
+                            !album.equals(displayedTrack.artist, ignoreCase = true) &&
+                            !album.equals(displayedTrack.title, ignoreCase = true)
+                        ) {
+                            "${displayedTrack.artist} • $album"
+                        } else {
+                            displayedTrack.artist
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.size(46.dp)) {
+                            MusicArtwork(
+                                url = displayedTrack.thumbnailUrl,
+                                contentDescription = displayedTrack.title,
+                                cornerRadius = 11.dp,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(
+                                        if (!palette.isDark) {
+                                            Modifier.border(0.5.dp, Color.Black.copy(alpha = 0.08f), artShape)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            )
+
+                            // Subtle live equalizer badge while playing
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = isPlaying,
+                                enter = scaleIn(tween(180)) + fadeIn(tween(160)),
+                                exit = scaleOut(tween(150)) + fadeOut(tween(140)),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.72f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp)
+                                    )
                                 }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = displayedTrack.title,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.15).sp
+                                ),
+                                color = palette.primaryText,
+                                maxLines = 1,
+                                modifier = Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 2200
+                                )
                             )
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = displayedTrack.title,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.1).sp
-                            ),
-                            color = palette.primaryText,
-                            maxLines = 1,
-                            modifier = Modifier.basicMarquee(
-                                iterations = Int.MAX_VALUE,
-                                initialDelayMillis = 2200
-                            )
-                        )
-                        Spacer(modifier = Modifier.height(1.dp))
-                        Text(
-                            text = displayedTrack.artist,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 12.5.sp
-                            ),
-                            color = palette.secondaryText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isDownloaded) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(offlineDotColor)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                }
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.sp
+                                    ),
+                                    color = palette.secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(6.dp))
 
-            // Generous Play / Pause button
-            IconButton(
-                onClick = onTogglePlayPause,
-                modifier = Modifier.size(44.dp)
-            ) {
-                if (isBuffering && !isPlaying) {
-                    CircularProgressIndicator(
-                        color = palette.iconTint,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                } else {
+                // Quick Like action
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleLike()
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(R.string.music_play),
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = stringResource(R.string.music_add_to_liked),
+                        tint = if (isLiked) palette.accent else palette.secondaryText,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer {
+                                scaleX = likeScale.value
+                                scaleY = likeScale.value
+                            }
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                // High-contrast circular Play / Pause button
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(palette.playButtonContainer)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onTogglePlayPause()
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isBuffering && !isPlaying) {
+                        CircularProgressIndicator(
+                            color = palette.playButtonContent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        AnimatedContent(
+                            targetState = isPlaying,
+                            transitionSpec = {
+                                (scaleIn(initialScale = 0.78f, animationSpec = tween(150)) + fadeIn(tween(140))) togetherWith
+                                    (scaleOut(targetScale = 0.78f, animationSpec = tween(120)) + fadeOut(tween(110)))
+                            },
+                            label = "mini_play_pause_icon"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.music_play),
+                                tint = palette.playButtonContent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+
+                // Skip Next button
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNext()
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = stringResource(R.string.music_next),
                         tint = palette.iconTint,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
 
-            // Generous Skip Next button
-            IconButton(
-                onClick = onNext,
-                modifier = Modifier.size(44.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = stringResource(R.string.music_next),
-                    tint = palette.iconTint,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-        }
-
-        // Bottom-edge 2dp hairline progress bar
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(palette.progressTrack)
-        ) {
+            // Inset rounded pill progress bar (never clips against rounded card corners)
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(progress.coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .background(palette.progressActive)
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 5.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.progressTrack)
+            ) {
+                val clampedBuffered = bufferedProgress.coerceIn(0f, 1f)
+                if (clampedBuffered > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(clampedBuffered)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.progressBuffered)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.progressActive)
+                )
+            }
         }
     }
 }
@@ -2246,3 +2433,74 @@ private fun sampleRichColor(bitmap: Bitmap): Color? {
     val avgB = (sumB / totalWeight).toInt().coerceIn(20, 210)
     return Color(avgR, avgG, avgB)
 }
+
+@Preview(name = "Music Mini Player - Dark AMOLED", widthDp = 390)
+@Composable
+private fun MusicMiniPlayerBarDarkAmoledPreview() {
+    PlayTubeTheme(darkTheme = true) {
+        val palette = DisplayCapabilityUtils.buildMusicPlayerPalette(
+            isDarkTheme = true,
+            supportsAmoledDynamicColor = true,
+            artworkColor = Color(0xFF9333EA),
+            accentColor = MaterialTheme.colorScheme.primary
+        )
+        MusicMiniPlayerBar(
+            track = MusicTrack(
+                videoId = "preview_1",
+                title = "Midnight City",
+                artist = "M83",
+                album = "Hurry Up, We're Dreaming",
+                thumbnailUrl = ""
+            ),
+            palette = palette,
+            isPlaying = true,
+            isBuffering = false,
+            isLiked = true,
+            isDownloaded = true,
+            progress = 0.58f,
+            bufferedProgress = 0.82f,
+            onExpand = {},
+            onTogglePlayPause = {},
+            onToggleLike = {},
+            onNext = {},
+            onPrevious = {},
+            onDismiss = {}
+        )
+    }
+}
+
+@Preview(name = "Music Mini Player - Light", widthDp = 390)
+@Composable
+private fun MusicMiniPlayerBarLightPreview() {
+    PlayTubeTheme(darkTheme = false) {
+        val palette = DisplayCapabilityUtils.buildMusicPlayerPalette(
+            isDarkTheme = false,
+            supportsAmoledDynamicColor = false,
+            artworkColor = null,
+            accentColor = MaterialTheme.colorScheme.primary
+        )
+        MusicMiniPlayerBar(
+            track = MusicTrack(
+                videoId = "preview_2",
+                title = "Midnight City",
+                artist = "M83",
+                album = "Hurry Up, We're Dreaming",
+                thumbnailUrl = ""
+            ),
+            palette = palette,
+            isPlaying = true,
+            isBuffering = false,
+            isLiked = true,
+            isDownloaded = true,
+            progress = 0.58f,
+            bufferedProgress = 0.82f,
+            onExpand = {},
+            onTogglePlayPause = {},
+            onToggleLike = {},
+            onNext = {},
+            onPrevious = {},
+            onDismiss = {}
+        )
+    }
+}
+

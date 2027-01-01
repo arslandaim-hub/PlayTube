@@ -210,7 +210,7 @@ fun MusicScreen(
 
     val navBarBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomContentPadding = navBarBottomPadding + MainActivity.BOTTOM_BAR_HEIGHT +
-        if (isEffectiveMiniBarVisible) 84.dp else 24.dp
+        if (isEffectiveMiniBarVisible) 92.dp else 24.dp
     val isDark = LocalIsDarkTheme.current
     val isAmoledDisplay = LocalIsAmoledDisplay.current
     val effectiveAmoled = isAmoledDisplay && amoledDynamicColorEnabled
@@ -489,7 +489,7 @@ fun MusicScreen(
                     .padding(
                         start = 16.dp,
                         end = 16.dp,
-                        bottom = MainActivity.BOTTOM_BAR_HEIGHT + if (isEffectiveMiniBarVisible) 74.dp else 12.dp
+                        bottom = MainActivity.BOTTOM_BAR_HEIGHT + if (isEffectiveMiniBarVisible) 86.dp else 12.dp
                     )
             ) { snackbarData ->
                 Snackbar(
