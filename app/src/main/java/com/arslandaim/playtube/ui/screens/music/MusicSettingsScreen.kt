@@ -173,7 +173,8 @@ fun MusicSettingsScreen(
                     MusicSettingsClickableRow(
                         icon = Icons.Rounded.HighQuality,
                         title = stringResource(R.string.music_settings_streaming_quality),
-                        subtitle = streamingQuality.label,
+                        subtitle = stringResource(R.string.music_settings_streaming_quality_desc),
+                        trailingValue = streamingQuality.label,
                         onClick = { activeDialog = MusicSettingsDialog.STREAMING_QUALITY }
                     )
                     SettingsRowDivider()
@@ -226,7 +227,8 @@ fun MusicSettingsScreen(
                     MusicSettingsClickableRow(
                         icon = Icons.Rounded.HighQuality,
                         title = stringResource(R.string.music_settings_download_quality),
-                        subtitle = downloadQuality.label,
+                        subtitle = stringResource(R.string.music_settings_download_quality_desc),
+                        trailingValue = downloadQuality.label,
                         onClick = { activeDialog = MusicSettingsDialog.DOWNLOAD_QUALITY }
                     )
                     SettingsRowDivider()
@@ -241,14 +243,16 @@ fun MusicSettingsScreen(
                     MusicSettingsClickableRow(
                         icon = Icons.Rounded.DownloadDone,
                         title = stringResource(R.string.music_downloaded_songs),
-                        subtitle = "$downloadedTrackCount songs • $formattedDownloads",
+                        subtitle = stringResource(R.string.music_settings_downloads_desc),
+                        trailingValue = "$downloadedTrackCount • $formattedDownloads",
                         onClick = onOpenDownloadedSongs
                     )
                     SettingsRowDivider()
                     MusicSettingsClickableRow(
                         icon = Icons.Rounded.CleaningServices,
                         title = stringResource(R.string.music_settings_clear_cache),
-                        subtitle = stringResource(R.string.music_settings_cache_used, formattedCache),
+                        subtitle = stringResource(R.string.music_settings_clear_cache_desc),
+                        trailingValue = formattedCache,
                         showChevron = false,
                         onClick = { activeDialog = MusicSettingsDialog.CONFIRM_CLEAR_CACHE }
                     )
@@ -436,7 +440,8 @@ private fun SettingsRowDivider() {
 private fun MusicSettingsClickableRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
+    trailingValue: String? = null,
     showChevron: Boolean = true,
     onClick: () -> Unit
 ) {
@@ -451,9 +456,9 @@ private fun MusicSettingsClickableRow(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(21.dp)
         )
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(15.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -463,21 +468,33 @@ private fun MusicSettingsClickableRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (!trailingValue.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = subtitle,
+                text = trailingValue,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
         if (showChevron) {
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -488,8 +505,8 @@ private fun MusicSettingsClickableRow(
 private fun MusicSettingsSwitchRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
     checked: Boolean,
+    subtitle: String? = null,
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -498,16 +515,16 @@ private fun MusicSettingsSwitchRow(
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.55f)
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(21.dp)
         )
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(15.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -517,14 +534,16 @@ private fun MusicSettingsSwitchRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Switch(

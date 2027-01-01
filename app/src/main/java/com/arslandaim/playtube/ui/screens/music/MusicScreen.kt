@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1082,6 +1083,7 @@ private fun MusicLibraryContent(
     onOpenPlaylist: (MusicPlaylistEntity) -> Unit,
     onCreatePlaylist: () -> Unit
 ) {
+    val isDark = LocalIsDarkTheme.current
     val activeDownloadCount = remember(downloads) {
         downloads.count {
             it.status == MusicDownloadStatus.QUEUED || it.status == MusicDownloadStatus.DOWNLOADING
@@ -1089,52 +1091,66 @@ private fun MusicLibraryContent(
     }
     val userPlaylists = remember(playlists) { playlists.filter { !it.isAlbum } }
     val savedAlbums = remember(playlists) { playlists.filter { it.isAlbum } }
+    val albumRows = remember(savedAlbums) { savedAlbums.chunked(2) }
+
+    val likedAccent = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val downloadsAccent = if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val historyAccent = if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "library_pinned_liked") {
-            LibrarySmartRow(
-                title = stringResource(R.string.music_liked_songs),
-                subtitle = "${likedTracks.size} songs",
-                icon = Icons.Rounded.Favorite,
-                gradient = listOf(Color(0xFFFF1744), Color(0xFF880E4F)),
-                onClick = onOpenLiked
-            )
-        }
-
-        item(key = "library_pinned_downloads") {
-            val subtitle = if (activeDownloadCount > 0) {
-                "${completedDownloads.size} offline • $activeDownloadCount downloading"
+        // --- 2-Column Bento Quick-Access Tiles: Liked Music & Downloads ---
+        item(key = "library_bento_primary") {
+            val likedSubtitle = if (likedTracks.size == 1) "1 song" else "${likedTracks.size} songs"
+            val downloadsSubtitle = if (activeDownloadCount > 0) {
+                "${completedDownloads.size} offline • $activeDownloadCount active"
             } else {
-                "${completedDownloads.size} offline songs"
+                "${completedDownloads.size} offline"
             }
-            LibrarySmartRow(
-                title = stringResource(R.string.music_downloaded_songs),
-                subtitle = subtitle,
-                icon = Icons.Rounded.DownloadDone,
-                gradient = listOf(Color(0xFF00BFA5), Color(0xFF004D40)),
-                onClick = onOpenDownloads
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LibraryBentoTile(
+                    title = stringResource(R.string.music_liked_songs),
+                    subtitle = likedSubtitle,
+                    icon = Icons.Rounded.Favorite,
+                    accentColor = likedAccent,
+                    onClick = onOpenLiked,
+                    modifier = Modifier.weight(1f)
+                )
+                LibraryBentoTile(
+                    title = stringResource(R.string.music_downloaded_songs),
+                    subtitle = downloadsSubtitle,
+                    icon = Icons.Rounded.DownloadDone,
+                    accentColor = downloadsAccent,
+                    showActiveIndicator = activeDownloadCount > 0,
+                    onClick = onOpenDownloads,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
-        item(key = "library_pinned_history") {
-            LibrarySmartRow(
+        // --- Full-Width Listening History Card ---
+        item(key = "library_bento_history") {
+            LibraryWideSmartCard(
                 title = stringResource(R.string.music_listening_history),
                 subtitle = "${history.size} recently played",
                 icon = Icons.Rounded.History,
-                gradient = listOf(Color(0xFF536DFE), Color(0xFF1A237E)),
+                accentColor = historyAccent,
                 onClick = onOpenHistory
             )
         }
 
+        // --- Playlists Section Header + Compact New Pill ---
         item(key = "library_playlists_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                    .padding(top = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1144,27 +1160,128 @@ private fun MusicLibraryContent(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                FilledTonalButton(
+                Surface(
                     onClick = onCreatePlaylist,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    )
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.music_new_playlist))
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.music_new_playlist),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
 
+        // --- Grouped Playlists Card (or Clean Empty State Card) ---
         if (userPlaylists.isEmpty()) {
             item(key = "library_playlists_empty") {
-                MusicEmptyHint(text = stringResource(R.string.music_no_playlists_yet))
+                Surface(
+                    onClick = onCreatePlaylist,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        width = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LibraryMusic,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.music_new_playlist),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.music_no_playlists_yet),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
         } else {
-            items(userPlaylists, key = { "pl_${it.id}" }) { pl ->
-                LibraryCollectionRow(playlist = pl, onClick = { onOpenPlaylist(pl) })
+            item(key = "library_playlists_group") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        width = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        userPlaylists.forEachIndexed { index, playlist ->
+                            LibraryGroupedPlaylistRow(
+                                playlist = playlist,
+                                onClick = { onOpenPlaylist(playlist) }
+                            )
+                            if (index < userPlaylists.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 74.dp, end = 14.dp),
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
+        // --- Saved Albums 2-Column Visual Grid ---
         if (savedAlbums.isNotEmpty()) {
             item(key = "library_albums_header") {
                 Text(
@@ -1172,45 +1289,95 @@ private fun MusicLibraryContent(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+                    modifier = Modifier.padding(top = 6.dp)
                 )
             }
-            items(savedAlbums, key = { "alb_${it.id}" }) { album ->
-                LibraryCollectionRow(playlist = album, onClick = { onOpenPlaylist(album) })
+            itemsIndexed(
+                items = albumRows,
+                key = { idx, row -> "alb_row_${idx}_${row.first().id}" }
+            ) { _, row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    row.forEach { album ->
+                        LibraryAlbumGridCard(
+                            album = album,
+                            onClick = { onOpenPlaylist(album) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (row.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun LibraryCollectionRow(
-    playlist: MusicPlaylistEntity,
-    onClick: () -> Unit
+private fun LibraryBentoTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showActiveIndicator: Boolean = false
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
+        modifier = modifier
     ) {
-        MusicArtwork(
-            url = playlist.thumbnailUrl.orEmpty(),
-            contentDescription = playlist.name,
-            cornerRadius = 8.dp,
-            modifier = Modifier.size(54.dp)
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(accentColor.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                if (showActiveIndicator) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 4.dp, end = 2.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = playlist.name,
-                style = MaterialTheme.typography.bodyLarge,
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = playlist.description ?: if (playlist.isAlbum) "Saved Album" else "Playlist",
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1221,49 +1388,153 @@ private fun LibraryCollectionRow(
 }
 
 @Composable
-private fun LibrarySmartRow(
+private fun LibraryWideSmartCard(
     title: String,
     subtitle: String,
     icon: ImageVector,
-    gradient: List<Color>,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accentColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryGroupedPlaylistRow(
+    playlist: MusicPlaylistEntity,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Brush.linearGradient(gradient)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(26.dp)
-            )
-        }
+        MusicArtwork(
+            url = playlist.thumbnailUrl.orEmpty(),
+            contentDescription = playlist.name,
+            cornerRadius = 10.dp,
+            modifier = Modifier.size(48.dp)
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
+                text = playlist.name,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = subtitle,
+                text = playlist.description?.takeIf { it.isNotBlank() } ?: "Playlist",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun LibraryAlbumGridCard(
+    album: MusicPlaylistEntity,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(bottom = 4.dp)
+    ) {
+        MusicArtwork(
+            url = album.thumbnailUrl.orEmpty(),
+            contentDescription = album.name,
+            cornerRadius = 14.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        )
+        Spacer(modifier = Modifier.height(7.dp))
+        Text(
+            text = album.name,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = album.description?.takeIf { it.isNotBlank() } ?: "Saved Album",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
