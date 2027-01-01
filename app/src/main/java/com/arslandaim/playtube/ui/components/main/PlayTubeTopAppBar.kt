@@ -5,7 +5,6 @@
 */
 package com.arslandaim.playtube.ui.components.main
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,10 +12,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -132,12 +131,12 @@ fun PlayTubeTopAppBar(
         },
         actions = {
             Row(
-                modifier = Modifier.padding(end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(end = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (currentRoute?.contains("Search") == false) {
-                    TopBarActionChip(
+                    TopBarActionIcon(
                         icon = Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.search),
                         onClick = {
@@ -148,7 +147,7 @@ fun PlayTubeTopAppBar(
                     )
                 }
 
-                TopBarActionChip(
+                TopBarActionIcon(
                     icon = if (isIncognitoMode) Icons.Rounded.VisibilityOff else Icons.Outlined.Visibility,
                     contentDescription = stringResource(R.string.incognito_label),
                     isActive = isIncognitoMode,
@@ -156,8 +155,8 @@ fun PlayTubeTopAppBar(
                     onClick = { mainViewModel.toggleIncognitoMode() }
                 )
 
-                TopBarActionChip(
-                    icon = Icons.Outlined.Settings,
+                TopBarActionIcon(
+                    icon = Icons.Rounded.Settings,
                     contentDescription = stringResource(R.string.settings),
                     showNotificationDot = isAutoUpdateEnabled && updateInfo.hasUpdate,
                     onClick = {
@@ -176,7 +175,7 @@ fun PlayTubeTopAppBar(
 }
 
 @Composable
-private fun TopBarActionChip(
+private fun TopBarActionIcon(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
@@ -184,16 +183,6 @@ private fun TopBarActionChip(
     activeTint: Color = MaterialTheme.colorScheme.primary,
     showNotificationDot: Boolean = false
 ) {
-    val containerColor = if (isActive) {
-        activeTint.copy(alpha = 0.16f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
-    }
-    val borderColor = if (isActive) {
-        activeTint.copy(alpha = 0.35f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
-    }
     val iconTint = if (isActive) activeTint else MaterialTheme.colorScheme.onSurface
 
     Box(
@@ -203,27 +192,18 @@ private fun TopBarActionChip(
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            modifier = Modifier.size(36.dp),
-            shape = CircleShape,
-            color = containerColor,
-            border = BorderStroke(0.5.dp, borderColor)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = contentDescription,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(24.dp)
+        )
 
         if (showNotificationDot) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 4.dp, end = 4.dp)
+                    .padding(top = 6.dp, end = 6.dp)
                     .size(8.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.error)

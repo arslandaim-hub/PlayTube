@@ -13,19 +13,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
@@ -40,15 +38,17 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,16 +56,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.arslandaim.playtube.R
 import com.arslandaim.playtube.domain.model.music.MusicAudioQuality
+import com.arslandaim.playtube.ui.components.GlassSurface
+import com.arslandaim.playtube.ui.screens.settings.ConfirmationDialog
+import com.arslandaim.playtube.ui.screens.settings.SettingsGroup
+import com.arslandaim.playtube.ui.screens.settings.SettingsItem
+import com.arslandaim.playtube.ui.screens.settings.SettingsSwitchItem
 import com.arslandaim.playtube.ui.theme.LocalIsAmoledDisplay
 
 private enum class MusicSettingsDialog {
@@ -80,9 +84,10 @@ private enum class MusicSettingsDialog {
 
 /**
  * Dedicated PlayTube Music Settings screen.
- * Isolated from PlayTube's video settings: every control maps to a real persisted preference
- * or native audio/storage operation.
+ * Mirrors PlayTube's main SettingsScreen visual language while staying completely isolated
+ * from video settings: every control maps to a persisted music preference or audio/storage action.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MusicSettingsScreen(
     streamingQuality: MusicAudioQuality,
@@ -122,89 +127,88 @@ fun MusicSettingsScreen(
         MusicViewModel.formatStorageSize(audioCacheSizeBytes)
     }
     val equalizerUnavailableMsg = stringResource(R.string.music_equalizer_unavailable)
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-    ) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.back),
-                    tint = MaterialTheme.colorScheme.onBackground
+    Scaffold(
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            GlassSurface(tonalElevation = 0.dp) {
+                LargeTopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.music_settings_title),
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.back)
+                            )
+                        }
+                    },
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent
+                    )
                 )
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = stringResource(R.string.music_settings_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
         }
-
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-        )
-
+    ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = 14.dp,
+                top = 16.dp,
                 bottom = bottomPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // --- 1. Playback & Audio ---
             item(key = "section_playback") {
-                MusicSettingsGroup(title = stringResource(R.string.music_settings_section_playback)) {
-                    MusicSettingsClickableRow(
-                        icon = Icons.Rounded.HighQuality,
+                SettingsGroup(title = stringResource(R.string.music_settings_section_playback)) {
+                    SettingsItem(
                         title = stringResource(R.string.music_settings_streaming_quality),
-                        subtitle = stringResource(R.string.music_settings_streaming_quality_desc),
-                        trailingValue = streamingQuality.label,
-                        onClick = { activeDialog = MusicSettingsDialog.STREAMING_QUALITY }
+                        subtitle = "${streamingQuality.label} • ${stringResource(R.string.music_settings_streaming_quality_desc)}",
+                        icon = Icons.Rounded.HighQuality,
+                        onClick = { activeDialog = MusicSettingsDialog.STREAMING_QUALITY },
+                        trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight
                     )
-                    SettingsRowDivider()
-                    MusicSettingsSwitchRow(
-                        icon = Icons.Rounded.FastForward,
+                    SettingsSectionDivider()
+                    SettingsSwitchItem(
                         title = stringResource(R.string.music_settings_skip_silence),
                         subtitle = stringResource(R.string.music_settings_skip_silence_desc),
+                        icon = Icons.Rounded.FastForward,
                         checked = skipSilenceEnabled,
                         onCheckedChange = onToggleSkipSilence
                     )
-                    SettingsRowDivider()
-                    MusicSettingsSwitchRow(
-                        icon = Icons.Rounded.GraphicEq,
+                    SettingsSectionDivider()
+                    SettingsSwitchItem(
                         title = stringResource(R.string.music_settings_loudness_norm),
                         subtitle = stringResource(R.string.music_settings_loudness_norm_desc),
+                        icon = Icons.Rounded.GraphicEq,
                         checked = loudnessNormalizationEnabled,
                         onCheckedChange = onToggleLoudnessNormalization
                     )
-                    SettingsRowDivider()
-                    MusicSettingsSwitchRow(
-                        icon = Icons.Rounded.Radio,
+                    SettingsSectionDivider()
+                    SettingsSwitchItem(
                         title = stringResource(R.string.music_settings_autoplay_radio),
                         subtitle = stringResource(R.string.music_settings_autoplay_radio_desc),
+                        icon = Icons.Rounded.Radio,
                         checked = autoplayEnabled,
                         onCheckedChange = onToggleAutoplay
                     )
-                    SettingsRowDivider()
-                    MusicSettingsClickableRow(
-                        icon = Icons.Rounded.Equalizer,
+                    SettingsSectionDivider()
+                    SettingsItem(
                         title = stringResource(R.string.music_equalizer),
                         subtitle = stringResource(R.string.music_settings_equalizer_desc),
+                        icon = Icons.Rounded.Equalizer,
                         onClick = {
                             val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
                                 putExtra(AudioEffect.EXTRA_AUDIO_SESSION, audioSessionId)
@@ -214,7 +218,8 @@ fun MusicSettingsScreen(
                             runCatching { context.startActivity(intent) }.onFailure {
                                 onShowMessage(equalizerUnavailableMsg)
                             }
-                        }
+                        },
+                        trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight
                     )
                 }
             }
@@ -222,95 +227,98 @@ fun MusicSettingsScreen(
             // --- 2. Downloads & Storage ---
             item(key = "section_downloads") {
                 val formattedDownloads = MusicViewModel.formatStorageSize(downloadedStorageBytes)
-                MusicSettingsGroup(title = stringResource(R.string.music_settings_section_downloads)) {
-                    MusicSettingsClickableRow(
-                        icon = Icons.Rounded.HighQuality,
+                SettingsGroup(title = stringResource(R.string.music_settings_section_downloads)) {
+                    SettingsItem(
                         title = stringResource(R.string.music_settings_download_quality),
-                        subtitle = stringResource(R.string.music_settings_download_quality_desc),
-                        trailingValue = downloadQuality.label,
-                        onClick = { activeDialog = MusicSettingsDialog.DOWNLOAD_QUALITY }
+                        subtitle = "${downloadQuality.label} • ${stringResource(R.string.music_settings_download_quality_desc)}",
+                        icon = Icons.Rounded.HighQuality,
+                        onClick = { activeDialog = MusicSettingsDialog.DOWNLOAD_QUALITY },
+                        trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight
                     )
-                    SettingsRowDivider()
-                    MusicSettingsSwitchRow(
-                        icon = Icons.Rounded.Wifi,
+                    SettingsSectionDivider()
+                    SettingsSwitchItem(
                         title = stringResource(R.string.music_settings_wifi_only),
                         subtitle = stringResource(R.string.music_settings_wifi_only_desc),
+                        icon = Icons.Rounded.Wifi,
                         checked = wifiOnlyDownloads,
                         onCheckedChange = onToggleWifiOnlyDownloads
                     )
-                    SettingsRowDivider()
-                    MusicSettingsClickableRow(
-                        icon = Icons.Rounded.DownloadDone,
+                    SettingsSectionDivider()
+                    SettingsItem(
                         title = stringResource(R.string.music_downloaded_songs),
-                        subtitle = stringResource(R.string.music_settings_downloads_desc),
-                        trailingValue = "$downloadedTrackCount • $formattedDownloads",
-                        onClick = onOpenDownloadedSongs
+                        subtitle = "$downloadedTrackCount • $formattedDownloads • ${stringResource(R.string.music_settings_downloads_desc)}",
+                        icon = Icons.Rounded.DownloadDone,
+                        onClick = onOpenDownloadedSongs,
+                        trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight
                     )
-                    SettingsRowDivider()
-                    MusicSettingsClickableRow(
-                        icon = Icons.Rounded.CleaningServices,
+                    SettingsSectionDivider()
+                    SettingsItem(
                         title = stringResource(R.string.music_settings_clear_cache),
-                        subtitle = stringResource(R.string.music_settings_clear_cache_desc),
-                        trailingValue = formattedCache,
-                        showChevron = false,
-                        onClick = { activeDialog = MusicSettingsDialog.CONFIRM_CLEAR_CACHE }
+                        subtitle = "$formattedCache • ${stringResource(R.string.music_settings_clear_cache_desc)}",
+                        icon = Icons.Rounded.CleaningServices,
+                        onClick = { activeDialog = MusicSettingsDialog.CONFIRM_CLEAR_CACHE },
+                        titleColor = MaterialTheme.colorScheme.error
                     )
                 }
             }
 
             // --- 3. Recommendations & Privacy ---
             item(key = "section_privacy") {
-                MusicSettingsGroup(title = stringResource(R.string.music_settings_section_privacy)) {
-                    MusicSettingsSwitchRow(
-                        icon = Icons.Rounded.PauseCircleOutline,
+                SettingsGroup(title = stringResource(R.string.music_settings_section_privacy)) {
+                    SettingsSwitchItem(
                         title = stringResource(R.string.music_settings_pause_history),
                         subtitle = stringResource(R.string.music_settings_pause_history_desc),
+                        icon = Icons.Rounded.PauseCircleOutline,
                         checked = musicHistoryPaused,
                         onCheckedChange = onToggleMusicHistoryPaused
                     )
-                    SettingsRowDivider()
-                    MusicSettingsClickableRow(
-                        icon = Icons.Rounded.History,
+                    SettingsSectionDivider()
+                    SettingsItem(
                         title = stringResource(R.string.music_settings_clear_history),
                         subtitle = stringResource(R.string.music_settings_clear_history_desc),
-                        showChevron = false,
-                        onClick = { activeDialog = MusicSettingsDialog.CONFIRM_CLEAR_HISTORY }
+                        icon = Icons.Rounded.History,
+                        onClick = { activeDialog = MusicSettingsDialog.CONFIRM_CLEAR_HISTORY },
+                        titleColor = MaterialTheme.colorScheme.error
                     )
-                    SettingsRowDivider()
-                    MusicSettingsClickableRow(
-                        icon = Icons.Rounded.SearchOff,
+                    SettingsSectionDivider()
+                    SettingsItem(
                         title = stringResource(R.string.music_settings_clear_search_history),
                         subtitle = stringResource(R.string.music_settings_clear_search_history_desc),
-                        showChevron = false,
-                        onClick = { activeDialog = MusicSettingsDialog.CONFIRM_CLEAR_SEARCH }
+                        icon = Icons.Rounded.SearchOff,
+                        onClick = { activeDialog = MusicSettingsDialog.CONFIRM_CLEAR_SEARCH },
+                        titleColor = MaterialTheme.colorScheme.error
                     )
-                    SettingsRowDivider()
-                    MusicSettingsClickableRow(
-                        icon = Icons.Rounded.RestartAlt,
+                    SettingsSectionDivider()
+                    SettingsItem(
                         title = stringResource(R.string.music_settings_reset_taste),
                         subtitle = stringResource(R.string.music_settings_reset_taste_desc),
-                        showChevron = false,
-                        onClick = { activeDialog = MusicSettingsDialog.CONFIRM_RESET_TASTE }
+                        icon = Icons.Rounded.RestartAlt,
+                        onClick = { activeDialog = MusicSettingsDialog.CONFIRM_RESET_TASTE },
+                        titleColor = MaterialTheme.colorScheme.error
                     )
                 }
             }
 
             // --- 4. Display ---
             item(key = "section_display") {
-                MusicSettingsGroup(title = stringResource(R.string.music_settings_section_display)) {
-                    MusicSettingsSwitchRow(
-                        icon = if (isAmoledDisplay) Icons.Rounded.Palette else Icons.Rounded.AutoAwesome,
+                SettingsGroup(title = stringResource(R.string.music_settings_section_display)) {
+                    SettingsSwitchItem(
                         title = stringResource(R.string.music_settings_amoled_color),
                         subtitle = if (isAmoledDisplay) {
                             stringResource(R.string.music_settings_amoled_color_desc)
                         } else {
                             stringResource(R.string.music_settings_amoled_unavailable)
                         },
+                        icon = if (isAmoledDisplay) Icons.Rounded.Palette else Icons.Rounded.AutoAwesome,
                         checked = isAmoledDisplay && amoledDynamicColorEnabled,
                         enabled = isAmoledDisplay,
                         onCheckedChange = onToggleAmoledDynamicColor
                     )
                 }
+            }
+
+            item(key = "section_footer_spacer") {
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
@@ -342,10 +350,9 @@ fun MusicSettingsScreen(
         }
 
         MusicSettingsDialog.CONFIRM_CLEAR_CACHE -> {
-            MusicConfirmDialog(
+            ConfirmationDialog(
                 title = stringResource(R.string.music_settings_clear_cache),
                 message = stringResource(R.string.music_settings_clear_cache_confirm, formattedCache),
-                confirmLabel = stringResource(R.string.clear),
                 onDismiss = { activeDialog = MusicSettingsDialog.NONE },
                 onConfirm = {
                     onClearAudioCache()
@@ -355,10 +362,9 @@ fun MusicSettingsScreen(
         }
 
         MusicSettingsDialog.CONFIRM_CLEAR_HISTORY -> {
-            MusicConfirmDialog(
+            ConfirmationDialog(
                 title = stringResource(R.string.music_settings_clear_history),
                 message = stringResource(R.string.music_settings_clear_history_confirm),
-                confirmLabel = stringResource(R.string.clear_all),
                 onDismiss = { activeDialog = MusicSettingsDialog.NONE },
                 onConfirm = {
                     onClearMusicHistory()
@@ -368,10 +374,9 @@ fun MusicSettingsScreen(
         }
 
         MusicSettingsDialog.CONFIRM_CLEAR_SEARCH -> {
-            MusicConfirmDialog(
+            ConfirmationDialog(
                 title = stringResource(R.string.music_settings_clear_search_history),
                 message = stringResource(R.string.music_settings_clear_search_confirm),
-                confirmLabel = stringResource(R.string.clear_all),
                 onDismiss = { activeDialog = MusicSettingsDialog.NONE },
                 onConfirm = {
                     onClearMusicSearchHistory()
@@ -381,10 +386,9 @@ fun MusicSettingsScreen(
         }
 
         MusicSettingsDialog.CONFIRM_RESET_TASTE -> {
-            MusicConfirmDialog(
+            ConfirmationDialog(
                 title = stringResource(R.string.music_settings_reset_taste),
                 message = stringResource(R.string.music_settings_reset_taste_confirm),
-                confirmLabel = stringResource(R.string.music_settings_reset_action),
                 onDismiss = { activeDialog = MusicSettingsDialog.NONE },
                 onConfirm = {
                     onResetTasteProfile()
@@ -398,155 +402,12 @@ fun MusicSettingsScreen(
 }
 
 @Composable
-private fun MusicSettingsGroup(
-    title: String,
-    content: @Composable () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-        )
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                content()
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsRowDivider() {
+private fun SettingsSectionDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(start = 54.dp, end = 16.dp),
+        modifier = Modifier.padding(horizontal = 16.dp),
         thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        color = MaterialTheme.colorScheme.outlineVariant
     )
-}
-
-@Composable
-private fun MusicSettingsClickableRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String? = null,
-    trailingValue: String? = null,
-    showChevron: Boolean = true,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(21.dp)
-        )
-        Spacer(modifier = Modifier.width(15.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        if (!trailingValue.isNullOrBlank()) {
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = trailingValue,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (showChevron) {
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun MusicSettingsSwitchRow(
-    icon: ImageVector,
-    title: String,
-    checked: Boolean,
-    subtitle: String? = null,
-    enabled: Boolean = true,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (enabled) 1f else 0.55f)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(21.dp)
-        )
-        Spacer(modifier = Modifier.width(15.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = onCheckedChange
-        )
-    }
 }
 
 @Composable
@@ -560,13 +421,13 @@ private fun QualityPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(text = title, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column {
                 MusicAudioQuality.entries.forEach { option ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelect(option) }
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
@@ -584,7 +445,7 @@ private fun QualityPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
+                Text(stringResource(R.string.close))
             }
         }
     )

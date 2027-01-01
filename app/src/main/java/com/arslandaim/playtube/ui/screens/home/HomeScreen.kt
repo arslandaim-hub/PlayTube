@@ -673,6 +673,7 @@ private fun ContinuePlayingSection(
             text = stringResource(R.string.continue_playing),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
         )
         LazyRow(
@@ -766,6 +767,7 @@ private fun ContinueWatchingCard(
             text = video.title,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
