@@ -109,6 +109,18 @@
     <!-- Channel & Playlist -->
     <string name="videos">Videolar</string>
     <string name="playlists">Oynatma Listeleri</string>
+    <string name="posts">Gönderiler</string>
+    <string name="read_more">Devamını oku</string>
+    <string name="show_less">Daha az göster</string>
+    <string name="no_channel_videos">Henüz video yok</string>
+    <string name="no_channel_videos_desc">Bu kanal henüz video yüklemedi.</string>
+    <string name="no_channel_shorts">Henüz Shorts yok</string>
+    <string name="no_channel_shorts_desc">Bu kanal henüz Shorts paylaşmadı.</string>
+    <string name="no_channel_playlists">Henüz oynatma listesi yok</string>
+    <string name="no_channel_playlists_desc">Bu kanalda henüz herkese açık oynatma listesi yok.</string>
+    <string name="no_channel_posts">Henüz gönderi yok</string>
+    <string name="no_channel_posts_desc">Bu kanal henüz topluluk gönderisi paylaşmadı.</string>
+    <string name="quiz_correct_answer">Doğru cevap</string>
     <string name="subscribers_hidden">Aboneler gizli</string>
     <string name="subscribers_count">%s abone</string>
     <string name="playlist">Oynatma Listesi</string>

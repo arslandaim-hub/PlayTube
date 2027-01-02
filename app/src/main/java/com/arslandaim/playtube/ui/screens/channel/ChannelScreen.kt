@@ -5,63 +5,65 @@
 */
 package com.arslandaim.playtube.ui.screens.channel
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.res.stringResource
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
-import com.arslandaim.playtube.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import androidx.compose.ui.platform.LocalContext
+import com.arslandaim.playtube.R
+import com.arslandaim.playtube.domain.model.ChannelDetails
 import com.arslandaim.playtube.domain.model.PlaylistItem
-import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.domain.model.StreamBundle
-import com.arslandaim.playtube.ui.components.InfiniteScrollEffect
-import com.arslandaim.playtube.ui.components.InfiniteScrollGridEffect
-import com.arslandaim.playtube.ui.components.VideoItemRow
-import com.arslandaim.playtube.ui.components.ThumbnailImage
-import com.arslandaim.playtube.ui.components.DownloadSelectionSheet
+import com.arslandaim.playtube.domain.model.VideoItem
+import com.arslandaim.playtube.ui.components.ChannelMetadataSkeleton
 import com.arslandaim.playtube.ui.components.DownloadDialogState
-import com.arslandaim.playtube.ui.components.GlassSurface
+import com.arslandaim.playtube.ui.components.DownloadSelectionSheet
 import com.arslandaim.playtube.ui.components.EmptyState
+import com.arslandaim.playtube.ui.components.GlassSurface
+import com.arslandaim.playtube.ui.components.InfiniteScrollGridEffect
+import com.arslandaim.playtube.ui.components.ThumbnailImage
+import com.arslandaim.playtube.ui.components.ThumbnailQuality
+import com.arslandaim.playtube.ui.components.VideoItemRow
 import com.arslandaim.playtube.ui.screens.library.LibraryViewModel
 import com.arslandaim.playtube.ui.theme.ButtonShape
+import com.arslandaim.playtube.ui.theme.LocalVisualMetrics
+import com.arslandaim.playtube.utils.Constants
 import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.VideoUtils
-import com.arslandaim.playtube.utils.Constants
-import kotlinx.coroutines.flow.SharedFlow
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.foundation.lazy.grid.*
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arslandaim.playtube.utils.rememberScrollVisibilityConnection
-import com.arslandaim.playtube.ui.theme.GlassAlpha
+import kotlinx.coroutines.flow.SharedFlow
 
 @Composable
 fun ChannelScreen(
@@ -72,6 +74,7 @@ fun ChannelScreen(
     onNavigateToDownloads: () -> Unit,
     onBack: () -> Unit,
     onVideoClick: (VideoItem) -> Unit,
+    onShortClick: (VideoItem, List<VideoItem>) -> Unit,
     onAddToPlaylistClick: (VideoItem) -> Unit,
     onPlaylistClick: (String) -> Unit
 ) {
@@ -98,6 +101,8 @@ fun ChannelScreen(
         downloadState = downloadState,
         snackbarMessage = viewModel.snackbarMessage,
         onLoadChannel = viewModel::loadChannel,
+        onSelectTab = viewModel::selectTab,
+        onRetryTab = viewModel::retryTab,
         onLoadMore = viewModel::loadNextPage,
         onToggleSubscription = viewModel::toggleSubscription,
         onToggleChannelNotifications = viewModel::toggleChannelNotifications,
@@ -109,6 +114,7 @@ fun ChannelScreen(
         onNavigateToDownloads = onNavigateToDownloads,
         onBack = onBack,
         onVideoClick = onVideoClick,
+        onShortClick = onShortClick,
         onAddToPlaylistClick = onAddToPlaylistClick,
         onPlaylistClick = onPlaylistClick
     )
@@ -125,7 +131,7 @@ private fun ChannelTopBar(
         containerColor = MaterialTheme.colorScheme.surface.copy(
             alpha = (scrollProgress * 0.9f).coerceIn(0f, 0.9f)
         ),
-        border = if (scrollProgress > 0.8f) null else androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
+        border = if (scrollProgress > 0.8f) null else BorderStroke(0.dp, Color.Transparent)
     ) {
         TopAppBar(
             title = {
@@ -133,6 +139,8 @@ private fun ChannelTopBar(
                     text = channelName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.graphicsLayer { alpha = (scrollProgress - 0.5f).coerceIn(0f, 1f) * 2f }
                 )
             },
@@ -146,7 +154,7 @@ private fun ChannelTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = stringResource(R.string.back),
                         tint = if (scrollProgress > 0.5f) MaterialTheme.colorScheme.onSurface else Color.White
                     )
                 }
@@ -161,7 +169,7 @@ private fun ChannelTopBar(
 
 @Composable
 private fun ChannelHeader(
-    details: com.arslandaim.playtube.domain.model.ChannelDetails,
+    details: ChannelDetails,
     isSubscribed: Boolean?,
     isChannelNotificationsEnabled: Boolean,
     onToggleSubscription: () -> Unit,
@@ -171,7 +179,7 @@ private fun ChannelHeader(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                androidx.compose.ui.graphics.Brush.verticalGradient(
+                Brush.verticalGradient(
                     colors = listOf(
                         Color.Transparent,
                         MaterialTheme.colorScheme.background.copy(alpha = 0.95f),
@@ -192,7 +200,7 @@ private fun ChannelHeader(
             Surface(
                 modifier = Modifier.size(90.dp),
                 shape = CircleShape,
-                border = androidx.compose.foundation.BorderStroke(
+                border = BorderStroke(
                     3.dp,
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
                 ),
@@ -223,12 +231,12 @@ private fun ChannelHeader(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // Stats Row
-                if (!com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideSubscriberCounts) {
+                if (!LocalVisualMetrics.current.hideSubscriberCounts) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         details.subscriberCount?.let { count ->
                             Text(
                                 text = if (count < 0) stringResource(R.string.subscribers_hidden)
-                                       else stringResource(R.string.subscribers_count, VideoUtils.formatNumber(count)),
+                                else stringResource(R.string.subscribers_count, VideoUtils.formatNumber(count)),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Black
@@ -250,7 +258,7 @@ private fun ChannelHeader(
             ) {
                 Button(
                     onClick = onToggleSubscription,
-                    colors = if (isSubscribed == true) {
+                    colors = if (isSubscribed) {
                         ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -267,13 +275,13 @@ private fun ChannelHeader(
                         .height(48.dp)
                 ) {
                     Text(
-                        text = if (isSubscribed == true) stringResource(R.string.subscribed) else stringResource(R.string.subscribe),
+                        text = if (isSubscribed) stringResource(R.string.subscribed) else stringResource(R.string.subscribe),
                         fontWeight = FontWeight.Black,
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
 
-                if (isSubscribed == true) {
+                if (isSubscribed) {
                     FilledTonalIconButton(
                         onClick = onToggleChannelNotifications,
                         shape = ButtonShape,
@@ -307,15 +315,17 @@ private fun ChannelHeader(
             }
         }
 
-        details.description?.let { desc ->
+        details.description?.takeIf { it.isNotBlank() }?.let { desc ->
             Text(
                 text = desc,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 18.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Start,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp),
+                textAlign = TextAlign.Start,
                 lineHeight = 20.sp
             )
         }
@@ -335,6 +345,8 @@ private fun ChannelContent(
     downloadState: DownloadDialogState,
     snackbarMessage: SharedFlow<String>,
     onLoadChannel: (String) -> Unit,
+    onSelectTab: (ChannelTab) -> Unit,
+    onRetryTab: (ChannelTab) -> Unit,
     onLoadMore: () -> Unit,
     onToggleSubscription: () -> Unit,
     onToggleChannelNotifications: () -> Unit,
@@ -346,12 +358,18 @@ private fun ChannelContent(
     onNavigateToDownloads: () -> Unit,
     onBack: () -> Unit,
     onVideoClick: (VideoItem) -> Unit,
+    onShortClick: (VideoItem, List<VideoItem>) -> Unit,
     onAddToPlaylistClick: (VideoItem) -> Unit,
     onPlaylistClick: (String) -> Unit
 ) {
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
-    val tabs = listOf(stringResource(R.string.videos), stringResource(R.string.playlists))
+    val tabs = listOf(
+        ChannelTab.VIDEOS to stringResource(R.string.videos),
+        ChannelTab.SHORTS to stringResource(R.string.shorts),
+        ChannelTab.PLAYLISTS to stringResource(R.string.playlists),
+        ChannelTab.POSTS to stringResource(R.string.posts)
+    )
     val snackbarHostState = remember { SnackbarHostState() }
+    var lightboxImages by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
 
     LaunchedEffect(channelUrl) {
         onLoadChannel(channelUrl)
@@ -368,8 +386,8 @@ private fun ChannelContent(
 
     // Parallax & Fade Calculation
     val bannerHeight = 200.dp
-    val bannerHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { bannerHeight.toPx() }
-    
+    val bannerHeightPx = with(LocalDensity.current) { bannerHeight.toPx() }
+
     val scrollOffset by remember {
         derivedStateOf {
             if (gridState.firstVisibleItemIndex == 0) {
@@ -384,7 +402,17 @@ private fun ChannelContent(
 
     val configuration = LocalConfiguration.current
     val screenWidth = configuration.screenWidthDp
-    val columns = Constants.calculateGridColumns(screenWidth)
+    val selectedTab = (uiState as? ChannelUiState.Success)?.selectedTab ?: ChannelTab.VIDEOS
+    val columns = when (selectedTab) {
+        ChannelTab.VIDEOS, ChannelTab.PLAYLISTS -> Constants.calculateGridColumns(screenWidth)
+        ChannelTab.SHORTS -> when {
+            screenWidth >= 1200 -> 6
+            screenWidth >= 900 -> 5
+            screenWidth >= 600 -> 4
+            else -> 3
+        }
+        ChannelTab.POSTS -> if (screenWidth >= 900) 2 else 1
+    }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollVisibilityConnection),
@@ -407,14 +435,23 @@ private fun ChannelContent(
         ) {
             when (uiState) {
                 is ChannelUiState.Loading -> {
-                    com.arslandaim.playtube.ui.components.ChannelMetadataSkeleton()
+                    ChannelMetadataSkeleton()
                 }
                 is ChannelUiState.Success -> {
                     val details = uiState.details
-                    
+                    val canLoadMoreActiveTab = when (uiState.selectedTab) {
+                        ChannelTab.VIDEOS -> details.nextVideosPage != null && !uiState.isFetchingNextPage
+                        ChannelTab.SHORTS -> uiState.shortsFeed.nextPage != null &&
+                            !uiState.shortsFeed.isLoading && !uiState.shortsFeed.isLoadingMore
+                        ChannelTab.PLAYLISTS -> uiState.playlistsFeed.nextPage != null &&
+                            !uiState.playlistsFeed.isLoading && !uiState.playlistsFeed.isLoadingMore
+                        ChannelTab.POSTS -> uiState.postsFeed.nextPage != null &&
+                            !uiState.postsFeed.isLoading && !uiState.postsFeed.isLoadingMore
+                    }
+
                     InfiniteScrollGridEffect(
                         gridState = gridState,
-                        enabled = details.nextVideosPage != null && !uiState.isFetchingNextPage,
+                        enabled = canLoadMoreActiveTab,
                         onLoadMore = onLoadMore
                     )
 
@@ -442,13 +479,14 @@ private fun ChannelContent(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
                         state = gridState,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        item(span = { GridItemSpan(columns) }) {
+                        item(key = "banner_spacer", span = { GridItemSpan(maxLineSpan) }) {
                             Spacer(modifier = Modifier.height(bannerHeight - 30.dp))
                         }
-                            
-                        item(span = { GridItemSpan(columns) }) {
+
+                        item(key = "channel_header", span = { GridItemSpan(maxLineSpan) }) {
                             ChannelHeader(
                                 details = details,
                                 isSubscribed = isSubscribed,
@@ -457,33 +495,45 @@ private fun ChannelContent(
                                 onToggleChannelNotifications = onToggleChannelNotifications
                             )
                         }
-                        
-                        item(span = { GridItemSpan(columns) }) {
+
+                        item(key = "channel_tabs", span = { GridItemSpan(maxLineSpan) }) {
                             Column {
-                                PrimaryTabRow(
-                                    selectedTabIndex = selectedTabIndex,
+                                PrimaryScrollableTabRow(
+                                    selectedTabIndex = uiState.selectedTab.ordinal,
                                     containerColor = Color.Transparent,
                                     contentColor = MaterialTheme.colorScheme.primary,
-                                    divider = {},
+                                    edgePadding = 16.dp,
+                                    divider = {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        )
+                                    },
                                     indicator = {
                                         TabRowDefaults.PrimaryIndicator(
-                                            modifier = Modifier.tabIndicatorOffset(selectedTabIndex),
+                                            modifier = Modifier.tabIndicatorOffset(uiState.selectedTab.ordinal),
                                             width = 32.dp,
                                             color = MaterialTheme.colorScheme.primary,
                                             shape = CircleShape
                                         )
                                     }
                                 ) {
-                                    tabs.forEachIndexed { index, title ->
+                                    tabs.forEach { (tab, title) ->
+                                        val isSelected = uiState.selectedTab == tab
                                         Tab(
-                                            selected = selectedTabIndex == index,
-                                            onClick = { selectedTabIndex = index },
-                                            text = { 
+                                            selected = isSelected,
+                                            onClick = { onSelectTab(tab) },
+                                            text = {
                                                 Text(
                                                     text = title,
-                                                    fontWeight = if (selectedTabIndex == index) FontWeight.Black else FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
                                                     style = MaterialTheme.typography.labelLarge,
-                                                    color = if (selectedTabIndex == index) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = if (isSelected) {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    }
                                                 )
                                             }
                                         )
@@ -493,36 +543,172 @@ private fun ChannelContent(
                             }
                         }
 
-                        if (selectedTabIndex == 0) {
-                            items(details.videos, key = { it.id }) { video ->
-                                Box(modifier = Modifier.padding(bottom = 4.dp)) {
-                                    VideoItemRow(
-                                        video = video,
-                                        isDownloaded = downloadedIds.contains(video.id),
-                                        isFavorite = favoriteIds.contains(video.id),
-                                        isSaved = savedVideoIds.contains(video.id),
-                                        onFavoriteClick = { onFavoriteClick(video) },
-                                        onDownloadClick = { onDownloadClick(video) },
-                                        onAddToPlaylistClick = { onAddToPlaylistClick(video) },
-                                        onClick = { onVideoClick(video) }
-                                    )
-                                }
-                            }
-                            
-                            if (details.nextVideosPage != null) {
-                                item(span = { GridItemSpan(columns) }) {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().padding(32.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                        when (uiState.selectedTab) {
+                            ChannelTab.VIDEOS -> {
+                                if (details.videos.isEmpty()) {
+                                    item(key = "videos_empty", span = { GridItemSpan(maxLineSpan) }) {
+                                        EmptyState(
+                                            icon = Icons.Outlined.VideoLibrary,
+                                            title = stringResource(R.string.no_channel_videos),
+                                            description = stringResource(R.string.no_channel_videos_desc),
+                                            modifier = Modifier.padding(vertical = 32.dp)
+                                        )
+                                    }
+                                } else {
+                                    items(details.videos, key = { "video_${it.id}" }) { video ->
+                                        Box(modifier = Modifier.padding(bottom = 4.dp)) {
+                                            VideoItemRow(
+                                                video = video,
+                                                isDownloaded = downloadedIds.contains(video.id),
+                                                isFavorite = favoriteIds.contains(video.id),
+                                                isSaved = savedVideoIds.contains(video.id),
+                                                onFavoriteClick = { onFavoriteClick(video) },
+                                                onDownloadClick = { onDownloadClick(video) },
+                                                onAddToPlaylistClick = { onAddToPlaylistClick(video) },
+                                                onClick = { onVideoClick(video) }
+                                            )
+                                        }
+                                    }
+
+                                    if (details.nextVideosPage != null) {
+                                        item(key = "videos_loading_more", span = { GridItemSpan(maxLineSpan) }) {
+                                            ChannelTabLoadingFooter()
+                                        }
                                     }
                                 }
                             }
-                        } else {
-                            items(details.playlists, key = { it.id }) { playlist ->
-                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                                    ModernPlaylistItem(playlist = playlist, onClick = { onPlaylistClick(playlist.id) })
+
+                            ChannelTab.SHORTS -> {
+                                val shortsFeed = uiState.shortsFeed
+                                when {
+                                    shortsFeed.isLoading && shortsFeed.items.isEmpty() -> {
+                                        item(key = "shorts_loading", span = { GridItemSpan(maxLineSpan) }) {
+                                            ChannelTabLoadingFooter()
+                                        }
+                                    }
+                                    shortsFeed.error != null && shortsFeed.items.isEmpty() -> {
+                                        item(key = "shorts_error", span = { GridItemSpan(maxLineSpan) }) {
+                                            EmptyState(
+                                                icon = if (shortsFeed.error.isNetworkRelated) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
+                                                title = shortsFeed.error.getTitle(),
+                                                description = shortsFeed.error.getMessage(),
+                                                actionText = stringResource(R.string.retry),
+                                                onActionClick = { onRetryTab(ChannelTab.SHORTS) },
+                                                modifier = Modifier.padding(vertical = 32.dp)
+                                            )
+                                        }
+                                    }
+                                    shortsFeed.items.isEmpty() -> {
+                                        item(key = "shorts_empty", span = { GridItemSpan(maxLineSpan) }) {
+                                            EmptyState(
+                                                icon = Icons.Default.PlayCircleOutline,
+                                                title = stringResource(R.string.no_channel_shorts),
+                                                description = stringResource(R.string.no_channel_shorts_desc),
+                                                modifier = Modifier.padding(vertical = 32.dp)
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        items(shortsFeed.items, key = { "short_${it.id}" }) { short ->
+                                            Box(modifier = Modifier.padding(4.dp)) {
+                                                ChannelShortGridCard(
+                                                    short = short,
+                                                    isSaved = savedVideoIds.contains(short.id),
+                                                    onClick = { onShortClick(short, shortsFeed.items) },
+                                                    onAddToPlaylistClick = { onAddToPlaylistClick(short) }
+                                                )
+                                            }
+                                        }
+
+                                        if (shortsFeed.nextPage != null || shortsFeed.isLoadingMore) {
+                                            item(key = "shorts_loading_more", span = { GridItemSpan(maxLineSpan) }) {
+                                                ChannelTabLoadingFooter()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            ChannelTab.PLAYLISTS -> {
+                                val playlistsFeed = uiState.playlistsFeed
+                                if (playlistsFeed.items.isEmpty()) {
+                                    item(key = "playlists_empty", span = { GridItemSpan(maxLineSpan) }) {
+                                        EmptyState(
+                                            icon = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                            title = stringResource(R.string.no_channel_playlists),
+                                            description = stringResource(R.string.no_channel_playlists_desc),
+                                            modifier = Modifier.padding(vertical = 32.dp)
+                                        )
+                                    }
+                                } else {
+                                    items(playlistsFeed.items, key = { "playlist_${it.id}" }) { playlist ->
+                                        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                            ModernPlaylistItem(
+                                                playlist = playlist,
+                                                onClick = { onPlaylistClick(playlist.id) }
+                                            )
+                                        }
+                                    }
+
+                                    if (playlistsFeed.nextPage != null || playlistsFeed.isLoadingMore) {
+                                        item(key = "playlists_loading_more", span = { GridItemSpan(maxLineSpan) }) {
+                                            ChannelTabLoadingFooter()
+                                        }
+                                    }
+                                }
+                            }
+
+                            ChannelTab.POSTS -> {
+                                val postsFeed = uiState.postsFeed
+                                when {
+                                    postsFeed.isLoading && postsFeed.items.isEmpty() -> {
+                                        item(key = "posts_loading", span = { GridItemSpan(maxLineSpan) }) {
+                                            ChannelTabLoadingFooter()
+                                        }
+                                    }
+                                    postsFeed.error != null && postsFeed.items.isEmpty() -> {
+                                        item(key = "posts_error", span = { GridItemSpan(maxLineSpan) }) {
+                                            EmptyState(
+                                                icon = if (postsFeed.error.isNetworkRelated) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
+                                                title = postsFeed.error.getTitle(),
+                                                description = postsFeed.error.getMessage(),
+                                                actionText = stringResource(R.string.retry),
+                                                onActionClick = { onRetryTab(ChannelTab.POSTS) },
+                                                modifier = Modifier.padding(vertical = 32.dp)
+                                            )
+                                        }
+                                    }
+                                    postsFeed.items.isEmpty() -> {
+                                        item(key = "posts_empty", span = { GridItemSpan(maxLineSpan) }) {
+                                            EmptyState(
+                                                icon = Icons.Outlined.Forum,
+                                                title = stringResource(R.string.no_channel_posts),
+                                                description = stringResource(R.string.no_channel_posts_desc),
+                                                modifier = Modifier.padding(vertical = 32.dp)
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        items(postsFeed.items, key = { "post_${it.id}" }) { post ->
+                                            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                                ChannelPostCard(
+                                                    post = post,
+                                                    onVideoClick = onVideoClick,
+                                                    onShortClick = { short -> onShortClick(short, listOf(short)) },
+                                                    onPlaylistClick = onPlaylistClick,
+                                                    onImageClick = { urls, index ->
+                                                        lightboxImages = urls to index
+                                                    }
+                                                )
+                                            }
+                                        }
+
+                                        if (postsFeed.nextPage != null || postsFeed.isLoadingMore) {
+                                            item(key = "posts_loading_more", span = { GridItemSpan(maxLineSpan) }) {
+                                                ChannelTabLoadingFooter()
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -544,6 +730,15 @@ private fun ChannelContent(
                 }
             }
 
+            // Fullscreen Post Image Dialog
+            lightboxImages?.let { (urls, initialIndex) ->
+                FullscreenPostImageDialog(
+                    urls = urls,
+                    initialIndex = initialIndex,
+                    onDismiss = { lightboxImages = null }
+                )
+            }
+
             // Download Dialogs
             when (val currentDownloadState = downloadState) {
                 DownloadDialogState.Idle -> {}
@@ -560,26 +755,41 @@ private fun ChannelContent(
                     )
                 }
                 is DownloadDialogState.ShowDialog -> {
-                DownloadSelectionSheet(
-                    videoStreams = currentDownloadState.bundle.videoStreams,
-                    audioStreams = currentDownloadState.bundle.audioStreams,
-                    subtitles = currentDownloadState.bundle.subtitles,
-                    onDismiss = { onDismissDownload() },
-                    onDownload = { stream, downloadSubtitles ->
-                        onDownloadConfirm(
-                            currentDownloadState.video,
-                            currentDownloadState.bundle,
-                            stream.url,
-                            stream.quality,
-                            stream.format,
-                            stream.isAdaptive,
-                            downloadSubtitles
-                        )
-                    }
-                )
-            }
+                    DownloadSelectionSheet(
+                        videoStreams = currentDownloadState.bundle.videoStreams,
+                        audioStreams = currentDownloadState.bundle.audioStreams,
+                        subtitles = currentDownloadState.bundle.subtitles,
+                        onDismiss = { onDismissDownload() },
+                        onDownload = { stream, downloadSubtitles ->
+                            onDownloadConfirm(
+                                currentDownloadState.video,
+                                currentDownloadState.bundle,
+                                stream.url,
+                                stream.quality,
+                                stream.format,
+                                stream.isAdaptive,
+                                downloadSubtitles
+                            )
+                        }
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ChannelTabLoadingFooter() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(28.dp),
+            strokeWidth = 3.dp
+        )
     }
 }
 
@@ -608,7 +818,7 @@ fun ModernPlaylistItem(
                 ThumbnailImage(
                     videoId = "",
                     thumbnailUrl = playlist.thumbnailUrl,
-                    quality = com.arslandaim.playtube.ui.components.ThumbnailQuality.High,
+                    quality = ThumbnailQuality.High,
                     modifier = Modifier.fillMaxSize()
                 )
                 // Playlist Overlay
@@ -629,9 +839,9 @@ fun ModernPlaylistItem(
                     }
                 }
             }
-            
+
             Spacer(modifier = Modifier.width(16.dp))
-            
+
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = playlist.title,

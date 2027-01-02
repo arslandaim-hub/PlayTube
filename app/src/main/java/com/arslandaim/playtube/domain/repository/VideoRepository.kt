@@ -7,9 +7,11 @@ package com.arslandaim.playtube.domain.repository
 
 import com.arslandaim.playtube.domain.model.ChannelDetails
 import com.arslandaim.playtube.domain.model.ChannelInfoBasic
+import com.arslandaim.playtube.domain.model.ChannelPostItem
 import com.arslandaim.playtube.domain.model.CommentItem
 import com.arslandaim.playtube.domain.model.PaginatedList
 import com.arslandaim.playtube.domain.model.PlaylistDetails
+import com.arslandaim.playtube.domain.model.PlaylistItem
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.VideoItem
 import org.schabi.newpipe.extractor.Page
@@ -33,6 +35,30 @@ interface VideoRepository {
     fun getCachedVideoDuration(videoId: String): Long? = null
     fun isKnownShort(videoId: String): Boolean = false
     suspend fun fetchNextChannelVideosPage(channelUrl: String, page: Page): PaginatedList<VideoItem>
+    suspend fun getChannelShorts(
+        channelUrl: String,
+        fallbackAvatarUrl: String? = null
+    ): PaginatedList<VideoItem> = PaginatedList(emptyList(), null)
+    suspend fun fetchNextChannelShortsPage(
+        channelUrl: String,
+        page: Page,
+        fallbackAvatarUrl: String? = null
+    ): PaginatedList<VideoItem> = PaginatedList(emptyList(), null)
+    suspend fun fetchNextChannelPlaylistsPage(
+        channelUrl: String,
+        page: Page
+    ): PaginatedList<PlaylistItem> = PaginatedList(emptyList(), null)
+    suspend fun getChannelPosts(
+        channelId: String,
+        fallbackChannelName: String? = null,
+        fallbackAvatarUrl: String? = null
+    ): PaginatedList<ChannelPostItem> = PaginatedList(emptyList(), null)
+    suspend fun fetchNextChannelPostsPage(
+        channelId: String,
+        page: Page,
+        fallbackChannelName: String? = null,
+        fallbackAvatarUrl: String? = null
+    ): PaginatedList<ChannelPostItem> = PaginatedList(emptyList(), null)
     suspend fun getTrendingVideos(): PaginatedList<VideoItem>
     suspend fun fetchNextTrendingPage(page: Page): PaginatedList<VideoItem>
     suspend fun getPlaylistDetails(playlistUrl: String): PlaylistDetails

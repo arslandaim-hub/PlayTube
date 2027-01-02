@@ -378,4 +378,29 @@ class ShortsViewModelHandoffTest {
         assertEquals(1, viewModel.activeIndex.value)
         assertEquals(null, viewModel.pendingScrollRequest.value)
     }
+
+    @Test
+    fun `openChannelShort anchors tapped Short at index 0 followed by remaining channel Shorts then unseen global Shorts`() = runBlocking {
+        val channelShorts = listOf(shortItem(501), shortItem(502), shortItem(503), shortItem(504))
+        val globalContinuation = listOf(shortItem(601), shortItem(602))
+        coEvery { shortsRepository.loadInitialShorts(null) } returns globalContinuation
+
+        viewModel.openChannelShort(selectedShort = channelShorts[1], channelShorts = channelShorts)
+        delay(50)
+
+        assertEquals(0, viewModel.activeIndex.value)
+        assertEquals(
+            listOf(
+                channelShorts[1].id,
+                channelShorts[2].id,
+                channelShorts[3].id,
+                channelShorts[0].id,
+                globalContinuation[0].id,
+                globalContinuation[1].id
+            ),
+            viewModel.shorts.value.map { it.id }
+        )
+        assertEquals(channelShorts[1].id, viewModel.pendingScrollRequest.value?.videoId)
+        assertEquals(0, viewModel.pendingScrollRequest.value?.page)
+    }
 }

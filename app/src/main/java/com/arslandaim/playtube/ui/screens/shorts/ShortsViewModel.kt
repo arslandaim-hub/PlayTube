@@ -332,17 +332,50 @@ class ShortsViewModel @Inject constructor(
     }
 
     /**
-     * Anchors the Shorts pager at index 0 on [anchor] and populates a fresh, unseen continuation
+     * Opens a Short tapped from a Channel's Shorts tab, anchoring [selectedShort] at index 0 and
+     * queueing the remaining Shorts from that channel right behind it before seamlessly continuing
+     * into the global unseen Shorts feed.
+     */
+    fun openChannelShort(selectedShort: VideoItem, channelShorts: List<VideoItem>) {
+        val anchor = selectedShort.copy(isShort = true)
+        lastHandledInitialVideoId = anchor.id
+
+        val orderedQueue = buildList {
+            add(anchor)
+            val anchorIdx = channelShorts.indexOfFirst { it.id == anchor.id }
+            val orderedPeers = if (anchorIdx >= 0) {
+                channelShorts.drop(anchorIdx + 1) + channelShorts.take(anchorIdx)
+            } else {
+                channelShorts
+            }
+            val seen = hashSetOf(anchor.id)
+            for (peer in orderedPeers) {
+                if (size >= 30) break
+                if (peer.id.isNotBlank() && seen.add(peer.id)) {
+                    add(peer.copy(isShort = true))
+                }
+            }
+        }
+
+        openAnchoredShortFeed(anchor = anchor, trailingQueue = orderedQueue.drop(1))
+    }
+
+    /**
+     * Anchors the Shorts pager at index 0 on [anchor] (optionally followed immediately by
+     * [trailingQueue], e.g. from a channel's Shorts tab) and populates a fresh, unseen continuation
      * batch right behind it.
      *
      * - On a warm, non-stale session (e.g., after scrolling ~20 Shorts, returning to Home, and
      *   tapping a Home Short), previously served Shorts are discarded from the pager while
      *   preserving [ShortsRepository]'s session `seenVideoIds` and active cursors, then
-     *   [ShortsRepository.loadMoreShorts] fills index `1..N` with strictly unseen Shorts.
+     *   [ShortsRepository.loadMoreShorts] fills subsequent indices with strictly unseen Shorts.
      * - On a stale session (post close-and-reopen) or cold/refreshing feed, the session is reset
      *   if stale and [ShortsRepository.loadInitialShorts] populates the continuation feed.
      */
-    private fun openAnchoredShortFeed(anchor: VideoItem) {
+    private fun openAnchoredShortFeed(
+        anchor: VideoItem,
+        trailingQueue: List<VideoItem> = emptyList()
+    ) {
         val currentList = _shorts.value
         val wasSessionStale = shortsRepository.isSessionStale()
         val shouldResetStaleSession = wasSessionStale && !handledStaleSinceResume
@@ -352,9 +385,19 @@ class ShortsViewModel @Inject constructor(
         val cachedAnchorBundle = resolvedBundles[anchor.id]
         val cachedAnchorMetadata = _metadataMap.value[anchor.id]
 
-        // Mark both the tapped Short and any previously served Shorts as seen so the follow-up
-        // batch never replays videos the user already scrolled through.
-        shortsRepository.markVideoSeen(anchor.id)
+        val initialBatch = buildList(1 + trailingQueue.size) {
+            add(anchor)
+            val seen = hashSetOf(anchor.id)
+            for (item in trailingQueue) {
+                if (item.id.isNotBlank() && seen.add(item.id)) {
+                    add(item)
+                }
+            }
+        }
+
+        // Mark the tapped Short, queued channel Shorts, and previously served Shorts as seen so the
+        // follow-up batch never replays videos the user already scrolled through or queued.
+        initialBatch.forEach { shortsRepository.markVideoSeen(it.id) }
         currentList.forEach { shortsRepository.markVideoSeen(it.id) }
 
         if (shouldResetStaleSession) {
@@ -383,12 +426,15 @@ class ShortsViewModel @Inject constructor(
         _paginationError.value = false
         _isInitialLoading.value = false
 
-        _shorts.value = listOf(anchor)
+        _shorts.value = initialBatch
         _activeIndex.value = 0
         requestScrollTo(0)
         // Start playback immediately without triggering an extra loadMoreShorts() before
         // stagedFeedFillJob populates the continuation batch.
         settlePage(0, allowPagination = false)
+        if (initialBatch.size > 1) {
+            prefetchUpcomingWindow(0)
+        }
 
         stagedFeedFillJob = viewModelScope.launch {
             loadMoreMutex.withLock {
@@ -398,11 +444,11 @@ class ShortsViewModel @Inject constructor(
                     val fresh = when {
                         shouldResetStaleSession -> {
                             shortsRepository.resetSession()
-                            shortsRepository.markVideoSeen(anchor.id)
+                            initialBatch.forEach { shortsRepository.markVideoSeen(it.id) }
                             shortsRepository.loadInitialShorts(null)
                         }
                         wasColdOrRefreshing -> {
-                            shortsRepository.markVideoSeen(anchor.id)
+                            initialBatch.forEach { shortsRepository.markVideoSeen(it.id) }
                             shortsRepository.loadInitialShorts(null)
                         }
                         else -> {

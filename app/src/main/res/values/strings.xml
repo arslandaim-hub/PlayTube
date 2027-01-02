@@ -93,12 +93,24 @@
     <!-- Channel & Playlist -->
     <string name="videos">Videos</string>
     <string name="playlists">Playlists</string>
+    <string name="posts">Posts</string>
     <string name="subscribers_hidden">Subscribers hidden</string>
     <string name="subscribers_count">%s subscribers</string>
     <string name="playlist">Playlist</string>
     <string name="by_author">By %s</string>
     <string name="download_all">Download All</string>
     <string name="video_count">%s videos</string>
+    <string name="read_more">Read more</string>
+    <string name="show_less">Show less</string>
+    <string name="no_channel_videos">No videos yet</string>
+    <string name="no_channel_videos_desc">This channel hasn\'t uploaded any videos yet.</string>
+    <string name="no_channel_shorts">No Shorts yet</string>
+    <string name="no_channel_shorts_desc">This channel hasn\'t posted any Shorts yet.</string>
+    <string name="no_channel_playlists">No playlists yet</string>
+    <string name="no_channel_playlists_desc">This channel doesn\'t have any public playlists yet.</string>
+    <string name="no_channel_posts">No posts yet</string>
+    <string name="no_channel_posts_desc">This channel hasn\'t shared any community posts yet.</string>
+    <string name="quiz_correct_answer">Correct answer</string>
     <string name="background_play">Background Play</string>
     <string name="background_play_desc">Keep audio playing when app is minimized</string>
 

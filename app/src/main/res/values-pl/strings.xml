@@ -93,6 +93,18 @@
     <!-- Channel & Playlist -->
     <string name="videos">Filmy</string>
     <string name="playlists">Playlisty</string>
+    <string name="posts">Posty</string>
+    <string name="read_more">Czytaj więcej</string>
+    <string name="show_less">Pokaż mniej</string>
+    <string name="no_channel_videos">Brak filmów</string>
+    <string name="no_channel_videos_desc">Ten kanał nie przesłał jeszcze żadnych filmów.</string>
+    <string name="no_channel_shorts">Brak Shorts</string>
+    <string name="no_channel_shorts_desc">Ten kanał nie opublikował jeszcze żadnych filmów Shorts.</string>
+    <string name="no_channel_playlists">Brak playlist</string>
+    <string name="no_channel_playlists_desc">Ten kanał nie ma jeszcze żadnych publicznych playlist.</string>
+    <string name="no_channel_posts">Brak postów</string>
+    <string name="no_channel_posts_desc">Ten kanał nie udostępnił jeszcze żadnych postów społeczności.</string>
+    <string name="quiz_correct_answer">Poprawna odpowiedź</string>
     <string name="subscribers_hidden">Subskrybenci ukryci</string>
     <string name="subscribers_count">%s subskrybentów</string>
     <string name="playlist">Playlista</string>

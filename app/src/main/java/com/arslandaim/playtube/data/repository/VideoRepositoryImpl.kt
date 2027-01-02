@@ -34,6 +34,7 @@ import com.arslandaim.playtube.data.network.ClientGateTracker
 import com.arslandaim.playtube.data.network.InFlightRequestCoalescer
 import com.arslandaim.playtube.data.network.InnerTubeFallbackClient
 import com.arslandaim.playtube.data.network.ResolvedStreamCache
+import com.arslandaim.playtube.data.network.YouTubeChannelPostsHelper
 import com.arslandaim.playtube.di.ExtractorHttpClient
 import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
@@ -59,7 +60,8 @@ class VideoRepositoryImpl @Inject constructor(
     private val clientGateTracker: ClientGateTracker,
     private val cookieJar: BoundedMemoryCookieJar,
     @ExtractorHttpClient private val extractorHttpClient: OkHttpClient,
-    private val innerTubeFallbackClient: InnerTubeFallbackClient
+    private val innerTubeFallbackClient: InnerTubeFallbackClient,
+    private val channelPostsHelper: YouTubeChannelPostsHelper
 ) : VideoRepository {
     private val commentsCache = LruCache<String, CommentsInfoItem>(100)
     private val videoDurationCache = LruCache<String, Long>(4000)
@@ -858,33 +860,63 @@ class VideoRepositoryImpl @Inject constructor(
         ensureInit()
         return withContext(Dispatchers.IO) {
             try {
-                val finalUrl = if (channelUrl.startsWith("UC") && !channelUrl.contains("/")) Constants.YouTube.CHANNEL_URL_PREFIX + channelUrl else channelUrl
+                val finalUrl = normalizeChannelUrl(channelUrl)
                 val info = ChannelInfo.getInfo(ServiceList.YouTube, finalUrl)
                 val avatar = info.avatars?.find { it.width in 150..300 }?.url ?: info.avatars?.firstOrNull()?.url
-                
+
                 val videosTask = async {
                     try {
-                        val handler = info.tabs.find { it.url.endsWith("/videos") || it.url.contains("flow=grid") } ?: ServiceList.YouTube.channelTabLHFactory.fromUrl(info.url + "/videos")
+                        val handler = info.tabs.find { it.url.endsWith("/videos") || it.url.contains("flow=grid") }
+                            ?: ServiceList.YouTube.channelTabLHFactory.fromUrl(info.url.trimEnd('/') + "/videos")
                         val extractor = ServiceList.YouTube.getChannelTabExtractor(handler)
                         extractor.fetchPage()
                         val page = extractor.initialPage
-                        Pair(page.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it, avatar) }, if (page.hasNextPage()) page.nextPage else null)
-                    } catch (e: Exception) { PTLog.w("VideoRepository", "Failed to fetch channel videos", e); Pair(emptyList<VideoItem>(), null) }
+                        val mapped = page.items
+                            .filterIsInstance<StreamInfoItem>()
+                            .map { mapToVideoItem(it, avatar) }
+                            .filter { !it.isShort && !VideoUtils.isShort(it) }
+                        Pair(mapped, if (page.hasNextPage()) page.nextPage else null)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        PTLog.w("VideoRepository", "Failed to fetch channel videos", e)
+                        Pair(emptyList<VideoItem>(), null)
+                    }
                 }
 
                 val playlistsTask = async {
                     try {
-                        val handler = info.tabs.find { it.url.endsWith("/playlists") } ?: ServiceList.YouTube.channelTabLHFactory.fromUrl(info.url + "/playlists")
+                        val handler = info.tabs.find { it.url.endsWith("/playlists") }
+                            ?: ServiceList.YouTube.channelTabLHFactory.fromUrl(info.url.trimEnd('/') + "/playlists")
                         val extractor = ServiceList.YouTube.getChannelTabExtractor(handler)
                         extractor.fetchPage()
-                        extractor.initialPage.items.filterIsInstance<PlaylistInfoItem>().map { 
-                            PlaylistItem(id = VideoUtils.extractPlaylistId(it.url), title = it.name ?: "Unknown", thumbnailUrl = it.thumbnails?.find { t -> t.width in 400..800 }?.url ?: it.thumbnails?.firstOrNull()?.url ?: "", uploaderName = it.uploaderName ?: "Unknown", uploaderUrl = it.uploaderUrl ?: "", streamCount = it.streamCount)
-                        }
-                    } catch (e: Exception) { PTLog.w("VideoRepository", "Failed to fetch channel playlists", e); emptyList() }
+                        val page = extractor.initialPage
+                        val mapped = page.items.filterIsInstance<PlaylistInfoItem>().map(::mapToPlaylistItem)
+                        Pair(mapped, if (page.hasNextPage()) page.nextPage else null)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        PTLog.w("VideoRepository", "Failed to fetch channel playlists", e)
+                        Pair(emptyList<PlaylistItem>(), null)
+                    }
                 }
 
                 val (videos, nextPage) = videosTask.await()
-                ChannelDetails(id = info.id ?: "", name = info.name ?: "Unknown", description = info.description, bannerUrl = info.banners?.find { it.width in 800..1500 }?.url ?: info.banners?.firstOrNull()?.url, avatarUrl = avatar, subscriberCount = info.subscriberCount, videos = videos, nextVideosPage = nextPage, playlists = playlistsTask.await())
+                val (playlists, nextPlaylistsPage) = playlistsTask.await()
+                ChannelDetails(
+                    id = info.id ?: "",
+                    name = info.name ?: "Unknown",
+                    description = info.description,
+                    bannerUrl = info.banners?.find { it.width in 800..1500 }?.url ?: info.banners?.firstOrNull()?.url,
+                    avatarUrl = avatar,
+                    subscriberCount = info.subscriberCount,
+                    videos = videos,
+                    nextVideosPage = nextPage,
+                    playlists = playlists,
+                    nextPlaylistsPage = nextPlaylistsPage
+                )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 PTLog.e("VideoRepository", "Error fetching channel details for $channelUrl", e)
                 throw e
@@ -896,16 +928,191 @@ class VideoRepositoryImpl @Inject constructor(
         ensureInit()
         return withContext(Dispatchers.IO) {
             try {
-                val finalUrl = if (channelUrl.startsWith("UC") && !channelUrl.contains("/")) {
-                    Constants.YouTube.CHANNEL_URL_PREFIX + channelUrl
-                } else {
-                    channelUrl
-                }
+                val finalUrl = normalizeChannelUrl(channelUrl)
                 val handler = ServiceList.YouTube.channelTabLHFactory.fromUrl(finalUrl.trimEnd('/') + "/videos")
                 val nextPage = ServiceList.YouTube.getChannelTabExtractor(handler).getPage(page)
-                PaginatedList(nextPage.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) }, if (nextPage.hasNextPage()) nextPage.nextPage else null)
-            } catch (e: Exception) { PTLog.e("VideoRepository", "Error fetching next channel page", e); PaginatedList(emptyList(), null) }
+                val mapped = nextPage.items
+                    .filterIsInstance<StreamInfoItem>()
+                    .map { mapToVideoItem(it) }
+                    .filter { !it.isShort && !VideoUtils.isShort(it) }
+                PaginatedList(mapped, if (nextPage.hasNextPage()) nextPage.nextPage else null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PTLog.e("VideoRepository", "Error fetching next channel page", e)
+                PaginatedList(emptyList(), null)
+            }
         }
+    }
+
+    override suspend fun getChannelShorts(
+        channelUrl: String,
+        fallbackAvatarUrl: String?
+    ): PaginatedList<VideoItem> {
+        ensureInit()
+        return withContext(Dispatchers.IO) {
+            val finalUrl = normalizeChannelUrl(channelUrl)
+            val cid = normalizeChannelId(channelUrl)
+            val fallbackUploaderUrl = cid?.let { Constants.YouTube.CHANNEL_URL_PREFIX + it } ?: finalUrl
+
+            try {
+                val handler = ServiceList.YouTube.channelTabLHFactory.fromUrl(finalUrl.trimEnd('/') + "/shorts")
+                val extractor = ServiceList.YouTube.getChannelTabExtractor(handler)
+                extractor.fetchPage()
+                val page = extractor.initialPage
+                val items = page.items
+                    .filterIsInstance<StreamInfoItem>()
+                    .map { mapToChannelShortItem(it, fallbackAvatarUrl, fallbackUploaderUrl) }
+                    .distinctBy { it.id }
+                if (items.isNotEmpty() || page.hasNextPage()) {
+                    return@withContext PaginatedList(items, if (page.hasNextPage()) page.nextPage else null)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PTLog.d("VideoRepository", "Channel /shorts tab fallback for $channelUrl: ${e.message}")
+            }
+
+            // Fallback: YouTube's built-in UUSH<cid> Shorts playlist
+            if (cid != null) {
+                try {
+                    val shortsPlaylistUrl = "https://www.youtube.com/playlist?list=UUSH${cid.substring(2)}"
+                    val info = PlaylistInfo.getInfo(ServiceList.YouTube, shortsPlaylistUrl)
+                    val avatar = fallbackAvatarUrl ?: info.uploaderAvatars?.firstOrNull()?.url
+                    val items = info.relatedItems
+                        .filterIsInstance<StreamInfoItem>()
+                        .map { mapToChannelShortItem(it, avatar, fallbackUploaderUrl) }
+                        .distinctBy { it.id }
+                    return@withContext PaginatedList(items, null)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    PTLog.d("VideoRepository", "Channel UUSH Shorts playlist empty/unavailable for $cid: ${e.message}")
+                }
+            }
+
+            PaginatedList(emptyList(), null)
+        }
+    }
+
+    override suspend fun fetchNextChannelShortsPage(
+        channelUrl: String,
+        page: Page,
+        fallbackAvatarUrl: String?
+    ): PaginatedList<VideoItem> {
+        ensureInit()
+        return withContext(Dispatchers.IO) {
+            try {
+                val finalUrl = normalizeChannelUrl(channelUrl)
+                val cid = normalizeChannelId(channelUrl)
+                val fallbackUploaderUrl = cid?.let { Constants.YouTube.CHANNEL_URL_PREFIX + it } ?: finalUrl
+                val handler = ServiceList.YouTube.channelTabLHFactory.fromUrl(finalUrl.trimEnd('/') + "/shorts")
+                val nextPage = ServiceList.YouTube.getChannelTabExtractor(handler).getPage(page)
+                val items = nextPage.items
+                    .filterIsInstance<StreamInfoItem>()
+                    .map { mapToChannelShortItem(it, fallbackAvatarUrl, fallbackUploaderUrl) }
+                    .distinctBy { it.id }
+                PaginatedList(items, if (nextPage.hasNextPage()) nextPage.nextPage else null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PTLog.w("VideoRepository", "Error fetching next channel shorts page: ${e.message}")
+                PaginatedList(emptyList(), null)
+            }
+        }
+    }
+
+    override suspend fun fetchNextChannelPlaylistsPage(
+        channelUrl: String,
+        page: Page
+    ): PaginatedList<PlaylistItem> {
+        ensureInit()
+        return withContext(Dispatchers.IO) {
+            try {
+                val finalUrl = normalizeChannelUrl(channelUrl)
+                val handler = ServiceList.YouTube.channelTabLHFactory.fromUrl(finalUrl.trimEnd('/') + "/playlists")
+                val nextPage = ServiceList.YouTube.getChannelTabExtractor(handler).getPage(page)
+                val items = nextPage.items
+                    .filterIsInstance<PlaylistInfoItem>()
+                    .map(::mapToPlaylistItem)
+                    .distinctBy { it.id }
+                PaginatedList(items, if (nextPage.hasNextPage()) nextPage.nextPage else null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PTLog.w("VideoRepository", "Error fetching next channel playlists page: ${e.message}")
+                PaginatedList(emptyList(), null)
+            }
+        }
+    }
+
+    override suspend fun getChannelPosts(
+        channelId: String,
+        fallbackChannelName: String?,
+        fallbackAvatarUrl: String?
+    ): PaginatedList<ChannelPostItem> {
+        return channelPostsHelper.fetchChannelPosts(
+            channelId = channelId,
+            fallbackChannelName = fallbackChannelName,
+            fallbackAvatarUrl = fallbackAvatarUrl,
+            page = null
+        )
+    }
+
+    override suspend fun fetchNextChannelPostsPage(
+        channelId: String,
+        page: Page,
+        fallbackChannelName: String?,
+        fallbackAvatarUrl: String?
+    ): PaginatedList<ChannelPostItem> {
+        return channelPostsHelper.fetchChannelPosts(
+            channelId = channelId,
+            fallbackChannelName = fallbackChannelName,
+            fallbackAvatarUrl = fallbackAvatarUrl,
+            page = page
+        )
+    }
+
+    private fun normalizeChannelUrl(channelUrl: String): String {
+        val trimmed = channelUrl.trim()
+        return if (trimmed.startsWith("UC") && !trimmed.contains("/")) {
+            Constants.YouTube.CHANNEL_URL_PREFIX + trimmed
+        } else {
+            trimmed
+        }
+    }
+
+    private fun mapToPlaylistItem(item: PlaylistInfoItem): PlaylistItem {
+        return PlaylistItem(
+            id = VideoUtils.extractPlaylistId(item.url),
+            title = item.name ?: "Unknown",
+            thumbnailUrl = item.thumbnails?.find { t -> t.width in 400..800 }?.url
+                ?: item.thumbnails?.firstOrNull()?.url
+                ?: "",
+            uploaderName = item.uploaderName ?: "Unknown",
+            uploaderUrl = item.uploaderUrl ?: "",
+            streamCount = item.streamCount
+        )
+    }
+
+    private fun mapToChannelShortItem(
+        item: StreamInfoItem,
+        fallbackAvatarUrl: String?,
+        fallbackUploaderUrl: String
+    ): VideoItem {
+        val mapped = mapToVideoItem(item, fallbackAvatarUrl)
+        if (mapped.id.isNotBlank()) {
+            knownShortIdsCache.put(mapped.id, true)
+        }
+        val verticalThumb = item.thumbnails.maxByOrNull { it.height.coerceAtLeast(it.width) }?.url
+            ?.takeIf { it.isNotBlank() }
+            ?: mapped.thumbnailUrl
+        return mapped.copy(
+            thumbnailUrl = verticalThumb,
+            uploaderUrl = mapped.uploaderUrl?.takeIf { it.isNotBlank() } ?: fallbackUploaderUrl,
+            isShort = true,
+            isLive = false
+        )
     }
 
     override suspend fun getTrendingVideos(): PaginatedList<VideoItem> {

@@ -20,7 +20,8 @@ data class ChannelDetails(
     val subscriberCount: Long?,
     val videos: List<VideoItem>,
     val nextVideosPage: Page? = null,
-    val playlists: List<PlaylistItem> = emptyList()
+    val playlists: List<PlaylistItem> = emptyList(),
+    val nextPlaylistsPage: Page? = null
 )
 
 @Keep

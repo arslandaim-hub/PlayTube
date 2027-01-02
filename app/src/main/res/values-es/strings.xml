@@ -94,6 +94,18 @@
     <!-- Channel & Playlist -->
     <string name="videos">Videos</string>
     <string name="playlists">Listas de reproducción</string>
+    <string name="posts">Publicaciones</string>
+    <string name="read_more">Leer más</string>
+    <string name="show_less">Mostrar menos</string>
+    <string name="no_channel_videos">Sin vídeos todavía</string>
+    <string name="no_channel_videos_desc">Este canal aún no ha subido ningún vídeo.</string>
+    <string name="no_channel_shorts">Sin Shorts todavía</string>
+    <string name="no_channel_shorts_desc">Este canal aún no ha publicado ningún Short.</string>
+    <string name="no_channel_playlists">Sin listas todavía</string>
+    <string name="no_channel_playlists_desc">Este canal aún no tiene listas de reproducción públicas.</string>
+    <string name="no_channel_posts">Sin publicaciones todavía</string>
+    <string name="no_channel_posts_desc">Este canal aún no ha compartido publicaciones de la comunidad.</string>
+    <string name="quiz_correct_answer">Respuesta correcta</string>
     <string name="subscribers_hidden">Suscriptores ocultos</string>
     <string name="subscribers_count">%s suscriptores</string>
     <string name="playlist">Lista de reproducción</string>

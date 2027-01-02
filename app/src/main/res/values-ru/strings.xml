@@ -93,6 +93,18 @@
     <!-- Channel & Playlist -->
     <string name="videos">Видео</string>
     <string name="playlists">Плейлисты</string>
+    <string name="posts">Записи</string>
+    <string name="read_more">Читать далее</string>
+    <string name="show_less">Свернуть</string>
+    <string name="no_channel_videos">Видео пока нет</string>
+    <string name="no_channel_videos_desc">На этом канале пока нет загруженных видео.</string>
+    <string name="no_channel_shorts">Shorts пока нет</string>
+    <string name="no_channel_shorts_desc">На этом канале пока нет опубликованных Shorts.</string>
+    <string name="no_channel_playlists">Плейлистов пока нет</string>
+    <string name="no_channel_playlists_desc">На этом канале пока нет общедоступных плейлистов.</string>
+    <string name="no_channel_posts">Записей пока нет</string>
+    <string name="no_channel_posts_desc">На этом канале пока нет публикаций сообщества.</string>
+    <string name="quiz_correct_answer">Правильный ответ</string>
     <string name="subscribers_hidden">Число подписчиков скрыто</string>
     <string name="subscribers_count">%s подписчиков</string>
     <string name="playlist">Плейлист</string>

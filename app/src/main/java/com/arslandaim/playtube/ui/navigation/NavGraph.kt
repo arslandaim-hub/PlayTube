@@ -353,6 +353,12 @@ fun NavGraph(
                 onVideoClick = { video ->
                     playerViewModel.loadVideo(video)
                 },
+                onShortClick = { short, channelShorts ->
+                    shortsViewModel.openChannelShort(short, channelShorts)
+                    navController.navigate(Destination.Shorts(initialVideoId = short.id)) {
+                        launchSingleTop = true
+                    }
+                },
                 onAddToPlaylistClick = { video ->
                     mainViewModel.showPlaylistSelection(video)
                 },
