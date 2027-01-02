@@ -37,15 +37,20 @@ import com.arslandaim.playtube.domain.repository.VideoRepository
 import com.arslandaim.playtube.utils.PTLog
 import com.arslandaim.playtube.utils.VideoUtils
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
@@ -73,7 +78,53 @@ class MusicRepositoryImpl @Inject constructor(
 
     private val streamCache = ConcurrentHashMap<String, CachedAudioStream>()
     private val inFlightStreams = ConcurrentHashMap<String, Deferred<ResolvedMusicStream?>>()
+    private val offlineDownloadsById = ConcurrentHashMap<String, MusicDownloadEntity>()
     private val streamResolutionScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    init {
+        musicDao.observeCompletedDownloads()
+            .onEach { completed ->
+                val activeIds = HashSet<String>(completed.size)
+                for (entity in completed) {
+                    activeIds.add(entity.videoId)
+                    offlineDownloadsById[entity.videoId] = entity
+                }
+                offlineDownloadsById.keys.removeIf { it !in activeIds }
+            }
+            .launchIn(streamResolutionScope)
+    }
+
+    override fun prewarmConnections() {
+        youTubeMusicClient.prewarmConnections()
+    }
+
+    override fun peekResolvedAudioStream(
+        videoId: String,
+        quality: MusicAudioQuality
+    ): ResolvedMusicStream? {
+        if (videoId.isBlank()) return null
+        val offline = offlineDownloadsById[videoId]
+        if (offline != null && offline.status == MusicDownloadStatus.COMPLETED) {
+            val localFile = File(offline.filePath)
+            if (localFile.exists() && localFile.length() > 0L) {
+                return ResolvedMusicStream(
+                    uri = Uri.fromFile(localFile).toString(),
+                    isLocalFile = true,
+                    mimeType = offline.mimeType,
+                    bitrateKbps = offline.bitrateKbps,
+                    durationMs = offline.durationMs,
+                    contentLength = localFile.length()
+                )
+            }
+        }
+        val cacheKey = "${videoId}:${quality.name}"
+        val cached = streamCache[cacheKey]
+        val now = System.currentTimeMillis()
+        if (cached != null && cached.expiresAtMs > now) {
+            return cached.stream
+        }
+        return null
+    }
 
     private suspend fun getCountryCode(): String {
         return runCatching { preferencesManager.contentCountry.first() }
@@ -346,15 +397,27 @@ class MusicRepositoryImpl @Inject constructor(
         quality: MusicAudioQuality,
         forceRefresh: Boolean
     ): ResolvedMusicStream? {
-        // Fast path: lightweight InnerTube ANDROID_VR /player extraction (~200-350ms, audio-only)
-        val direct = runCatching { youTubeMusicClient.fetchDirectAudioStreams(videoId) }.getOrNull()
+        val country = getCountryCode()
+        // Fast path: Staggered hedged race across lightweight InnerTube audio-only `/player` profiles
+        // (`ANDROID_VR` + `IOS_PRODUCER`, ~200-350ms). If primary responds quickly, only 1 call is made;
+        // if primary stalls >420ms or returns null/403, secondary fires immediately without waiting for full scraping.
+        val direct = fetchDirectAudioHedged(
+            profiles = youTubeMusicClient.orderedDirectAudioProfiles(),
+            hedgeDelayMs = HEDGE_DELAY_MS
+        ) { profile ->
+            youTubeMusicClient.fetchDirectAudioStreams(
+                videoId = videoId,
+                countryCode = country,
+                profile = profile
+            )
+        }
         if (direct != null && direct.streams.isNotEmpty()) {
             val chosen = selectAudioStream(direct.streams, quality)
             if (chosen != null && chosen.url.isNotBlank()) {
                 return ResolvedMusicStream(
                     uri = chosen.url,
                     isLocalFile = false,
-                    mimeType = chosen.mimeType ?: "audio/mp4",
+                    mimeType = chosen.mimeType ?: "audio/webm",
                     bitrateKbps = kbps(chosen).takeIf { it > 0 } ?: 128,
                     durationMs = direct.durationMs,
                     userAgent = direct.userAgent,
@@ -380,8 +443,8 @@ class MusicRepositoryImpl @Inject constructor(
         return ResolvedMusicStream(
             uri = url,
             isLocalFile = false,
-            mimeType = chosen?.mimeType ?: "audio/mp4",
-            bitrateKbps = chosen?.bitrate?.let { if (it > 1000) it / 1000 else it } ?: 128,
+            mimeType = chosen?.mimeType ?: "audio/webm",
+            bitrateKbps = chosen?.let { kbps(it).takeIf { b -> b > 0 } } ?: 128,
             durationMs = bundle.durationMs,
             userAgent = bundle.clientUserAgent,
             contentLength = chosen?.size ?: -1L
@@ -401,27 +464,7 @@ class MusicRepositoryImpl @Inject constructor(
     }
 
     private fun selectAudioStream(streams: List<StreamItem>, quality: MusicAudioQuality): StreamItem? {
-        if (streams.isEmpty()) return null
-        val sorted = streams
-            .filter { it.url.isNotBlank() }
-            .sortedBy { stream ->
-                val raw = stream.bitrate
-                if (raw > 1000) raw / 1000 else raw
-            }
-        if (sorted.isEmpty()) return null
-
-        return when (quality) {
-            MusicAudioQuality.LOW -> sorted.firstOrNull { kbps(it) >= 48 } ?: sorted.first()
-            MusicAudioQuality.MEDIUM -> {
-                sorted.lastOrNull { kbps(it) <= quality.maxBitrateKbps } ?: sorted.first()
-            }
-            MusicAudioQuality.HIGH -> {
-                // Prefer high-bitrate m4a/opus
-                val maxKbps = kbps(sorted.last())
-                sorted.lastOrNull { kbps(it) >= maxKbps - 16 && it.mimeType?.contains("mp4", ignoreCase = true) == true }
-                    ?: sorted.last()
-            }
-        }
+        return selectPreferredAudioStream(streams, quality)
     }
 
     private fun kbps(item: StreamItem): Int = if (item.bitrate > 1000) item.bitrate / 1000 else item.bitrate
@@ -638,6 +681,143 @@ class MusicRepositoryImpl @Inject constructor(
         private const val TAG = "MusicRepository"
         private const val STREAM_CACHE_TTL_MS = 25L * 60L * 1000L // 25 minutes
         private const val MAX_STREAM_CACHE_ENTRIES = 80
+        private const val HEDGE_DELAY_MS = 420L
+
+        private fun streamKbps(item: StreamItem): Int =
+            if (item.bitrate > 1000) item.bitrate / 1000 else item.bitrate
+
+        private fun isWebmOpus(item: StreamItem): Boolean {
+            val mime = item.mimeType?.lowercase(Locale.ROOT).orEmpty()
+            val codec = item.codec?.lowercase(Locale.ROOT).orEmpty()
+            val format = item.format.lowercase(Locale.ROOT)
+            return mime.contains("webm") || codec.contains("opus") || format.contains("webm")
+        }
+
+        /**
+         * Selects the optimal adaptive audio stream for PlayTube Music:
+         * - Filters out `source=yt_otf` segmented streams and non-original dubbed/descriptive tracks.
+         * - Prioritizes WebM/Opus (`itag 251/250/249`) over MP4/M4A (`itag 140/139`) because Media3's
+         *   `MatroskaExtractor` decodes from the very first cluster byte with zero moov/sidx seeking,
+         *   delivering faster cold-start playback and superior perceptual audio quality per byte.
+         */
+        internal fun selectPreferredAudioStream(
+            streams: List<StreamItem>,
+            quality: MusicAudioQuality
+        ): StreamItem? {
+            if (streams.isEmpty()) return null
+            val valid = streams.filter {
+                it.url.isNotBlank() && !it.url.contains("source=yt_otf", ignoreCase = true)
+            }
+            if (valid.isEmpty()) return null
+
+            // Prefer original/primary audio track over auto-dubbed or descriptive tracks
+            val originals = valid.filter { track ->
+                val type = track.trackType?.uppercase(Locale.ROOT)
+                type == null || type == "ORIGINAL" || type == "PRIMARY"
+            }
+            val pool = originals.ifEmpty { valid }
+            val sorted = pool.sortedWith(
+                compareBy<StreamItem> { streamKbps(it) }
+                    .thenBy { if (isWebmOpus(it)) 1 else 0 }
+            )
+
+            return when (quality) {
+                MusicAudioQuality.LOW -> {
+                    val lowCandidates = sorted.filter { streamKbps(it) in 40..quality.maxBitrateKbps }
+                    lowCandidates.firstOrNull { isWebmOpus(it) }
+                        ?: lowCandidates.firstOrNull()
+                        ?: sorted.firstOrNull { isWebmOpus(it) && streamKbps(it) >= 40 }
+                        ?: sorted.first()
+                }
+                MusicAudioQuality.MEDIUM -> {
+                    val medCandidates = sorted.filter { streamKbps(it) <= quality.maxBitrateKbps }
+                    if (medCandidates.isNotEmpty()) {
+                        // Prefer ~70-135 kbps WebM/Opus (itag 250/251 within cap) or ~128 kbps M4A, favoring WebM near top of tier
+                        val topMedKbps = streamKbps(medCandidates.last())
+                        medCandidates.lastOrNull { isWebmOpus(it) && streamKbps(it) >= (topMedKbps - 64).coerceAtLeast(64) }
+                            ?: medCandidates.last()
+                    } else {
+                        sorted.first()
+                    }
+                }
+                MusicAudioQuality.HIGH -> {
+                    val maxKbps = streamKbps(sorted.last())
+                    // Prefer high-bitrate WebM/Opus (e.g. ~140-165 kbps itag 251) first for instant Matroska startup;
+                    // fall back to highest bitrate M4A (e.g. itag 140/141) when Opus isn't within top quality band.
+                    sorted.lastOrNull { isWebmOpus(it) && streamKbps(it) >= (maxKbps - 36).coerceAtLeast(112) }
+                        ?: sorted.last()
+                }
+            }
+        }
+
+        /**
+         * Executes a staggered hedged lookup across [profiles]:
+         * starts `profiles[0]` immediately, and only fires `profiles[1]` if `profiles[0]` either
+         * fails early or exceeds [hedgeDelayMs]. Cancels any slower still-running attempt as soon
+         * as one profile returns a non-null result with non-empty streams.
+         */
+        internal suspend fun <P> fetchDirectAudioHedged(
+            profiles: List<P>,
+            hedgeDelayMs: Long = HEDGE_DELAY_MS,
+            fetcher: suspend (P) -> YouTubeMusicClient.DirectAudioResult?
+        ): YouTubeMusicClient.DirectAudioResult? = coroutineScope {
+            if (profiles.isEmpty()) return@coroutineScope null
+            if (profiles.size == 1) {
+                return@coroutineScope runCatching { fetcher(profiles[0]) }
+                    .getOrNull()
+                    ?.takeIf { it.streams.isNotEmpty() }
+            }
+
+            val winner = CompletableDeferred<YouTubeMusicClient.DirectAudioResult?>()
+            val primaryFailedEarly = CompletableDeferred<Unit>()
+
+            val primaryJob = launch {
+                val res = runCatching { fetcher(profiles[0]) }
+                    .getOrNull()
+                    ?.takeIf { it.streams.isNotEmpty() }
+                if (res != null) {
+                    winner.complete(res)
+                } else {
+                    primaryFailedEarly.complete(Unit)
+                }
+            }
+
+            val secondaryJob = launch {
+                // Wait up to hedgeDelayMs, or wake immediately if primary already returned null/error
+                val waiter = launch {
+                    delay(hedgeDelayMs)
+                    primaryFailedEarly.complete(Unit)
+                }
+                primaryFailedEarly.await()
+                waiter.cancel()
+                if (winner.isCompleted) return@launch
+
+                for (idx in 1 until profiles.size) {
+                    if (winner.isCompleted) break
+                    val res = runCatching { fetcher(profiles[idx]) }
+                        .getOrNull()
+                        ?.takeIf { it.streams.isNotEmpty() }
+                    if (res != null) {
+                        winner.complete(res)
+                        break
+                    }
+                }
+                if (!primaryJob.isActive && !winner.isCompleted) {
+                    winner.complete(null)
+                }
+            }
+
+            primaryJob.invokeOnCompletion {
+                if (!secondaryJob.isActive && !winner.isCompleted) {
+                    winner.complete(null)
+                }
+            }
+
+            val result = winner.await()
+            primaryJob.cancel()
+            secondaryJob.cancel()
+            result
+        }
 
         /**
          * Combines YouTube Music's unfiltered ALL search (Top Result + preview tracks +

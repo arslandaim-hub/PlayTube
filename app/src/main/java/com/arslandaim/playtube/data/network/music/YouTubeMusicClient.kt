@@ -5,6 +5,7 @@
 */
 package com.arslandaim.playtube.data.network.music
 
+import com.arslandaim.playtube.data.network.ClientGateTracker
 import com.arslandaim.playtube.di.ExtractorHttpClient
 import com.arslandaim.playtube.domain.model.StreamItem
 import com.arslandaim.playtube.domain.model.music.MusicCollectionDetail
@@ -44,8 +45,33 @@ import javax.inject.Singleton
  */
 @Singleton
 class YouTubeMusicClient @Inject constructor(
-    @ExtractorHttpClient private val httpClient: OkHttpClient
+    @ExtractorHttpClient private val httpClient: OkHttpClient,
+    private val clientGateTracker: ClientGateTracker
 ) {
+    internal constructor(httpClient: OkHttpClient) : this(httpClient, ClientGateTracker())
+
+    enum class DirectAudioProfile(
+        val gateKey: String,
+        val clientName: String,
+        val clientNameId: String,
+        val clientVersion: String,
+        val userAgent: String
+    ) {
+        ANDROID_VR(
+            gateKey = "ANDROID_VR",
+            clientName = VR_CLIENT_NAME,
+            clientNameId = VR_CLIENT_NAME_ID,
+            clientVersion = VR_CLIENT_VERSION,
+            userAgent = VR_USER_AGENT
+        ),
+        IOS_PRODUCER(
+            gateKey = "IOS_PRODUCER",
+            clientName = IOS_PRODUCER_CLIENT_NAME,
+            clientNameId = IOS_PRODUCER_CLIENT_NAME_ID,
+            clientVersion = IOS_PRODUCER_CLIENT_VERSION,
+            userAgent = Constants.IOS_PRODUCER_USER_AGENT
+        )
+    }
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -77,75 +103,125 @@ class YouTubeMusicClient @Inject constructor(
     }
 
     /**
-     * Lightweight audio-only stream resolution via InnerTube `/player` (ANDROID_VR client).
+     * Lightweight audio-only stream resolution via InnerTube `/player` (`ANDROID_VR` or `IOS_PRODUCER`).
      * Resolves direct adaptive audio URLs in ~200-350ms without scraping full video pages,
      * subtitles, comments, or related videos. Returns null when unavailable so callers can
-     * transparently fall back to full extractor resolution.
+     * race secondary profiles or fall back to full extractor resolution.
      */
-    fun fetchDirectAudioStreams(videoId: String, countryCode: String = defaultCountry()): DirectAudioResult? {
+    fun fetchDirectAudioStreams(
+        videoId: String,
+        countryCode: String = defaultCountry(),
+        profile: DirectAudioProfile = DirectAudioProfile.ANDROID_VR
+    ): DirectAudioResult? {
         if (videoId.isBlank()) return null
         val lang = Locale.getDefault().language.ifBlank { "en" }
+        val gl = countryCode.uppercase(Locale.ROOT).ifBlank { "US" }
         val payload = buildJsonObject {
             put("videoId", videoId)
             put("contentCheckOk", true)
             put("racyCheckOk", true)
             putJsonObject("context") {
                 putJsonObject("client") {
-                    put("clientName", VR_CLIENT_NAME)
-                    put("clientVersion", VR_CLIENT_VERSION)
-                    put("deviceMake", "Oculus")
-                    put("deviceModel", "Quest 3")
-                    put("osName", "Android")
-                    put("osVersion", "12L")
-                    put("androidSdkVersion", 32)
+                    put("clientName", profile.clientName)
+                    put("clientVersion", profile.clientVersion)
+                    when (profile) {
+                        DirectAudioProfile.ANDROID_VR -> {
+                            put("deviceMake", "Oculus")
+                            put("deviceModel", "Quest 3")
+                            put("osName", "Android")
+                            put("osVersion", "12L")
+                            put("androidSdkVersion", 32)
+                        }
+                        DirectAudioProfile.IOS_PRODUCER -> {
+                            put("deviceMake", "Apple")
+                            put("deviceModel", "iPhone16,2")
+                            put("osName", "iPhone")
+                            put("osVersion", "18.3.2.22D82")
+                        }
+                    }
                     put("hl", lang)
-                    put("gl", countryCode.uppercase(Locale.ROOT).ifBlank { "US" })
+                    put("gl", gl)
                 }
             }
         }.toString()
 
         val request = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-            .header("User-Agent", VR_USER_AGENT)
-            .header("X-YouTube-Client-Name", VR_CLIENT_NAME_ID)
-            .header("X-YouTube-Client-Version", VR_CLIENT_VERSION)
+            .header("User-Agent", profile.userAgent)
+            .header("X-YouTube-Client-Name", profile.clientNameId)
+            .header("X-YouTube-Client-Version", profile.clientVersion)
             .header("Content-Type", "application/json")
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
         val body = runCatching {
             httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
+                if (!response.isSuccessful) {
+                    clientGateTracker.recordFailure(profile.gateKey, response.code)
+                    return null
+                }
                 response.body.string()
             }
         }.onFailure { e ->
-            PTLog.w(TAG, "Direct audio /player failed for $videoId: ${e.message}")
+            PTLog.w(TAG, "Direct audio /player (${profile.gateKey}) failed for $videoId: ${e.message}")
         }.getOrNull() ?: return null
 
-        return parseDirectAudioStreams(body)
+        val parsed = parseDirectAudioStreams(body, profile.userAgent)
+        if (parsed != null) {
+            clientGateTracker.recordSuccess(profile.gateKey)
+        }
+        return parsed
     }
 
-    internal fun parseDirectAudioStreams(jsonBody: String): DirectAudioResult? {
+    internal fun orderedDirectAudioProfiles(): List<DirectAudioProfile> {
+        return DirectAudioProfile.entries.sortedByDescending { clientGateTracker.isClientHealthy(it.gateKey) }
+    }
+
+    internal fun parseDirectAudioStreams(
+        jsonBody: String,
+        userAgent: String = VR_USER_AGENT
+    ): DirectAudioResult? {
         val root = parseRootObject(jsonBody) ?: return null
         val status = root.obj("playabilityStatus")?.str("status")
         if (!status.equals("OK", ignoreCase = true)) return null
 
-        val durationSec = root.obj("videoDetails")?.str("lengthSeconds")?.toLongOrNull() ?: 0L
+        var durationMs = (root.obj("videoDetails")?.str("lengthSeconds")?.toLongOrNull() ?: 0L) * 1000L
         val adaptiveFormats = root.obj("streamingData")?.get("adaptiveFormats") as? JsonArray ?: return null
 
         val audioStreams = mutableListOf<StreamItem>()
         for (entry in adaptiveFormats) {
             val fmt = entry as? JsonObject ?: continue
             val url = fmt.str("url")?.takeIf { it.isNotBlank() } ?: continue
+            // Skip YouTube OTF segmented manifests that cannot be played as direct byte-range files
+            if (url.contains("source=yt_otf", ignoreCase = true)) continue
             val mimeType = fmt.str("mimeType").orEmpty()
             if (!mimeType.startsWith("audio/", ignoreCase = true)) continue
-            val bitrate = fmt.str("bitrate")?.toIntOrNull()
-                ?: fmt.str("averageBitrate")?.toIntOrNull()
+            val bitrate = fmt.intOrParsed("averageBitrate")
+                ?: fmt.intOrParsed("bitrate")
                 ?: 128_000
             val format = if (mimeType.contains("webm", ignoreCase = true)) "WEBMA" else "M4A"
             val kbps = if (bitrate > 1000) bitrate / 1000 else bitrate
-            val itag = fmt.str("itag")?.toIntOrNull() ?: -1
-            val contentLength = fmt.str("contentLength")?.toLongOrNull() ?: -1L
+            val itag = fmt.intOrParsed("itag") ?: -1
+            val contentLength = fmt.longOrParsed("contentLength") ?: -1L
+            val approxDur = fmt.longOrParsed("approxDurationMs") ?: 0L
+            if (approxDur > durationMs) durationMs = approxDur
+
+            val audioTrack = fmt.obj("audioTrack")
+            val isDefaultTrack = (audioTrack?.get("audioIsDefault") as? JsonPrimitive)?.contentOrNull
+                ?.let { it.equals("true", ignoreCase = true) }
+                ?: true
+            val trackDisplayName = audioTrack?.str("displayName").orEmpty()
+            val isDubbedOrDescriptive = !isDefaultTrack && (
+                trackDisplayName.contains("dubbed", ignoreCase = true) ||
+                    trackDisplayName.contains("descriptive", ignoreCase = true)
+                )
+            val trackType = when {
+                isDefaultTrack -> "ORIGINAL"
+                isDubbedOrDescriptive -> "DUBBED"
+                else -> "ALTERNATE"
+            }
+            val langTag = audioTrack?.str("id")?.substringBefore('.')?.takeIf { it.isNotBlank() }
+
             audioStreams.add(
                 StreamItem(
                     url = url,
@@ -153,10 +229,12 @@ class YouTubeMusicClient @Inject constructor(
                     format = format,
                     size = contentLength,
                     isAdaptive = true,
-                    clientUserAgent = VR_USER_AGENT,
+                    languageTag = langTag,
+                    trackType = trackType,
+                    clientUserAgent = userAgent,
                     bitrate = bitrate,
                     codec = mimeType.substringAfter("codecs=\"", "").substringBefore("\"").ifBlank { null },
-                    mimeType = mimeType.substringBefore(';'),
+                    mimeType = mimeType.substringBefore(';').trim(),
                     itag = itag
                 )
             )
@@ -164,8 +242,8 @@ class YouTubeMusicClient @Inject constructor(
         if (audioStreams.isEmpty()) return null
         return DirectAudioResult(
             streams = audioStreams,
-            durationMs = durationSec * 1000L,
-            userAgent = VR_USER_AGENT
+            durationMs = durationMs,
+            userAgent = userAgent
         )
     }
 
@@ -958,6 +1036,36 @@ class YouTubeMusicClient @Inject constructor(
 
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+    private fun JsonObject.intOrParsed(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+    private fun JsonObject.longOrParsed(key: String): Long? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+
+    /**
+     * Pre-warms TCP + TLS 1.3 connection pool to `music.youtube.com` and `www.youtube.com`
+     * when the user enters PlayTube Music so the first song tap pays zero handshake latency.
+     */
+    fun prewarmConnections() {
+        val targets = listOf(
+            "https://www.youtube.com/generate_204",
+            "https://music.youtube.com/generate_204"
+        )
+        for (url in targets) {
+            val req = Request.Builder()
+                .url(url)
+                .head()
+                .header("User-Agent", VR_USER_AGENT)
+                .build()
+            runCatching {
+                httpClient.newCall(req).enqueue(object : okhttp3.Callback {
+                    override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = Unit
+                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                        response.close()
+                    }
+                })
+            }
+        }
+    }
 
     private fun defaultCountry(): String = Locale.getDefault().country.ifBlank { "US" }
 
@@ -971,6 +1079,9 @@ class YouTubeMusicClient @Inject constructor(
         private const val VR_CLIENT_NAME_ID = "28"
         private const val VR_CLIENT_VERSION = "1.60.19"
         private const val VR_USER_AGENT = Constants.ANDROID_VR_USER_AGENT
+        private const val IOS_PRODUCER_CLIENT_NAME = "IOS_PRODUCER"
+        private const val IOS_PRODUCER_CLIENT_NAME_ID = "92"
+        private const val IOS_PRODUCER_CLIENT_VERSION = "0.147.945"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val DURATION_REGEX = Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$")
     }

@@ -155,4 +155,33 @@ class MusicQueueManagerTest {
         assertEquals(1, manager.currentIndex.value)
         assertEquals("2", manager.currentTrack.value?.videoId)
     }
+
+    @Test
+    fun `peekNext previews upcoming track across playNext and repeat modes without mutating queue`() {
+        val manager = MusicQueueManager()
+        manager.setQueue(listOf(track("a"), track("b")), startIndex = 0)
+
+        assertEquals("b", manager.peekNext(isAutoAdvance = true)?.videoId)
+        assertEquals(0, manager.currentIndex.value)
+
+        // Inserting via playNext updates peekNext immediately without changing active index
+        manager.playNext(track("urgent"))
+        assertEquals("urgent", manager.peekNext(isAutoAdvance = true)?.videoId)
+        assertEquals("urgent", manager.peekNext(isAutoAdvance = false)?.videoId)
+        assertEquals(0, manager.currentIndex.value)
+
+        // Jump to end of queue ("b" at index 2)
+        manager.jumpTo(2)
+        assertNull(manager.peekNext(isAutoAdvance = true))
+
+        // Repeat ALL wraps peekNext to index 0
+        manager.cycleRepeatMode() // OFF -> ALL
+        assertEquals("a", manager.peekNext(isAutoAdvance = true)?.videoId)
+
+        // Repeat ONE returns current track on auto-advance, null on manual skip at tail
+        manager.cycleRepeatMode() // ALL -> ONE
+        assertEquals("b", manager.peekNext(isAutoAdvance = true)?.videoId)
+        assertNull(manager.peekNext(isAutoAdvance = false))
+    }
 }
+

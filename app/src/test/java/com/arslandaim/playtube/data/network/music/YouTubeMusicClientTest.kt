@@ -430,4 +430,96 @@ class YouTubeMusicClientTest {
         assertEquals(artistTop, merged.topResultCollection)
         assertEquals(listOf("dp1"), merged.tracks.map { it.videoId })
     }
+
+    @Test
+    fun `parseDirectAudioStreams filters yt_otf and classifies ORIGINAL vs DUBBED tracks`() {
+        val payload = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "videoDetails": { "lengthSeconds": "210" },
+              "streamingData": {
+                "adaptiveFormats": [
+                  {
+                    "itag": 251,
+                    "url": "https://rr1---sn-abc.googlevideo.com/videoplayback?itag=251&source=yt_otf",
+                    "mimeType": "audio/webm; codecs=\"opus\"",
+                    "averageBitrate": 160000
+                  },
+                  {
+                    "itag": 140,
+                    "url": "https://rr1---sn-abc.googlevideo.com/videoplayback?itag=140",
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "averageBitrate": 129000,
+                    "approxDurationMs": "210450",
+                    "audioTrack": {
+                      "id": "es.3",
+                      "displayName": "Spanish dubbed",
+                      "audioIsDefault": false
+                    }
+                  },
+                  {
+                    "itag": 251,
+                    "url": "https://rr1---sn-abc.googlevideo.com/videoplayback?itag=251",
+                    "mimeType": "audio/webm; codecs=\"opus\"",
+                    "averageBitrate": 158000,
+                    "contentLength": "4150200",
+                    "approxDurationMs": "210450",
+                    "audioTrack": {
+                      "id": "en.4",
+                      "displayName": "English original",
+                      "audioIsDefault": true
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val result = client.parseDirectAudioStreams(payload)
+        assertNotNull(result)
+        assertEquals(210_450L, result!!.durationMs)
+        assertEquals(2, result.streams.size)
+
+        val dubbed = result.streams.first { it.itag == 140 }
+        assertEquals("DUBBED", dubbed.trackType)
+        assertEquals("es", dubbed.languageTag)
+
+        val original = result.streams.first { it.itag == 251 }
+        assertEquals("ORIGINAL", original.trackType)
+        assertEquals("WEBMA", original.format)
+        assertEquals("audio/webm", original.mimeType)
+        assertEquals("opus", original.codec)
+        assertEquals(4_150_200L, original.size)
+    }
+
+    @Test
+    fun `orderedDirectAudioProfiles moves gated profile behind healthy backup`() {
+        io.mockk.mockkObject(com.arslandaim.playtube.utils.PTLog)
+        try {
+            io.mockk.every { com.arslandaim.playtube.utils.PTLog.w(any(), any()) } returns Unit
+            val gateTracker = com.arslandaim.playtube.data.network.ClientGateTracker()
+            val trackedClient = YouTubeMusicClient(OkHttpClient(), gateTracker)
+
+            assertEquals(
+                YouTubeMusicClient.DirectAudioProfile.ANDROID_VR,
+                trackedClient.orderedDirectAudioProfiles().first()
+            )
+
+            // Trip ANDROID_VR circuit breaker (3 consecutive 403 failures)
+            repeat(3) {
+                gateTracker.recordFailure(YouTubeMusicClient.DirectAudioProfile.ANDROID_VR.gateKey, 403)
+            }
+
+            assertEquals(
+                listOf(
+                    YouTubeMusicClient.DirectAudioProfile.IOS_PRODUCER,
+                    YouTubeMusicClient.DirectAudioProfile.ANDROID_VR
+                ),
+                trackedClient.orderedDirectAudioProfiles()
+            )
+        } finally {
+            io.mockk.unmockkObject(com.arslandaim.playtube.utils.PTLog)
+        }
+    }
 }
+

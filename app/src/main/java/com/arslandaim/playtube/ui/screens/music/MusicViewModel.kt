@@ -5,6 +5,7 @@
 */
 package com.arslandaim.playtube.ui.screens.music
 
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,9 @@ import com.arslandaim.playtube.data.local.music.MusicHistoryEntity
 import com.arslandaim.playtube.data.local.music.MusicLikeEntity
 import com.arslandaim.playtube.data.local.music.MusicPlaylistEntity
 import com.arslandaim.playtube.data.local.music.MusicSearchHistoryEntity
+import com.arslandaim.playtube.data.repository.MusicBackupManager
+import com.arslandaim.playtube.data.repository.MusicBackupProgress
+import com.arslandaim.playtube.data.repository.MusicBackupSummary
 import com.arslandaim.playtube.data.repository.MusicDownloadManager
 import com.arslandaim.playtube.domain.model.music.MusicAudioQuality
 import com.arslandaim.playtube.domain.model.music.MusicCollectionDetail
@@ -82,9 +86,12 @@ class MusicViewModel @Inject constructor(
     private val musicRepository: MusicRepository,
     private val recommendationEngine: MusicRecommendationEngine,
     private val downloadManager: MusicDownloadManager,
+    private val backupManager: MusicBackupManager,
     private val preferencesManager: PreferencesManager,
     val playbackManager: MusicPlaybackManager
 ) : ViewModel() {
+
+    val backupProgress: StateFlow<MusicBackupProgress?> = backupManager.progress
 
     val moodChips: List<MusicMoodChip> = MusicMoodPresets.defaultMoods
 
@@ -222,6 +229,7 @@ class MusicViewModel @Inject constructor(
     private var detailJob: Job? = null
 
     init {
+        musicRepository.prewarmConnections()
         loadHome(forceRefresh = false)
     }
 
@@ -342,6 +350,11 @@ class MusicViewModel @Inject constructor(
                 _homeShelves.value = shelves
                 if (shelves.isEmpty()) {
                     _homeError.value = "No music recommendations right now. Try refreshing or searching."
+                } else {
+                    val topCandidates = shelves.flatMap { it.tracks }.take(2)
+                    if (topCandidates.isNotEmpty()) {
+                        playbackManager.warmCandidateTracks(topCandidates, maxCount = 2)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -366,6 +379,11 @@ class MusicViewModel @Inject constructor(
                 _exploreShelves.value = shelves
                 if (shelves.isEmpty()) {
                     _exploreError.value = "Unable to load charts and new releases"
+                } else {
+                    val topCandidate = shelves.flatMap { it.tracks }.take(1)
+                    if (topCandidate.isNotEmpty()) {
+                        playbackManager.warmCandidateTracks(topCandidate, maxCount = 1)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -430,6 +448,10 @@ class MusicViewModel @Inject constructor(
             try {
                 val result = musicRepository.searchMusic(trimmed, filter)
                 _searchResult.value = result
+                val topSearchCandidates = listOfNotNull(result.topResultTrack) + result.tracks.take(1)
+                if (topSearchCandidates.isNotEmpty()) {
+                    playbackManager.warmCandidateTracks(topSearchCandidates, maxCount = 1)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -583,6 +605,9 @@ class MusicViewModel @Inject constructor(
                 val needsFetch = state.isLoading || (state.tracks.isEmpty() && state.error == null)
                 detailJob = viewModelScope.launch {
                     if (!needsFetch) {
+                        if (state.tracks.isNotEmpty()) {
+                            playbackManager.warmCandidateTracks(state.tracks, maxCount = 1)
+                        }
                         val saved = runCatching {
                             musicRepository.isRemoteCollectionSaved(item.id)
                         }.getOrDefault(state.isSavedToLibrary)
@@ -597,6 +622,9 @@ class MusicViewModel @Inject constructor(
                         )
                         val saved = musicRepository.isRemoteCollectionSaved(item.id)
                         if (fetched != null) {
+                            if (fetched.tracks.isNotEmpty()) {
+                                playbackManager.warmCandidateTracks(fetched.tracks, maxCount = 1)
+                            }
                             updateDetailIfTop(source) {
                                 it.copy(
                                     title = fetched.title.ifBlank { item.title },
@@ -629,6 +657,9 @@ class MusicViewModel @Inject constructor(
                 detailJob = viewModelScope.launch {
                     musicRepository.observePlaylistTracks(source.playlistId).collect { entities ->
                         val tracks = entities.map { it.toMusicTrack() }
+                        if (tracks.isNotEmpty()) {
+                            playbackManager.warmCandidateTracks(tracks, maxCount = 1)
+                        }
                         updateDetailIfTop(source) {
                             it.copy(
                                 tracks = tracks,
@@ -645,6 +676,9 @@ class MusicViewModel @Inject constructor(
                 detailJob = viewModelScope.launch {
                     musicRepository.observeLikedTracks().collect { entities ->
                         val tracks = entities.map { it.toMusicTrack() }
+                        if (tracks.isNotEmpty()) {
+                            playbackManager.warmCandidateTracks(tracks, maxCount = 1)
+                        }
                         updateDetailIfTop(source) {
                             it.copy(
                                 tracks = tracks,
@@ -677,6 +711,9 @@ class MusicViewModel @Inject constructor(
                 detailJob = viewModelScope.launch {
                     musicRepository.observeHistory(100).collect { entities ->
                         val tracks = entities.map { it.toMusicTrack() }
+                        if (tracks.isNotEmpty()) {
+                            playbackManager.warmCandidateTracks(tracks, maxCount = 1)
+                        }
                         updateDetailIfTop(source) {
                             it.copy(
                                 tracks = tracks,
@@ -894,6 +931,46 @@ class MusicViewModel @Inject constructor(
             recommendationEngine.invalidateCache()
             emitMessage("Cleared music listening history")
         }
+    }
+
+    // --- PlayTube Music Backup & Restore ---
+
+    fun createMusicBackup(uri: Uri, includeAudioFiles: Boolean) {
+        if (backupProgress.value != null) return
+        viewModelScope.launch {
+            val result = backupManager.createBackup(uri, includeAudioFiles)
+            result.onSuccess { summary ->
+                emitMessage(formatBackupSummaryMessage(summary, isRestore = false))
+            }.onFailure { err ->
+                emitMessage(err.message?.takeIf { it.isNotBlank() } ?: "Failed to create music backup")
+            }
+        }
+    }
+
+    fun restoreMusicBackup(uri: Uri) {
+        if (backupProgress.value != null) return
+        viewModelScope.launch {
+            playbackManager.pause()
+            val result = backupManager.restoreBackup(uri)
+            result.onSuccess { summary ->
+                refreshStorageStats()
+                loadHome(forceRefresh = true)
+                emitMessage(formatBackupSummaryMessage(summary, isRestore = true))
+            }.onFailure { err ->
+                emitMessage(err.message?.takeIf { it.isNotBlank() } ?: "Failed to restore music backup")
+            }
+        }
+    }
+
+    private fun formatBackupSummaryMessage(summary: MusicBackupSummary, isRestore: Boolean): String {
+        val action = if (isRestore) "Music backup restored" else "Music backup created"
+        val parts = buildList {
+            if (summary.playlistCount > 0) add("${summary.playlistCount} playlists")
+            if (summary.likedCount > 0) add("${summary.likedCount} liked")
+            if (summary.audioFileCount > 0) add("${summary.audioFileCount} audio files")
+            if (isEmpty() && summary.historyCount > 0) add("${summary.historyCount} history tracks")
+        }
+        return if (parts.isEmpty()) action else "$action (${parts.joinToString(", ")})"
     }
 
     private fun emitMessage(text: String) {

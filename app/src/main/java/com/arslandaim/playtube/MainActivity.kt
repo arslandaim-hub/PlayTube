@@ -944,8 +944,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleDeepLink(intent: Intent, navController: NavHostController) {
         if (intent.getBooleanExtra(MusicPlaybackService.EXTRA_OPEN_MUSIC_PLAYER, false)) {
-            musicPlaybackManager.expandPlayer()
             intent.removeExtra(MusicPlaybackService.EXTRA_OPEN_MUSIC_PLAYER)
+            if (miniPlayerManager.visibilityState.value != com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Hidden) {
+                miniPlayerManager.close { playerViewModel.stopPlayback() }
+            }
+            musicPlaybackManager.restoreFromVideoMode()
+            musicPlaybackManager.expandPlayer()
+            return
         }
 
         if (intent.getBooleanExtra("OPEN_PLAYER", false)) {

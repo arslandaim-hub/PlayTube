@@ -89,6 +89,15 @@ interface MusicDao {
     @Query("DELETE FROM music_artist_affinity")
     suspend fun clearArtistAffinities()
 
+    @Query("SELECT * FROM music_artist_affinity")
+    suspend fun getAllArtistAffinitiesStatic(): List<MusicArtistAffinityEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertArtistAffinitiesIgnoreSync(items: List<MusicArtistAffinityEntity>)
+
+    @Query("DELETE FROM music_artist_affinity")
+    fun clearArtistAffinitiesSync()
+
     // --- Co-Play Graph ---
     @Query("SELECT * FROM music_co_play_graph ORDER BY updatedAt DESC LIMIT :limit")
     suspend fun getRecentCoPlayEdges(limit: Int = 300): List<MusicCoPlayEntity>
@@ -104,6 +113,15 @@ interface MusicDao {
 
     @Query("DELETE FROM music_co_play_graph")
     suspend fun clearCoPlayEdges()
+
+    @Query("SELECT * FROM music_co_play_graph")
+    suspend fun getAllCoPlayEdgesStatic(): List<MusicCoPlayEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertCoPlayEdgesIgnoreSync(items: List<MusicCoPlayEntity>)
+
+    @Query("DELETE FROM music_co_play_graph")
+    fun clearCoPlayEdgesSync()
 
     // --- Playlists & Saved Collections ---
     @Query("SELECT * FROM music_playlists ORDER BY updatedAt DESC")
@@ -191,6 +209,18 @@ interface MusicDao {
     @Query("DELETE FROM music_downloads WHERE videoId = :videoId")
     suspend fun deleteDownload(videoId: String)
 
+    @Query("SELECT * FROM music_downloads WHERE status = 'COMPLETED' ORDER BY downloadedAt DESC")
+    suspend fun getCompletedDownloadsStatic(): List<MusicDownloadEntity>
+
+    @Query("SELECT * FROM music_downloads")
+    suspend fun getAllDownloadsStatic(): List<MusicDownloadEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun insertDownloadsReplaceSync(items: List<MusicDownloadEntity>)
+
+    @Query("DELETE FROM music_downloads")
+    fun clearDownloadsSync()
+
     // --- Music Search History ---
     @Query("SELECT * FROM music_search_history ORDER BY timestamp DESC LIMIT :limit")
     fun observeSearchHistory(limit: Int = 20): Flow<List<MusicSearchHistoryEntity>>
@@ -203,4 +233,13 @@ interface MusicDao {
 
     @Query("DELETE FROM music_search_history")
     suspend fun clearSearchHistory()
+
+    @Query("SELECT * FROM music_search_history")
+    suspend fun getAllSearchHistoryStatic(): List<MusicSearchHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertSearchHistoryIgnoreSync(items: List<MusicSearchHistoryEntity>)
+
+    @Query("DELETE FROM music_search_history")
+    fun clearSearchHistorySync()
 }

@@ -112,6 +112,7 @@ object NetworkModule {
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .fastFallback(true)
             .dns(IPv4OnlyDns())
             .build()
     }
@@ -134,6 +135,7 @@ object NetworkModule {
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .fastFallback(true)
             .dns(IPv4OnlyDns())
             .build()
     }

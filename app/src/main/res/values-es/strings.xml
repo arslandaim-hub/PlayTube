@@ -486,4 +486,18 @@
     <string name="music_settings_amoled_color">Fondo dinámico AMOLED de carátula</string>
     <string name="music_settings_amoled_color_desc">Tiñe sutilmente el fondo del reproductor según la carátula en pantallas AMOLED</string>
     <string name="music_settings_amoled_unavailable">No disponible — requiere una pantalla AMOLED/OLED</string>
+    <string name="music_settings_section_backup">Copia de seguridad y restauración</string>
+    <string name="music_backup_create_title">Crear copia de seguridad de música</string>
+    <string name="music_backup_create_desc">Exporta listas, me gusta, historial, ajustes y archivos de audio sin conexión</string>
+    <string name="music_backup_restore_title">Restaurar copia de seguridad de música</string>
+    <string name="music_backup_restore_desc">Restaura tu biblioteca, ajustes y archivos de audio de PlayTube Music</string>
+    <string name="music_backup_include_audio_title">Incluir archivos de audio descargados</string>
+    <string name="music_backup_include_audio_desc">%1$d canciones sin conexión • %2$s</string>
+    <string name="music_backup_no_audio_desc">Aún no hay archivos de audio descargados (solo biblioteca y ajustes)</string>
+    <string name="music_backup_create_dialog_msg">Tus listas, canciones con me gusta, historial, perfil musical y ajustes de PlayTube Music se guardarán en un archivo de copia de seguridad portátil.</string>
+    <string name="music_backup_choose_location">Elegir ubicación</string>
+    <string name="music_backup_restore_confirm_title">¿Restaurar copia de seguridad de PlayTube Music?</string>
+    <string name="music_backup_restore_confirm_msg">Esto reemplazará tus listas, canciones con me gusta, historial de escucha, archivos de audio descargados y ajustes de música actuales. Los datos de vídeo de PlayTube no se verán afectados.</string>
+    <string name="music_backup_progress_creating">Creando copia de seguridad de música</string>
+    <string name="music_backup_progress_restoring">Restaurando copia de seguridad de música</string>
 </resources>

@@ -117,7 +117,7 @@ class PlayTubeApp : Application(), Configuration.Provider, SingletonImageLoader.
             runCatching { imageLoader.diskCache?.clear() }
 
             // 3. Remove any leftover temporary cache files while preserving download staging and live cache dirs
-            val activeCacheDirs = setOf("http_cache", "image_cache", "video_cache")
+            val activeCacheDirs = setOf("http_cache", "image_cache", "video_cache", "music_audio_cache")
             val cacheDir = applicationContext.cacheDir
             cacheDir.listFiles()?.forEach { file ->
                 if (file.name !in activeCacheDirs &&

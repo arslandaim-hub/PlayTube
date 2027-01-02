@@ -184,6 +184,7 @@ fun MusicScreen(
     val amoledDynamicColorEnabled by viewModel.amoledDynamicColorEnabled.collectAsState()
     val audioCacheSizeBytes by viewModel.audioCacheSizeBytes.collectAsState()
     val downloadedStorageBytes by viewModel.downloadedStorageBytes.collectAsState()
+    val backupProgress by viewModel.backupProgress.collectAsState()
 
     val activeDetail by viewModel.activeDetail.collectAsState()
     val currentTrack by viewModel.playbackManager.queueManager.currentTrack.collectAsState()
@@ -361,6 +362,7 @@ fun MusicScreen(
                         downloadedStorageBytes = downloadedStorageBytes,
                         downloadedTrackCount = completedDownloads.size,
                         audioSessionId = viewModel.playbackManager.getAudioSessionId(),
+                        backupProgress = backupProgress,
                         bottomPadding = bottomContentPadding,
                         onBack = { viewModel.closeSettings() },
                         onSelectStreamingQuality = { viewModel.setStreamingQuality(it) },
@@ -372,6 +374,8 @@ fun MusicScreen(
                         onToggleMusicHistoryPaused = { viewModel.setMusicHistoryPaused(it) },
                         onToggleAmoledDynamicColor = { viewModel.setAmoledDynamicColorEnabled(it) },
                         onOpenDownloadedSongs = { viewModel.openDownloadedSongs() },
+                        onCreateMusicBackup = { uri, includeAudio -> viewModel.createMusicBackup(uri, includeAudio) },
+                        onRestoreMusicBackup = { uri -> viewModel.restoreMusicBackup(uri) },
                         onClearAudioCache = { viewModel.clearAudioCache() },
                         onClearMusicHistory = { viewModel.clearHistory() },
                         onClearMusicSearchHistory = { viewModel.clearSearchHistory() },

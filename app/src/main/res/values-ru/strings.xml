@@ -485,4 +485,18 @@
     <string name="music_settings_amoled_color">Динамический фон обложки AMOLED</string>
     <string name="music_settings_amoled_color_desc">Слегка окрашивать фон плеера в цвета обложки на экранах AMOLED</string>
     <string name="music_settings_amoled_unavailable">Недоступно — требуется экран AMOLED/OLED</string>
+    <string name="music_settings_section_backup">Резервное копирование</string>
+    <string name="music_backup_create_title">Создать резервную копию музыки</string>
+    <string name="music_backup_create_desc">Экспорт плейлистов, лайков, истории, настроек и скачанных аудиофайлов</string>
+    <string name="music_backup_restore_title">Восстановить резервную копию музыки</string>
+    <string name="music_backup_restore_desc">Восстановить медиатеку, настройки и аудиофайлы PlayTube Music</string>
+    <string name="music_backup_include_audio_title">Включить скачанные аудиофайлы</string>
+    <string name="music_backup_include_audio_desc">%1$d офлайн-треков • %2$s</string>
+    <string name="music_backup_no_audio_desc">Скачанных аудиофайлов пока нет (только медиатека и настройки)</string>
+    <string name="music_backup_create_dialog_msg">Ваши плейлисты, понравившиеся треки, история прослушивания, профиль рекомендаций и настройки PlayTube Music будут сохранены в переносной архив.</string>
+    <string name="music_backup_choose_location">Выбрать место</string>
+    <string name="music_backup_restore_confirm_title">Восстановить резервную копию PlayTube Music?</string>
+    <string name="music_backup_restore_confirm_msg">Текущие плейлисты, понравившиеся треки, история прослушивания, скачанные аудиофайлы и настройки музыки будут заменены. Видеоданные PlayTube не будут затронуты.</string>
+    <string name="music_backup_progress_creating">Создание резервной копии музыки</string>
+    <string name="music_backup_progress_restoring">Восстановление резервной копии музыки</string>
 </resources>

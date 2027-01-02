@@ -175,6 +175,28 @@ class MusicQueueManager @Inject constructor() {
         return target
     }
 
+    /**
+     * Pure lookahead without mutating queue position.
+     * Returns the track that will play next on auto-advance (or manual skip when [isAutoAdvance] is false),
+     * or `null` when at the end of the queue without wrap-around.
+     */
+    fun peekNext(isAutoAdvance: Boolean = false): MusicTrack? {
+        val list = _queue.value
+        val idx = _currentIndex.value
+        if (list.isEmpty() || idx !in list.indices) return null
+
+        if (isAutoAdvance && _repeatMode.value == MusicRepeatMode.ONE) {
+            return list[idx]
+        }
+
+        val nextIdx = idx + 1
+        return when {
+            nextIdx < list.size -> list[nextIdx]
+            _repeatMode.value == MusicRepeatMode.ALL -> list[0]
+            else -> null
+        }
+    }
+
     fun next(isAutoAdvance: Boolean): MusicTrack? {
         val list = _queue.value
         val idx = _currentIndex.value

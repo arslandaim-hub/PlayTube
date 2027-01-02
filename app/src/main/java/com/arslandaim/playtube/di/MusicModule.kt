@@ -67,14 +67,21 @@ object MusicModule {
     fun provideMusicDataSourceFactory(
         @ApplicationContext context: Context,
         @Named("HttpDataSourceFactory") httpDataSourceFactory: DataSource.Factory,
-        @MusicCache musicCacheProvider: javax.inject.Provider<SimpleCache>
+        bandwidthMeter: androidx.media3.exoplayer.upstream.BandwidthMeter,
+        @MusicCache musicCacheProvider: javax.inject.Provider<SimpleCache>,
+        networkUtils: com.arslandaim.playtube.utils.NetworkUtils
     ): DataSource.Factory {
         return DataSource.Factory {
             val defaultDataSourceFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
+            val sabrFactory = com.arslandaim.playtube.ui.screens.player.SABRDataSourceFactory(
+                defaultDataSourceFactory,
+                bandwidthMeter,
+                networkUtils::isNetworkAvailable
+            )
             CacheDataSource.Factory()
                 .setCache(musicCacheProvider.get())
                 .setCacheKeyFactory(YouTubeCacheKeyFactory)
-                .setUpstreamDataSourceFactory(defaultDataSourceFactory)
+                .setUpstreamDataSourceFactory(sabrFactory)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 .createDataSource()
         }
@@ -86,7 +93,8 @@ object MusicModule {
     @MusicPlayer
     fun provideMusicExoPlayer(
         @ApplicationContext context: Context,
-        @MusicDataSource dataSourceFactory: DataSource.Factory
+        @MusicDataSource dataSourceFactory: DataSource.Factory,
+        bandwidthMeter: androidx.media3.exoplayer.upstream.BandwidthMeter
     ): ExoPlayer {
         val allocator = DefaultAllocator(/* trimOnReset = */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
         val loadControl = DefaultLoadControl.Builder()
@@ -94,16 +102,21 @@ object MusicModule {
             .setBufferDurationsMs(
                 15_000, // minBufferMs
                 45_000, // maxBufferMs
-                250,    // instant audio start
-                600     // ultra-fast rebuffer resume
+                150,    // ultra-low 150ms audio startup threshold
+                500     // fast 500ms rebuffer resume
             )
             .setTargetBufferBytes(12 * 1024 * 1024)
-            .setBackBuffer(30_000, false)
+            .setBackBuffer(30_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        return ExoPlayer.Builder(context)
+        val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
+            .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .forceEnableMediaCodecAsynchronousQueueing()
+
+        return ExoPlayer.Builder(context, renderersFactory)
             .setLooper(android.os.Looper.getMainLooper())
+            .setBandwidthMeter(bandwidthMeter)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)

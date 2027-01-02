@@ -29,18 +29,22 @@ import com.arslandaim.playtube.data.local.PreferencesManager
 import com.arslandaim.playtube.di.MusicCache
 import com.arslandaim.playtube.di.MusicDataSource
 import com.arslandaim.playtube.di.MusicPlayer
-import com.arslandaim.playtube.domain.music.MediaAudioCoordinator
-import com.arslandaim.playtube.domain.music.MusicRecommendationEngine
 import com.arslandaim.playtube.domain.model.music.MusicAudioQuality
 import com.arslandaim.playtube.domain.model.music.MusicLikeStatus
 import com.arslandaim.playtube.domain.model.music.MusicLyrics
+import com.arslandaim.playtube.domain.model.music.MusicRepeatMode
 import com.arslandaim.playtube.domain.model.music.MusicShelf
 import com.arslandaim.playtube.domain.model.music.MusicTrack
+import com.arslandaim.playtube.domain.music.MediaAudioCoordinator
+import com.arslandaim.playtube.domain.music.MusicRecommendationEngine
 import com.arslandaim.playtube.domain.repository.MusicRepository
+import com.arslandaim.playtube.domain.repository.ResolvedMusicStream
 import com.arslandaim.playtube.services.MusicPlaybackService
+import com.arslandaim.playtube.utils.ConnectivityObserver
 import com.arslandaim.playtube.utils.PTLog
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,32 +57,64 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
 
 /**
  * Isolated audio playback manager for PlayTube Music.
- * Owns its own @MusicPlayer ExoPlayer, MusicQueueManager, lyrics/related loading,
- * endless radio autoplay, proactive queue prefetching & pre-buffering,
+ * Owns its own @MusicPlayer ExoPlayer, MusicQueueManager, native Media3 2-item gapless lookahead,
+ * lyrics/related loading, endless radio autoplay, zero-contention queue prefetching,
  * sleep timer, and behavioral taste signals.
  */
 @OptIn(UnstableApi::class)
 @Singleton
-class MusicPlaybackManager @Inject constructor(
-    @ApplicationContext private val context: Context,
-    @MusicPlayer val player: ExoPlayer,
-    @MusicDataSource private val musicDataSourceFactory: DataSource.Factory,
-    @MusicCache private val musicCacheProvider: Provider<SimpleCache>,
+class MusicPlaybackManager internal constructor(
+    private val context: Context,
+    val player: ExoPlayer,
+    private val musicDataSourceFactory: DataSource.Factory,
+    private val musicCacheProvider: Provider<SimpleCache>,
     val queueManager: MusicQueueManager,
     private val musicRepository: MusicRepository,
     private val recommendationEngine: MusicRecommendationEngine,
     private val mediaAudioCoordinator: MediaAudioCoordinator,
-    private val preferencesManager: PreferencesManager
+    private val preferencesManager: PreferencesManager,
+    private val connectivityObserver: ConnectivityObserver? = null,
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        @MusicPlayer player: ExoPlayer,
+        @MusicDataSource musicDataSourceFactory: DataSource.Factory,
+        @MusicCache musicCacheProvider: Provider<SimpleCache>,
+        queueManager: MusicQueueManager,
+        musicRepository: MusicRepository,
+        recommendationEngine: MusicRecommendationEngine,
+        mediaAudioCoordinator: MediaAudioCoordinator,
+        preferencesManager: PreferencesManager,
+        connectivityObserver: ConnectivityObserver
+    ) : this(
+        context = context,
+        player = player,
+        musicDataSourceFactory = musicDataSourceFactory,
+        musicCacheProvider = musicCacheProvider,
+        queueManager = queueManager,
+        musicRepository = musicRepository,
+        recommendationEngine = recommendationEngine,
+        mediaAudioCoordinator = mediaAudioCoordinator,
+        preferencesManager = preferencesManager,
+        connectivityObserver = connectivityObserver,
+        mainDispatcher = Dispatchers.Main,
+        ioDispatcher = Dispatchers.IO
+    )
+
+    private val scope = CoroutineScope(mainDispatcher + SupervisorJob())
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -156,26 +192,41 @@ class MusicPlaybackManager @Inject constructor(
     private var metadataJob: Job? = null
     private var autoplayJob: Job? = null
     private var prefetchJob: Job? = null
+    private var warmCandidatesJob: Job? = null
     private var positionJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var likeObserverJob: Job? = null
 
     private var activeTrack: MusicTrack? = null
-    private var retriedExpiredStream = false
+    private var armedLookaheadVideoId: String? = null
+    private var errorRetryAttempt: Int = 0
+    private var awaitingNetworkRecovery: Boolean = false
+    private var pendingNetworkRecoveryPositionMs: Long = 0L
     private var loadGeneration: Long = 0L
+    private var lastSkipTimestampMs: Long = 0L
     private var isResolvingStream: Boolean = false
     private var pendingAutoStart: Boolean = true
+    private var pendingSeekWhileResolvingMs: Long? = null
     private var pendingAutoPlayAfterAutoplayFetch: Boolean = false
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private val sessionPlayedIds = LinkedHashSet<String>()
     private val prebufferedVideoIds = Collections.synchronizedSet(LinkedHashSet<String>())
+    private val activeCacheWriterHandles = ConcurrentHashMap<String, ActivePrebufferHandle>()
+
+    private class ActivePrebufferHandle(
+        val writer: CacheWriter,
+        val job: Job
+    )
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isResolvingStream && isPlaying) return
+            if (isResolvingStream) return
             _isPlaying.value = isPlaying
             if (isPlaying) {
+                errorRetryAttempt = 0
+                awaitingNetworkRecovery = false
                 mediaAudioCoordinator.onMusicPlaybackStarted()
                 startPositionPolling()
             } else {
@@ -183,17 +234,59 @@ class MusicPlaybackManager @Inject constructor(
             }
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (isResolvingStream) return
+            // Synchronize pendingAutoStart when Android pauses playback externally
+            // (e.g., permanent audio focus loss, Bluetooth headphone unplug / noisy, or remote stop).
+            if (!playWhenReady && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                pendingAutoStart = false
+                _isPlaying.value = false
+                _isBuffering.value = false
+            } else if (playWhenReady) {
+                pendingAutoStart = true
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (isResolvingStream || mediaItem == null) return
+            when (reason) {
+                Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> {
+                    // Native RepeatMode.ONE looped seamlessly at 0ms
+                    recordActiveTrackSignalIfNeeded(forceCompleted = true)
+                    if (_sleepAtEndOfTrack.value) {
+                        _sleepAtEndOfTrack.value = false
+                        syncExoPlayerRepeatMode()
+                        pause()
+                        player.seekTo(0L)
+                        _positionMs.value = 0L
+                        return
+                    }
+                    _positionMs.value = 0L
+                }
+
+                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> {
+                    // Native gapless transition to our armed lookahead item (index 1)!
+                    handleGaplessAutoTransition(mediaItem)
+                }
+
+                else -> Unit
+            }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (isResolvingStream) {
-                // Keep buffering indicator active while stopping the previous track and resolving the next stream
-                _isBuffering.value = true
+                // Only show buffering spinner while user intends auto-start; if user paused during
+                // resolution, keep UI responsive in crisp Paused state.
+                _isBuffering.value = pendingAutoStart
                 return
             }
-            _isBuffering.value = playbackState == Player.STATE_BUFFERING
+            _isBuffering.value = playbackState == Player.STATE_BUFFERING && player.playWhenReady
             if (playbackState == Player.STATE_READY) {
                 val dur = player.duration
                 if (dur > 0L) _durationMs.value = dur
                 _errorMessage.value = null
+                errorRetryAttempt = 0
+                awaitingNetworkRecovery = false
             } else if (playbackState == Player.STATE_ENDED) {
                 handleTrackEnded()
             }
@@ -208,13 +301,31 @@ class MusicPlaybackManager @Inject constructor(
         override fun onPlayerError(error: PlaybackException) {
             if (isResolvingStream) return
             PTLog.w(TAG, "Music ExoPlayer error: ${error.errorCodeName} - ${error.message}")
-            val track = activeTrack
-            if (track != null && !retriedExpiredStream) {
-                retriedExpiredStream = true
-                loadAndPlayTrack(track, forceRefresh = true, fetchRadioIfNeeded = false)
+            val track = activeTrack ?: return
+            val resumePos = player.currentPosition.coerceAtLeast(_positionMs.value).coerceAtLeast(0L)
+            val shouldAutoResume = pendingAutoStart
+
+            if (errorRetryAttempt < MAX_AUTO_RECOVERY_ATTEMPTS) {
+                errorRetryAttempt++
+                val attempt = errorRetryAttempt
+                PTLog.i(TAG, "Recovering music track ${track.videoId} (attempt $attempt) at ${resumePos}ms")
+                loadAndPlayTrack(
+                    track = track,
+                    forceRefresh = true,
+                    fetchRadioIfNeeded = false,
+                    resumePositionMs = resumePos,
+                    autoStart = shouldAutoResume,
+                    preserveErrorRetryCount = true,
+                    retryBackoffMs = if (attempt > 1) 550L else 0L
+                )
             } else {
+                _isPlaying.value = false
                 _isBuffering.value = false
-                _errorMessage.value = "Playback failed. Tap retry or skip to next track."
+                if (shouldAutoResume && isLikelyNetworkFailure(error)) {
+                    awaitingNetworkRecovery = true
+                    pendingNetworkRecoveryPositionMs = resumePos
+                }
+                _errorMessage.value = "Playback interrupted. Tap retry or skip to next track."
             }
         }
     }
@@ -222,13 +333,49 @@ class MusicPlaybackManager @Inject constructor(
     init {
         player.addListener(playerListener)
         mediaAudioCoordinator.registerMusicPauser {
-            scope.launch(Dispatchers.Main.immediate) {
-                if (player.isPlaying) {
-                    player.pause()
+            scope.launch {
+                if (isResolvingStream && pendingAutoStart) {
+                    pause()
+                } else if (player.isPlaying || player.playWhenReady) {
+                    pause()
                 }
             }
         }
         observePersistedMusicSettings()
+        observeNetworkRecovery()
+    }
+
+    private fun observeNetworkRecovery() {
+        val observer = connectivityObserver ?: return
+        scope.launch {
+            observer.observe().collect { status ->
+                if (status == ConnectivityObserver.Status.Available && awaitingNetworkRecovery) {
+                    val track = activeTrack
+                    if (track != null && !_isSuspendedForVideoMode.value) {
+                        val resumeAt = pendingNetworkRecoveryPositionMs
+                        awaitingNetworkRecovery = false
+                        errorRetryAttempt = 0
+                        PTLog.i(TAG, "Network restored; auto-resuming ${track.videoId} at ${resumeAt}ms")
+                        loadAndPlayTrack(
+                            track = track,
+                            forceRefresh = true,
+                            fetchRadioIfNeeded = false,
+                            resumePositionMs = resumeAt,
+                            autoStart = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isLikelyNetworkFailure(error: PlaybackException): Boolean {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> true
+            else -> false
+        }
     }
 
     private fun observePersistedMusicSettings() {
@@ -298,6 +445,36 @@ class MusicPlaybackManager @Inject constructor(
         loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
     }
 
+    /**
+     * Proactively warms InnerTube TLS connections + resolves the stream URL for the #1 visible
+     * candidate track when Music Home or an Album/Playlist screen opens, without starting playback
+     * or touching ExoPlayer. Makes the first cold-start tap play near-instantly (<150ms).
+     */
+    fun warmCandidateTracks(tracks: List<MusicTrack>, maxCount: Int = 1) {
+        // Never compete with an active foreground stream resolution
+        if (isResolvingStream) return
+        val candidates = tracks
+            .asSequence()
+            .filter { it.videoId.isNotBlank() && it.videoId != activeTrack?.videoId }
+            .distinctBy { it.videoId }
+            .take(maxCount.coerceIn(1, 2))
+            .toList()
+
+        musicRepository.prewarmConnections()
+        if (candidates.isEmpty()) return
+
+        warmCandidatesJob?.cancel()
+        val quality = _audioQuality.value
+        warmCandidatesJob = scope.launch(ioDispatcher) {
+            for (candidate in candidates) {
+                if (!isActive || isResolvingStream) break
+                if (musicRepository.peekResolvedAudioStream(candidate.videoId, quality) != null) continue
+                prefetchTrackArtwork(candidate.thumbnailUrl)
+                musicRepository.prefetchAudioStream(candidate.videoId, quality)
+            }
+        }
+    }
+
     fun playTrack(
         track: MusicTrack,
         queue: List<MusicTrack> = listOf(track),
@@ -325,10 +502,26 @@ class MusicPlaybackManager @Inject constructor(
     }
 
     fun jumpToQueueIndex(index: Int) {
+        val currentIdx = queueManager.currentIndex.value
+        if (index == currentIdx && activeTrack != null && !isResolvingStream) {
+            seekTo(0L)
+            if (!player.isPlaying) resume()
+            return
+        }
         recordActiveTrackSignalIfNeeded()
+        val targetPreview = queueManager.queue.value.getOrNull(index)
+        val canUseLookahead = !isResolvingStream &&
+            targetPreview != null &&
+            index == currentIdx + 1 &&
+            canSeekDirectlyToArmedLookahead(targetPreview)
+
         val track = queueManager.jumpTo(index) ?: return
         _isSuspendedForVideoMode.value = false
-        loadAndPlayTrack(track, forceRefresh = false, fetchRadioIfNeeded = false)
+        if (canUseLookahead) {
+            transitionImmediatelyViaArmedLookahead(track)
+        } else {
+            loadAndPlayTrack(track, forceRefresh = false, fetchRadioIfNeeded = false)
+        }
     }
 
     fun playNext(track: MusicTrack) {
@@ -336,7 +529,7 @@ class MusicPlaybackManager @Inject constructor(
             playTrack(track, expandPlayer = false)
         } else {
             queueManager.playNext(track)
-            scheduleUpcomingPrefetch()
+            syncLookaheadAndSchedulePrefetch()
         }
     }
 
@@ -345,12 +538,12 @@ class MusicPlaybackManager @Inject constructor(
             playTrack(track, expandPlayer = false)
         } else {
             queueManager.addToQueue(track)
-            scheduleUpcomingPrefetch()
+            syncLookaheadAndSchedulePrefetch()
         }
     }
 
     fun removeFromQueue(index: Int) {
-        val wasPlaying = if (isResolvingStream) pendingAutoStart else player.isPlaying
+        val wasPlaying = if (isResolvingStream) pendingAutoStart else (player.isPlaying || player.playWhenReady)
         val replacement = queueManager.removeAt(index)
         if (queueManager.queue.value.isEmpty()) {
             stopAndDismiss()
@@ -362,13 +555,13 @@ class MusicPlaybackManager @Inject constructor(
                 autoStart = wasPlaying
             )
         } else {
-            scheduleUpcomingPrefetch()
+            syncLookaheadAndSchedulePrefetch()
         }
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         queueManager.moveItem(fromIndex, toIndex)
-        scheduleUpcomingPrefetch()
+        syncLookaheadAndSchedulePrefetch()
     }
 
     fun togglePlayPause() {
@@ -376,7 +569,7 @@ class MusicPlaybackManager @Inject constructor(
             if (pendingAutoStart) pause() else resume()
             return
         }
-        if (player.isPlaying) {
+        if (player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)) {
             pause()
         } else {
             resume()
@@ -385,64 +578,129 @@ class MusicPlaybackManager @Inject constructor(
 
     fun pause() {
         pendingAutoStart = false
+        awaitingNetworkRecovery = false
+        if (isResolvingStream) {
+            // Immediate tactile feedback while stream is still resolving: switch spinner -> Play button
+            _isPlaying.value = false
+            _isBuffering.value = false
+            return
+        }
+        player.playWhenReady = false
         player.pause()
+        _isPlaying.value = false
+        _isBuffering.value = false
     }
 
     fun resume() {
         _isSuspendedForVideoMode.value = false
         pendingAutoStart = true
+        _errorMessage.value = null
         if (isResolvingStream) {
+            // Immediate tactile feedback: re-engage buffering spinner and auto-start upon resolution
+            mediaAudioCoordinator.onMusicPlaybackStarted()
+            _isBuffering.value = true
             return
         }
-        if (player.playbackState == Player.STATE_IDLE && activeTrack != null) {
-            loadAndPlayTrack(activeTrack!!, forceRefresh = false, fetchRadioIfNeeded = false)
+        val current = activeTrack
+        if (player.playbackState == Player.STATE_IDLE && current != null) {
+            val resumeAt = _positionMs.value.coerceAtLeast(0L)
+            loadAndPlayTrack(
+                track = current,
+                forceRefresh = awaitingNetworkRecovery || errorRetryAttempt > 0,
+                fetchRadioIfNeeded = false,
+                resumePositionMs = resumeAt,
+                autoStart = true
+            )
             return
         }
         if (player.playbackState == Player.STATE_ENDED) {
-            player.seekTo(0L)
+            player.seekTo(0, 0L)
             _positionMs.value = 0L
         }
         mediaAudioCoordinator.onMusicPlaybackStarted()
+        if (player.playbackState == Player.STATE_BUFFERING) {
+            _isBuffering.value = true
+        }
+        player.playWhenReady = true
         player.play()
     }
 
     fun seekTo(positionMs: Long) {
-        val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(0L))
-        if (!isResolvingStream) {
-            player.seekTo(clamped)
+        val maxDur = _durationMs.value
+        val clamped = if (maxDur > 0L) positionMs.coerceIn(0L, maxDur) else positionMs.coerceAtLeast(0L)
+        if (isResolvingStream) {
+            pendingSeekWhileResolvingMs = clamped
+        } else {
+            player.seekTo(0, clamped)
         }
         _positionMs.value = clamped
     }
 
     fun skipToNext(isAutoAdvance: Boolean = false) {
         recordActiveTrackSignalIfNeeded()
+        val now = System.currentTimeMillis()
+        val isRapidManualSkip = !isAutoAdvance && (now - lastSkipTimestampMs) < RAPID_SKIP_WINDOW_MS
+        if (!isAutoAdvance) {
+            lastSkipTimestampMs = now
+        }
+
         val next = queueManager.next(isAutoAdvance)
         if (next != null) {
-            loadAndPlayTrack(next, forceRefresh = false, fetchRadioIfNeeded = false)
+            // 0ms Fast Path: if the exact next track is already armed as ExoPlayer's index-1 MediaItem,
+            // seek directly into the pre-buffered Media3 decoder pipeline without tearing down ExoPlayer!
+            if (!isRapidManualSkip && !isResolvingStream && canSeekDirectlyToArmedLookahead(next)) {
+                transitionImmediatelyViaArmedLookahead(next)
+                return
+            }
+
+            loadAndPlayTrack(
+                track = next,
+                forceRefresh = false,
+                fetchRadioIfNeeded = false,
+                debounceUncachedMs = if (isRapidManualSkip) RAPID_SKIP_DEBOUNCE_MS else 0L
+            )
         } else if (queueManager.isAutoplayEnabled.value && activeTrack != null) {
             fetchAndAppendAutoplay(activeTrack!!, autoPlayNext = true)
         }
     }
 
     fun skipToPrevious() {
-        val currentPosition = if (isResolvingStream) 0L else player.currentPosition
+        val currentPosition = if (isResolvingStream) _positionMs.value else player.currentPosition
         when (val action = queueManager.previous(currentPosition)) {
             MusicQueueManager.PreviousAction.RestartCurrent -> {
-                if (!isResolvingStream) {
-                    seekTo(0L)
-                    if (!player.isPlaying) resume()
+                seekTo(0L)
+                if (!isResolvingStream && !player.isPlaying) {
+                    resume()
                 }
             }
             is MusicQueueManager.PreviousAction.SwitchTo -> {
                 recordActiveTrackSignalIfNeeded()
-                loadAndPlayTrack(action.track, forceRefresh = false, fetchRadioIfNeeded = false)
+                val now = System.currentTimeMillis()
+                val isRapid = (now - lastSkipTimestampMs) < RAPID_SKIP_WINDOW_MS
+                lastSkipTimestampMs = now
+                loadAndPlayTrack(
+                    track = action.track,
+                    forceRefresh = false,
+                    fetchRadioIfNeeded = false,
+                    debounceUncachedMs = if (isRapid) RAPID_SKIP_DEBOUNCE_MS else 0L
+                )
             }
             MusicQueueManager.PreviousAction.None -> Unit
         }
     }
 
     fun retryCurrent() {
-        activeTrack?.let { loadAndPlayTrack(it, forceRefresh = true, fetchRadioIfNeeded = false) }
+        val current = activeTrack ?: return
+        val resumeAt = _positionMs.value.coerceAtLeast(0L)
+        errorRetryAttempt = 0
+        awaitingNetworkRecovery = false
+        loadAndPlayTrack(
+            track = current,
+            forceRefresh = true,
+            fetchRadioIfNeeded = false,
+            resumePositionMs = resumeAt,
+            autoStart = true
+        )
     }
 
     fun expandPlayer() {
@@ -461,10 +719,7 @@ class MusicPlaybackManager @Inject constructor(
      * Audio pauses and the Music bar disappears until the user closes the video player and returns to Music.
      */
     fun suspendForVideoMode() {
-        pendingAutoStart = false
-        if (player.isPlaying) {
-            player.pause()
-        }
+        pause()
         _isPlayerExpanded.value = false
         if (_isMiniPlayerVisible.value || activeTrack != null) {
             _isSuspendedForVideoMode.value = true
@@ -485,12 +740,17 @@ class MusicPlaybackManager @Inject constructor(
         loadGeneration++
         isResolvingStream = false
         pendingAutoStart = false
+        pendingSeekWhileResolvingMs = null
         pendingAutoPlayAfterAutoplayFetch = false
+        armedLookaheadVideoId = null
+        errorRetryAttempt = 0
+        awaitingNetworkRecovery = false
         stopPositionPolling()
         loadJob?.cancel()
         metadataJob?.cancel()
         autoplayJob?.cancel()
         prefetchJob?.cancel()
+        cancelAllPrebufferWriters()
         cancelSleepTimer()
         player.playWhenReady = false
         player.stop()
@@ -516,9 +776,15 @@ class MusicPlaybackManager @Inject constructor(
 
     fun toggleShuffle() {
         queueManager.toggleShuffle()
-        scheduleUpcomingPrefetch()
+        syncLookaheadAndSchedulePrefetch()
     }
-    fun cycleRepeatMode() = queueManager.cycleRepeatMode()
+
+    fun cycleRepeatMode() {
+        queueManager.cycleRepeatMode()
+        syncExoPlayerRepeatMode()
+        syncLookaheadAndSchedulePrefetch()
+    }
+
     fun setAutoplayEnabled(enabled: Boolean) {
         queueManager.setAutoplayEnabled(enabled)
         scope.launch { preferencesManager.setMusicAutoplayEnabled(enabled) }
@@ -549,9 +815,10 @@ class MusicPlaybackManager @Inject constructor(
         scope.launch { preferencesManager.setMusicStreamingQuality(quality.name) }
         if (_audioQuality.value == quality) return
         _audioQuality.value = quality
+        prebufferedVideoIds.clear()
         val current = activeTrack ?: return
-        val resumePos = player.currentPosition
-        val wasPlaying = player.isPlaying
+        val resumePos = if (isResolvingStream) _positionMs.value else player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = if (isResolvingStream) pendingAutoStart else (player.isPlaying || player.playWhenReady)
         loadAndPlayTrack(
             track = current,
             forceRefresh = false,
@@ -561,16 +828,17 @@ class MusicPlaybackManager @Inject constructor(
         )
     }
 
-    suspend fun getAudioCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
+    suspend fun getAudioCacheSizeBytes(): Long = withContext(ioDispatcher) {
         val cacheDir = File(context.cacheDir, MUSIC_CACHE_DIR_NAME)
         if (!cacheDir.exists()) return@withContext 0L
         cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
-    suspend fun clearAudioCache(): Long = withContext(Dispatchers.IO) {
-        withContext(Dispatchers.Main) {
+    suspend fun clearAudioCache(): Long = withContext(ioDispatcher) {
+        withContext(mainDispatcher) {
             prefetchJob?.cancel()
             prefetchJob = null
+            cancelAllPrebufferWriters()
         }
         val beforeBytes = getAudioCacheSizeBytes()
         musicRepository.clearStreamCache()
@@ -641,56 +909,248 @@ class MusicPlaybackManager @Inject constructor(
             _sleepTimerRemainingMs.value = null
         }
         _sleepAtEndOfTrack.value = enabled
+        syncExoPlayerRepeatMode()
+        syncLookaheadAndSchedulePrefetch()
     }
 
     fun cancelSleepTimer() {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         _sleepTimerRemainingMs.value = null
+        val wasSleepAtEnd = _sleepAtEndOfTrack.value
         _sleepAtEndOfTrack.value = false
+        if (wasSleepAtEnd) {
+            syncExoPlayerRepeatMode()
+            syncLookaheadAndSchedulePrefetch()
+        }
     }
 
     fun getAudioSessionId(): Int = player.audioSessionId
+
+    private fun buildMediaItem(track: MusicTrack, stream: ResolvedMusicStream): MediaItem {
+        val mediaMetadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+            .setArtworkUri(track.thumbnailUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) })
+            .build()
+
+        return MediaItem.Builder()
+            .setMediaId(track.videoId)
+            .setUri(stream.uri)
+            .setMediaMetadata(mediaMetadata)
+            .build()
+    }
+
+    private fun syncExoPlayerRepeatMode() {
+        val desired = if (queueManager.repeatMode.value == MusicRepeatMode.ONE && !_sleepAtEndOfTrack.value) {
+            Player.REPEAT_MODE_ONE
+        } else {
+            Player.REPEAT_MODE_OFF
+        }
+        if (player.repeatMode != desired) {
+            player.repeatMode = desired
+        }
+    }
+
+    private fun canSeekDirectlyToArmedLookahead(targetTrack: MusicTrack): Boolean {
+        if (armedLookaheadVideoId != targetTrack.videoId) return false
+        if (player.mediaItemCount < 2) return false
+        if (player.currentMediaItemIndex != 0) return false
+        val itemAtOne = player.getMediaItemAt(1)
+        return itemAtOne.mediaId == targetTrack.videoId
+    }
+
+    /**
+     * Executes an instant 0ms skip into ExoPlayer's already pre-buffered index-1 MediaItem,
+     * pruning index 0 so the active track stays normalized at index 0.
+     */
+    private fun transitionImmediatelyViaArmedLookahead(nextTrack: MusicTrack) {
+        loadJob?.cancel()
+        prefetchJob?.cancel()
+        autoplayJob?.cancel()
+        warmCandidatesJob?.cancel()
+        pendingAutoPlayAfterAutoplayFetch = false
+        _isAutoplayLoading.value = false
+
+        loadGeneration++
+        isResolvingStream = false
+        errorRetryAttempt = 0
+        awaitingNetworkRecovery = false
+        pendingSeekWhileResolvingMs = null
+        armedLookaheadVideoId = null
+        activeTrack = nextTrack
+        sessionPlayedIds.add(nextTrack.videoId)
+        _errorMessage.value = null
+        _positionMs.value = 0L
+        _bufferedPositionMs.value = 0L
+        _durationMs.value = nextTrack.durationMs
+
+        val shouldStart = pendingAutoStart || player.isPlaying || player.playWhenReady
+        pendingAutoStart = shouldStart
+        if (shouldStart) {
+            mediaAudioCoordinator.onMusicPlaybackStarted()
+        }
+
+        // Jump to pre-buffered MediaItem 1, then remove completed MediaItem 0 so index 0 is always active
+        player.seekTo(1, 0L)
+        if (player.mediaItemCount > 1) {
+            player.removeMediaItem(0)
+        }
+        syncExoPlayerRepeatMode()
+        player.playWhenReady = shouldStart
+
+        val dur = player.duration
+        if (dur > 0L) {
+            _durationMs.value = dur
+        }
+        _isPlaying.value = player.isPlaying
+        _isBuffering.value = player.playbackState == Player.STATE_BUFFERING && shouldStart
+
+        observeLikeStatusForTrack(nextTrack.videoId)
+        ensureMusicServiceRunning()
+        scheduleUpcomingPrefetch()
+        fetchTrackCompanions(
+            track = nextTrack,
+            shouldPopulateRadio = queueManager.isAutoplayEnabled.value && queueManager.remainingCount() <= 2
+        )
+    }
+
+    /**
+     * Called by Media3 when ExoPlayer seamlessly transitions at the end of MediaItem 0 into
+     * the pre-queued lookahead MediaItem 1 with zero audio gap.
+     */
+    private fun handleGaplessAutoTransition(newMediaItem: MediaItem) {
+        recordActiveTrackSignalIfNeeded(forceCompleted = true)
+        val transitionedId = newMediaItem.mediaId
+
+        // Remove the finished MediaItem at index 0 so the newly playing item becomes index 0
+        if (player.currentMediaItemIndex > 0 && player.mediaItemCount > 1) {
+            player.removeMediaItem(0)
+        }
+        armedLookaheadVideoId = null
+
+        val advancedTrack = queueManager.next(isAutoAdvance = true)
+        if (advancedTrack == null) {
+            pause()
+            return
+        }
+
+        // Safety check: if the queue mutated asynchronously right before transition and IDs diverged,
+        // reload the authoritative queue track cleanly.
+        if (advancedTrack.videoId != transitionedId) {
+            loadAndPlayTrack(advancedTrack, forceRefresh = false, fetchRadioIfNeeded = false)
+            return
+        }
+
+        if (_sleepAtEndOfTrack.value) {
+            _sleepAtEndOfTrack.value = false
+            pause()
+        }
+
+        loadGeneration++
+        errorRetryAttempt = 0
+        awaitingNetworkRecovery = false
+        activeTrack = advancedTrack
+        sessionPlayedIds.add(advancedTrack.videoId)
+        _errorMessage.value = null
+        _positionMs.value = 0L
+        _bufferedPositionMs.value = player.bufferedPosition.coerceAtLeast(0L)
+        val dur = player.duration
+        _durationMs.value = if (dur > 0L) dur else advancedTrack.durationMs
+        syncExoPlayerRepeatMode()
+
+        observeLikeStatusForTrack(advancedTrack.videoId)
+        scheduleUpcomingPrefetch()
+        fetchTrackCompanions(
+            track = advancedTrack,
+            shouldPopulateRadio = queueManager.isAutoplayEnabled.value && queueManager.remainingCount() <= 2
+        )
+    }
 
     private fun loadAndPlayTrack(
         track: MusicTrack,
         forceRefresh: Boolean,
         fetchRadioIfNeeded: Boolean,
         resumePositionMs: Long = 0L,
-        autoStart: Boolean = true
+        autoStart: Boolean = true,
+        preserveErrorRetryCount: Boolean = false,
+        retryBackoffMs: Long = 0L,
+        debounceUncachedMs: Long = 0L
     ) {
         loadJob?.cancel()
         prefetchJob?.cancel()
         autoplayJob?.cancel()
+        warmCandidatesJob?.cancel()
         pendingAutoPlayAfterAutoplayFetch = false
         _isAutoplayLoading.value = false
         stopPositionPolling()
 
         val generation = ++loadGeneration
-        isResolvingStream = true
         pendingAutoStart = autoStart
+        pendingSeekWhileResolvingMs = null
+        armedLookaheadVideoId = null
         activeTrack = track
-        retriedExpiredStream = forceRefresh
+        if (!preserveErrorRetryCount) {
+            errorRetryAttempt = 0
+            awaitingNetworkRecovery = false
+        }
         sessionPlayedIds.add(track.videoId)
         _errorMessage.value = null
-        _isPlaying.value = false
-        _isBuffering.value = true
         _positionMs.value = resumePositionMs
         _bufferedPositionMs.value = 0L
         _durationMs.value = track.durationMs
 
-        // Immediately silence & clear previous track so old audio never keeps playing while the next stream resolves
+        observeLikeStatusForTrack(track.videoId)
+        ensureMusicServiceRunning()
+
+        // Synchronous Fast-Path: if the stream is already cached in memory or downloaded offline
+        // (and no ActivePrebufferHandle is holding the SimpleCache lock for this videoId),
+        // feed ExoPlayer immediately on the spot with zero coroutine suspension!
+        val fastCachedStream = if (!forceRefresh && retryBackoffMs == 0L) {
+            musicRepository.peekResolvedAudioStream(track.videoId, _audioQuality.value)
+        } else {
+            null
+        }
+        val activeWriterForTrack = activeCacheWriterHandles[track.videoId]
+
+        if (fastCachedStream != null && activeWriterForTrack == null) {
+            isResolvingStream = false
+            startExoPlayerWithResolvedStream(
+                track = track,
+                stream = fastCachedStream,
+                startPositionMs = resumePositionMs,
+                shouldStart = autoStart,
+                shouldPopulateRadio = fetchRadioIfNeeded ||
+                    (queueManager.isAutoplayEnabled.value && queueManager.remainingCount() <= 2)
+            )
+            return
+        }
+
+        // Async resolution path: immediately silence previous track so old audio never bleeds
+        isResolvingStream = true
+        _isPlaying.value = false
+        _isBuffering.value = autoStart
         player.playWhenReady = false
         player.pause()
         player.stop()
         player.clearMediaItems()
 
-        observeLikeStatusForTrack(track.videoId)
-        ensureMusicServiceRunning()
-
         loadJob = scope.launch {
             try {
-                val stream = musicRepository.resolveAudioStream(
+                // Ensure any background CacheWriter writing to this exact SimpleCache key releases
+                // its file lock before ExoPlayer opens the same cache key.
+                awaitAndCancelPrebufferWriter(track.videoId)
+
+                if (retryBackoffMs > 0L) {
+                    delay(retryBackoffMs)
+                } else if (debounceUncachedMs > 0L && fastCachedStream == null) {
+                    // Micro-coalesce rapid back-to-back Next/Prev taps on uncached songs
+                    delay(debounceUncachedMs)
+                }
+                if (!isActive || generation != loadGeneration) return@launch
+
+                val stream = fastCachedStream ?: musicRepository.resolveAudioStream(
                     videoId = track.videoId,
                     quality = _audioQuality.value,
                     forceRefresh = forceRefresh
@@ -698,47 +1158,28 @@ class MusicPlaybackManager @Inject constructor(
                 if (!isActive || generation != loadGeneration) return@launch
                 if (stream == null) {
                     isResolvingStream = false
+                    _isPlaying.value = false
                     _isBuffering.value = false
                     _errorMessage.value = "Could not load audio stream for ${track.title}"
                     return@launch
                 }
 
-                if (stream.durationMs > 0L) {
-                    _durationMs.value = stream.durationMs
-                    activeTrack = track.copy(durationMs = stream.durationMs)
-                }
-
-                val mediaMetadata = MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .setAlbumTitle(track.album)
-                    .setArtworkUri(track.thumbnailUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) })
-                    .build()
-
-                val mediaItem = MediaItem.Builder()
-                    .setMediaId(track.videoId)
-                    .setUri(stream.uri)
-                    .setMediaMetadata(mediaMetadata)
-                    .build()
-
+                // Re-check in case another CacheWriter existed
+                awaitAndCancelPrebufferWriter(track.videoId)
                 if (!isActive || generation != loadGeneration) return@launch
+
+                val effectiveStartPos = pendingSeekWhileResolvingMs ?: resumePositionMs
+                pendingSeekWhileResolvingMs = null
                 val shouldStart = pendingAutoStart
-                if (shouldStart) {
-                    mediaAudioCoordinator.onMusicPlaybackStarted()
-                }
                 isResolvingStream = false
-                player.setMediaItem(mediaItem, resumePositionMs)
-                player.playbackParameters = PlaybackParameters(_playbackSpeed.value)
-                player.playWhenReady = shouldStart
-                player.prepare()
 
-                // Proactively warm upcoming tracks (stream URL + opening audio bytes into @MusicCache)
-                scheduleUpcomingPrefetch()
-
-                // Load Lyrics, Related & Smart Radio in parallel without delaying audio start
-                fetchTrackCompanions(
+                startExoPlayerWithResolvedStream(
                     track = track,
-                    shouldPopulateRadio = fetchRadioIfNeeded || (queueManager.isAutoplayEnabled.value && queueManager.remainingCount() <= 2)
+                    stream = stream,
+                    startPositionMs = effectiveStartPos,
+                    shouldStart = shouldStart,
+                    shouldPopulateRadio = fetchRadioIfNeeded ||
+                        (queueManager.isAutoplayEnabled.value && queueManager.remainingCount() <= 2)
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -746,6 +1187,7 @@ class MusicPlaybackManager @Inject constructor(
                 PTLog.w(TAG, "Failed to start music track ${track.videoId}: ${e.message}")
                 if (generation == loadGeneration) {
                     isResolvingStream = false
+                    _isPlaying.value = false
                     _isBuffering.value = false
                     _errorMessage.value = "Playback error: ${e.message ?: "Unknown error"}"
                 }
@@ -753,10 +1195,105 @@ class MusicPlaybackManager @Inject constructor(
         }
     }
 
+    private fun startExoPlayerWithResolvedStream(
+        track: MusicTrack,
+        stream: ResolvedMusicStream,
+        startPositionMs: Long,
+        shouldStart: Boolean,
+        shouldPopulateRadio: Boolean
+    ) {
+        if (stream.durationMs > 0L) {
+            _durationMs.value = stream.durationMs
+            activeTrack = track.copy(durationMs = stream.durationMs)
+        }
+        val mediaItem = buildMediaItem(track, stream)
+        if (shouldStart) {
+            mediaAudioCoordinator.onMusicPlaybackStarted()
+        }
+        _isBuffering.value = shouldStart
+        syncExoPlayerRepeatMode()
+        player.setMediaItem(mediaItem, startPositionMs)
+        player.playbackParameters = PlaybackParameters(_playbackSpeed.value)
+        player.playWhenReady = shouldStart
+        player.prepare()
+
+        // Proactively arm native Media3 gapless lookahead + warm upcoming queue tracks
+        scheduleUpcomingPrefetch()
+
+        // Load Lyrics, Related & Smart Radio in parallel without delaying audio start
+        fetchTrackCompanions(
+            track = track,
+            shouldPopulateRadio = shouldPopulateRadio
+        )
+    }
+
     /**
-     * Background prefetch pipeline so tapping Next / Auto-Advance starts near-instantly:
-     * 1. Resolves next track URL + pre-buffers opening 384 KB into @MusicCache via CacheWriter.
-     * 2. Warms TTL stream cache for queue[i + 2] and queue[i - 1].
+     * Synchronizes ExoPlayer's index-1 lookahead slot immediately on queue mutations
+     * (e.g., Play Next, reorder, remove, shuffle, repeat mode change) and kicks off background
+     * URL + audio pre-buffering for any newly surfaced upcoming tracks.
+     */
+    private fun syncLookaheadAndSchedulePrefetch() {
+        if (!isResolvingStream && activeTrack != null && player.mediaItemCount >= 1) {
+            val desiredNext = resolveDesiredLookaheadTrack()
+            if (desiredNext == null) {
+                clearArmedLookaheadSlot()
+            } else if (armedLookaheadVideoId != desiredNext.videoId) {
+                val cachedNext = musicRepository.peekResolvedAudioStream(desiredNext.videoId, _audioQuality.value)
+                if (cachedNext != null && activeCacheWriterHandles[desiredNext.videoId] == null) {
+                    armLookaheadMediaItem(desiredNext, cachedNext)
+                } else {
+                    // Clear stale lookahead item immediately so an old song can never auto-advance
+                    // while the new "Play Next" song resolves in scheduleUpcomingPrefetch()
+                    clearArmedLookaheadSlot()
+                }
+            }
+        }
+        scheduleUpcomingPrefetch()
+    }
+
+    private fun resolveDesiredLookaheadTrack(): MusicTrack? {
+        if (_sleepAtEndOfTrack.value) return null
+        if (queueManager.repeatMode.value == MusicRepeatMode.ONE) return null
+        val current = activeTrack ?: return null
+        val next = queueManager.peekNext(isAutoAdvance = true) ?: return null
+        // When Repeat ALL wraps a 1-track queue onto itself, handle via single-item repeat/ended
+        // rather than duplicating the identical MediaId at index 0 and index 1.
+        if (next.videoId == current.videoId && queueManager.queue.value.size <= 1) return null
+        return next
+    }
+
+    private fun clearArmedLookaheadSlot() {
+        armedLookaheadVideoId = null
+        if (!isResolvingStream && player.mediaItemCount > 1) {
+            player.removeMediaItems(1, player.mediaItemCount)
+        }
+    }
+
+    private fun armLookaheadMediaItem(nextTrack: MusicTrack, nextStream: ResolvedMusicStream) {
+        if (isResolvingStream) return
+        val current = activeTrack ?: return
+        if (player.mediaItemCount == 0 || player.getMediaItemAt(0).mediaId != current.videoId) return
+        if (armedLookaheadVideoId == nextTrack.videoId &&
+            player.mediaItemCount >= 2 &&
+            player.getMediaItemAt(1).mediaId == nextTrack.videoId
+        ) {
+            return
+        }
+
+        val nextItem = buildMediaItem(nextTrack, nextStream)
+        if (player.mediaItemCount > 1) {
+            player.replaceMediaItems(1, player.mediaItemCount, listOf(nextItem))
+        } else {
+            player.addMediaItem(nextItem)
+        }
+        armedLookaheadVideoId = nextTrack.videoId
+    }
+
+    /**
+     * Background lookahead & prefetch pipeline so tapping Next / Auto-Advance starts in 0ms:
+     * 1. Resolves `nextTrack` URL and arms it directly at index 1 in `ExoPlayer` so Media3 natively
+     *    pre-buffers & pre-initializes the audio decoder for true gapless playback (zero CacheWriter contention).
+     * 2. Warms TTL stream cache + opening audio bytes for `queue[i + 2]` and TTL URL cache for `queue[i - 1]`.
      */
     private fun scheduleUpcomingPrefetch() {
         prefetchJob?.cancel()
@@ -764,29 +1301,61 @@ class MusicPlaybackManager @Inject constructor(
         val idx = queueManager.currentIndex.value
         if (queue.isEmpty() || idx !in queue.indices) return
 
+        val expectedGeneration = loadGeneration
         val quality = _audioQuality.value
-        val nextTrack = queue.getOrNull(idx + 1)
+        val lookaheadTrack = resolveDesiredLookaheadTrack()
+        val manualNextTrack = queue.getOrNull(idx + 1)
+        val primaryNextTrack = lookaheadTrack ?: manualNextTrack
         val afterNextTrack = queue.getOrNull(idx + 2)
         val prevTrack = queue.getOrNull(idx - 1)
-        if (nextTrack == null && afterNextTrack == null && prevTrack == null) return
+        if (primaryNextTrack == null && afterNextTrack == null && prevTrack == null) return
 
-        prefetchJob = scope.launch(Dispatchers.IO) {
-            // Brief breather so current track's initial audio handshake gets full bandwidth
-            delay(350L)
+        prefetchJob = scope.launch(ioDispatcher) {
+            // Brief breather only while current track is still doing its initial startup buffer
+            val needsBreather = withContext(mainDispatcher) {
+                isResolvingStream || player.playbackState == Player.STATE_BUFFERING
+            }
+            if (needsBreather) {
+                delay(280L)
+            }
 
-            if (nextTrack != null && isActive) {
-                prefetchTrackArtwork(nextTrack.thumbnailUrl)
-                val resolvedNext = musicRepository.prefetchAudioStream(nextTrack.videoId, quality)
-                if (resolvedNext != null && !resolvedNext.isLocalFile && isActive) {
-                    prebufferOpeningBytes(nextTrack.videoId, resolvedNext.uri)
+            if (primaryNextTrack != null && isActive) {
+                prefetchTrackArtwork(primaryNextTrack.thumbnailUrl)
+                val resolvedNext = musicRepository.prefetchAudioStream(primaryNextTrack.videoId, quality)
+                if (resolvedNext != null && isActive) {
+                    val armedNatively = withContext(mainDispatcher) {
+                        if (expectedGeneration == loadGeneration &&
+                            !isResolvingStream &&
+                            resolveDesiredLookaheadTrack()?.videoId == primaryNextTrack.videoId
+                        ) {
+                            awaitAndCancelPrebufferWriter(primaryNextTrack.videoId)
+                            armLookaheadMediaItem(primaryNextTrack, resolvedNext)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    // Only run standalone CacheWriter if the track was NOT armed into ExoPlayer
+                    // (e.g., Repeat ONE mode where manual skip still benefits from prebuffered bytes).
+                    if (!armedNatively && !resolvedNext.isLocalFile && isActive) {
+                        prebufferOpeningBytes(primaryNextTrack.videoId, resolvedNext.uri)
+                    }
                 }
             }
 
-            if (afterNextTrack != null && isActive) {
+            if (afterNextTrack != null && afterNextTrack.videoId != primaryNextTrack?.videoId && isActive) {
                 prefetchTrackArtwork(afterNextTrack.thumbnailUrl)
-                musicRepository.prefetchAudioStream(afterNextTrack.videoId, quality)
+                val resolvedAfterNext = musicRepository.prefetchAudioStream(afterNextTrack.videoId, quality)
+                if (resolvedAfterNext != null && !resolvedAfterNext.isLocalFile && isActive) {
+                    prebufferOpeningBytes(afterNextTrack.videoId, resolvedAfterNext.uri)
+                }
             }
-            if (prevTrack != null && isActive) {
+
+            if (prevTrack != null &&
+                prevTrack.videoId != primaryNextTrack?.videoId &&
+                prevTrack.videoId != afterNextTrack?.videoId &&
+                isActive
+            ) {
                 musicRepository.prefetchAudioStream(prevTrack.videoId, quality)
             }
         }
@@ -802,9 +1371,30 @@ class MusicPlaybackManager @Inject constructor(
         }
     }
 
+    private suspend fun awaitAndCancelPrebufferWriter(videoId: String) {
+        val handle = activeCacheWriterHandles.remove(videoId) ?: return
+        runCatching { handle.writer.cancel() }
+        handle.job.cancel()
+        withTimeoutOrNull(120L) {
+            runCatching { handle.job.join() }
+        }
+    }
+
+    private fun cancelAllPrebufferWriters() {
+        val keys = activeCacheWriterHandles.keys.toList()
+        for (key in keys) {
+            val handle = activeCacheWriterHandles.remove(key) ?: continue
+            runCatching { handle.writer.cancel() }
+            handle.job.cancel()
+        }
+    }
+
     private suspend fun prebufferOpeningBytes(videoId: String, streamUrl: String) {
         if (prebufferedVideoIds.contains(videoId)) return
-        withContext(Dispatchers.IO) {
+        if (videoId == activeTrack?.videoId || videoId == armedLookaheadVideoId) return
+
+        withContext(ioDispatcher) {
+            val currentJob = coroutineContext[Job] ?: return@withContext
             val cacheDataSource = runCatching {
                 musicDataSourceFactory.createDataSource() as? CacheDataSource
             }.getOrNull() ?: return@withContext
@@ -816,8 +1406,13 @@ class MusicPlaybackManager @Inject constructor(
                 .build()
 
             val writer = CacheWriter(cacheDataSource, dataSpec, null, null)
-            val completionHandle = coroutineContext[Job]?.invokeOnCompletion {
+            val handle = ActivePrebufferHandle(writer = writer, job = currentJob)
+            val existing = activeCacheWriterHandles.putIfAbsent(videoId, handle)
+            if (existing != null) return@withContext
+
+            val completionHandle = currentJob.invokeOnCompletion {
                 writer.cancel()
+                activeCacheWriterHandles.remove(videoId, handle)
             }
             try {
                 writer.cache()
@@ -835,7 +1430,8 @@ class MusicPlaybackManager @Inject constructor(
                 // Non-fatal: stream URL is still cached in MusicRepositoryImpl
                 PTLog.d(TAG, "Prebuffer skipped for $videoId: ${e.message}")
             } finally {
-                completionHandle?.dispose()
+                activeCacheWriterHandles.remove(videoId, handle)
+                completionHandle.dispose()
             }
         }
     }
@@ -855,7 +1451,7 @@ class MusicPlaybackManager @Inject constructor(
                     if (shouldPopulateRadio) {
                         val filtered = next.radioTracks.filterNot { it.videoId == track.videoId }
                         queueManager.appendAutoplayTracks(filtered)
-                        scheduleUpcomingPrefetch()
+                        syncLookaheadAndSchedulePrefetch()
                     }
                 } else if (shouldPopulateRadio) {
                     fetchAndAppendAutoplay(track, autoPlayNext = false)
@@ -912,7 +1508,7 @@ class MusicPlaybackManager @Inject constructor(
                             loadAndPlayTrack(next, forceRefresh = false, fetchRadioIfNeeded = false)
                         }
                     } else {
-                        scheduleUpcomingPrefetch()
+                        syncLookaheadAndSchedulePrefetch()
                     }
                 } else {
                     pendingAutoPlayAfterAutoplayFetch = false
@@ -934,6 +1530,7 @@ class MusicPlaybackManager @Inject constructor(
         recordActiveTrackSignalIfNeeded(forceCompleted = true)
         if (_sleepAtEndOfTrack.value) {
             _sleepAtEndOfTrack.value = false
+            syncExoPlayerRepeatMode()
             pause()
             return
         }
@@ -1007,6 +1604,8 @@ class MusicPlaybackManager @Inject constructor(
         metadataJob?.cancel()
         autoplayJob?.cancel()
         prefetchJob?.cancel()
+        warmCandidatesJob?.cancel()
+        cancelAllPrebufferWriters()
         sleepTimerJob?.cancel()
         likeObserverJob?.cancel()
         player.removeListener(playerListener)
@@ -1018,5 +1617,8 @@ class MusicPlaybackManager @Inject constructor(
         private const val PREBUFFER_HEAD_BYTES = 384L * 1024L // 384 KB (~18-24 seconds of audio)
         private const val MAX_PREBUFFERED_IDS = 24
         private const val LOUDNESS_NORMALIZATION_GAIN_MB = 300 // +3.0 dB clean headroom gain
+        private const val MAX_AUTO_RECOVERY_ATTEMPTS = 2
+        private const val RAPID_SKIP_WINDOW_MS = 260L
+        private const val RAPID_SKIP_DEBOUNCE_MS = 65L
     }
 }

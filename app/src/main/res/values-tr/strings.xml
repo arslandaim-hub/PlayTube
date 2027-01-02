@@ -487,4 +487,18 @@
     <string name="music_settings_amoled_color">AMOLED dinamik albüm kapağı arka planı</string>
     <string name="music_settings_amoled_color_desc">AMOLED ekranlarda ses oynatıcı arka planını albüm kapağından hafifçe renklendir</string>
     <string name="music_settings_amoled_unavailable">Kullanılamıyor — AMOLED/OLED ekran gerektirir</string>
+    <string name="music_settings_section_backup">Yedekleme ve geri yükleme</string>
+    <string name="music_backup_create_title">Müzik yedeği oluştur</string>
+    <string name="music_backup_create_desc">Çalma listelerini, beğenileri, geçmişi, ayarları ve çevrimdışı ses dosyalarını dışa aktar</string>
+    <string name="music_backup_restore_title">Müzik yedeğini geri yükle</string>
+    <string name="music_backup_restore_desc">PlayTube Music kitaplığını, ayarlarını ve ses dosyalarını geri yükle</string>
+    <string name="music_backup_include_audio_title">İndirilen ses dosyalarını dahil et</string>
+    <string name="music_backup_include_audio_desc">%1$d çevrimdışı şarkı • %2$s</string>
+    <string name="music_backup_no_audio_desc">Henüz indirilen ses dosyası yok (yalnızca kitaplık ve ayarlar)</string>
+    <string name="music_backup_create_dialog_msg">PlayTube Music çalma listeleriniz, beğendiğiniz şarkılar, dinleme geçmişiniz, müzik profiliniz ve ayarlarınız taşınabilir bir yedek arşivine kaydedilecek.</string>
+    <string name="music_backup_choose_location">Konum seç</string>
+    <string name="music_backup_restore_confirm_title">PlayTube Music yedeği geri yüklensin mi?</string>
+    <string name="music_backup_restore_confirm_msg">Bu işlem mevcut PlayTube Music çalma listelerinizi, beğenilerinizi, dinleme geçmişinizi, indirilen ses dosyalarınızı ve müzik ayarlarınızı değiştirecektir. PlayTube video verileri etkilenmez.</string>
+    <string name="music_backup_progress_creating">Müzik Yedeği Oluşturuluyor</string>
+    <string name="music_backup_progress_restoring">Müzik Yedeği Geri Yükleniyor</string>
 </resources>

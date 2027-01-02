@@ -61,6 +61,17 @@ interface MusicRepository {
         forceRefresh: Boolean = false
     ): ResolvedMusicStream?
 
+    /**
+     * Non-suspending fast check returning an already-cached or completed offline audio stream
+     * when immediately available in memory, or `null` if async resolution is required.
+     */
+    fun peekResolvedAudioStream(
+        videoId: String,
+        quality: MusicAudioQuality = MusicAudioQuality.HIGH
+    ): ResolvedMusicStream? = null
+
+    fun prewarmConnections() {}
+
     suspend fun prefetchAudioStream(
         videoId: String,
         quality: MusicAudioQuality = MusicAudioQuality.HIGH

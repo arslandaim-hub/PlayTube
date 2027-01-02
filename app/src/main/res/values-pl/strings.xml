@@ -485,4 +485,18 @@
     <string name="music_settings_amoled_color">Dynamiczne tło okładki AMOLED</string>
     <string name="music_settings_amoled_color_desc">Subtelnie barwi tło odtwarzacza kolorami okładki na ekranach AMOLED</string>
     <string name="music_settings_amoled_unavailable">Niedostępne — wymaga wyświetlacza AMOLED/OLED</string>
+    <string name="music_settings_section_backup">Kopia zapasowa i przywracanie</string>
+    <string name="music_backup_create_title">Utwórz kopię zapasową muzyki</string>
+    <string name="music_backup_create_desc">Eksportuj playlisty, polubione, historię, ustawienia i pobrane pliki audio</string>
+    <string name="music_backup_restore_title">Przywróć kopię zapasową muzyki</string>
+    <string name="music_backup_restore_desc">Przywróć bibliotekę, ustawienia i pliki audio PlayTube Music</string>
+    <string name="music_backup_include_audio_title">Dołącz pobrane pliki audio</string>
+    <string name="music_backup_include_audio_desc">%1$d utworów offline • %2$s</string>
+    <string name="music_backup_no_audio_desc">Brak pobranych plików audio (tylko biblioteka i ustawienia)</string>
+    <string name="music_backup_create_dialog_msg">Twoje playlisty, polubione utwory, historia słuchania, profil gustu i ustawienia PlayTube Music zostaną zapisane w przenośnym archiwum kopii zapasowej.</string>
+    <string name="music_backup_choose_location">Wybierz lokalizację</string>
+    <string name="music_backup_restore_confirm_title">Przywrócić kopię zapasową PlayTube Music?</string>
+    <string name="music_backup_restore_confirm_msg">Spowoduje to zastąpienie obecnych playlist, polubionych utworów, historii słuchania, pobranych plików audio oraz ustawień muzyki. Dane wideo PlayTube pozostaną nietknięte.</string>
+    <string name="music_backup_progress_creating">Tworzenie kopii zapasowej muzyki</string>
+    <string name="music_backup_progress_restoring">Przywracanie kopii zapasowej muzyki</string>
 </resources>

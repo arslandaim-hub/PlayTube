@@ -5,8 +5,11 @@
 */
 package com.arslandaim.playtube.data.network
 
-import android.content.Context
 import android.media.MediaCodecList
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.cache.SimpleCache
+import com.arslandaim.playtube.di.MusicCache
 import com.arslandaim.playtube.utils.PTLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,14 +21,18 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 
+@OptIn(UnstableApi::class)
 @Singleton
 class StartupWarmups @Inject constructor(
     private val okHttpClient: OkHttpClient,
     private val newPipeInitializer: NewPipeInitializer,
     private val homeFeedPreloader: HomeFeedPreloader,
-    private val networkUtils: com.arslandaim.playtube.utils.NetworkUtils
+    private val networkUtils: com.arslandaim.playtube.utils.NetworkUtils,
+    private val videoCacheProvider: Provider<SimpleCache>,
+    @MusicCache private val musicCacheProvider: Provider<SimpleCache>
 ) {
 
     fun initiate(scope: CoroutineScope) {
@@ -35,20 +42,38 @@ class StartupWarmups @Inject constructor(
             // 1. HTTP / TLS Pre-warming (non-blocking enqueue)
             prewarmNetwork()
 
-            // 2. Extractor / Cipher Pre-warming
+            // 2. Eagerly initialize Media3 SimpleCache SQLite indices off the main thread
+            // so the very first song or video tap never stalls on cache directory scan / DB open.
+            launch(Dispatchers.IO) {
+                prewarmMediaCaches()
+            }
+
+            // 3. Extractor / Cipher Pre-warming
             prewarmExtractor()
 
-            // 3. Kick off fresh Home feed & Shorts shelf preload immediately when online
+            // 4. Kick off fresh Home feed & Shorts shelf preload immediately when online
             if (networkUtils.isNetworkAvailable()) {
                 homeFeedPreloader.startPreload(scope)
             }
 
-            // 4. MediaCodec Hardware Decoder Warmup (in parallel so it never delays feed fetch)
+            // 5. MediaCodec Hardware Decoder Warmup (in parallel so it never delays feed fetch)
             launch(Dispatchers.IO) {
                 prewarmCodecs()
             }
 
             PTLog.d("StartupWarmups", "Application Cold-Start Warmups initiated successfully")
+        }
+    }
+
+    private fun prewarmMediaCaches() {
+        runCatching {
+            val start = System.currentTimeMillis()
+            musicCacheProvider.get()
+            videoCacheProvider.get()
+            val elapsed = System.currentTimeMillis() - start
+            PTLog.d("StartupWarmups", "Media3 SimpleCaches pre-warmed on IO in ${elapsed}ms")
+        }.onFailure { e ->
+            PTLog.w("StartupWarmups", "Media3 cache pre-warm non-fatal error: ${e.message}")
         }
     }
 

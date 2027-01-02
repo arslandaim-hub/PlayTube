@@ -505,4 +505,18 @@
     <string name="music_confirm_remove_from_playlist_msg">Remove \"%1$s\" from this playlist?</string>
     <string name="music_confirm_remove_from_queue_title">Remove from queue?</string>
     <string name="music_confirm_remove_from_queue_msg">Remove \"%1$s\" from the current queue?</string>
+    <string name="music_settings_section_backup">Backup &amp; restore</string>
+    <string name="music_backup_create_title">Create music backup</string>
+    <string name="music_backup_create_desc">Export playlists, likes, history, settings &amp; offline audio files</string>
+    <string name="music_backup_restore_title">Restore music backup</string>
+    <string name="music_backup_restore_desc">Restore PlayTube Music library, settings &amp; audio files</string>
+    <string name="music_backup_include_audio_title">Include downloaded audio files</string>
+    <string name="music_backup_include_audio_desc">%1$d offline songs • %2$s</string>
+    <string name="music_backup_no_audio_desc">No downloaded audio files yet (library &amp; settings only)</string>
+    <string name="music_backup_create_dialog_msg">Your PlayTube Music playlists, liked songs, listening history, taste profile, and settings will be saved to a portable backup archive.</string>
+    <string name="music_backup_choose_location">Choose location</string>
+    <string name="music_backup_restore_confirm_title">Restore PlayTube Music backup?</string>
+    <string name="music_backup_restore_confirm_msg">This will replace your current PlayTube Music playlists, liked songs, listening history, downloaded audio files, and music settings. PlayTube video data will not be affected.</string>
+    <string name="music_backup_progress_creating">Creating Music Backup</string>
+    <string name="music_backup_progress_restoring">Restoring Music Backup</string>
 </resources>
