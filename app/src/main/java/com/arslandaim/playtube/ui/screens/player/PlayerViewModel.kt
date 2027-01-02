@@ -226,17 +226,11 @@ class PlayerViewModel @Inject constructor(
     private val _isFetchingComments = MutableStateFlow(false)
     val isFetchingComments: StateFlow<Boolean> = _isFetchingComments.asStateFlow()
 
-    private val _replies = MutableStateFlow<List<CommentItem>>(emptyList())
-    val replies: StateFlow<List<CommentItem>> = _replies.asStateFlow()
-
-    private val _isFetchingReplies = MutableStateFlow(false)
-    val isFetchingReplies: StateFlow<Boolean> = _isFetchingReplies.asStateFlow()
-
-    private val _activeReplyParent = MutableStateFlow<CommentItem?>(null)
-    val activeReplyParent: StateFlow<CommentItem?> = _activeReplyParent.asStateFlow()
+    private val _replyThreads = MutableStateFlow<Map<String, CommentRepliesThreadState>>(emptyMap())
+    val replyThreads: StateFlow<Map<String, CommentRepliesThreadState>> = _replyThreads.asStateFlow()
 
     private var nextCommentsPage: Page? = null
-    private var nextRepliesPage: Page? = null
+    private val replyJobs = mutableMapOf<String, Job>()
 
     val downloadedVideoIds: StateFlow<Set<String>> = downloadRepository.getAllDownloads()
         .map { list -> 
@@ -823,6 +817,7 @@ class PlayerViewModel @Inject constructor(
         _isCcEnabled.value = false
         _comments.value = emptyList()
         nextCommentsPage = null
+        clearReplyThreads()
         
         if (!keepPlaylist) {
             _currentPlaylist.value = null
@@ -1884,6 +1879,7 @@ class PlayerViewModel @Inject constructor(
         _uiState.value = PlayerUiState.Loading
         _comments.value = emptyList()
         nextCommentsPage = null
+        clearReplyThreads()
     }
 
     fun loadComments() {
@@ -1923,51 +1919,136 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    fun loadReplies(parent: CommentItem) {
-        val videoId = currentVideoId ?: return
-        if (_isFetchingReplies.value) return
+    private fun clearReplyThreads() {
+        replyJobs.values.forEach { it.cancel() }
+        replyJobs.clear()
+        _replyThreads.value = emptyMap()
+    }
 
-        viewModelScope.launch {
-            _activeReplyParent.value = parent
-            _replies.value = emptyList()
-            nextRepliesPage = null
-            _isFetchingReplies.value = true
+    fun toggleCommentReplies(parent: CommentItem) {
+        val commentId = parent.commentId
+        if (commentId.isBlank()) return
+        val existing = _replyThreads.value[commentId]
+        if (existing != null) {
+            if (existing.isExpanded) {
+                _replyThreads.update { threads ->
+                    val current = threads[commentId] ?: return@update threads
+                    threads + (commentId to current.copy(isExpanded = false))
+                }
+                return
+            }
+            if (existing.replies.isNotEmpty() && existing.error == null) {
+                _replyThreads.update { threads ->
+                    val current = threads[commentId] ?: return@update threads
+                    threads + (commentId to current.copy(isExpanded = true))
+                }
+                return
+            }
+        }
+        fetchInitialCommentReplies(parent)
+    }
+
+    fun retryCommentReplies(parent: CommentItem) {
+        fetchInitialCommentReplies(parent)
+    }
+
+    private fun fetchInitialCommentReplies(parent: CommentItem) {
+        val videoId = currentVideoId ?: return
+        val commentId = parent.commentId
+        if (commentId.isBlank()) return
+        if (_replyThreads.value[commentId]?.isLoading == true) return
+
+        replyJobs[commentId]?.cancel()
+        _replyThreads.update { threads ->
+            threads + (
+                commentId to CommentRepliesThreadState(
+                    isExpanded = true,
+                    replies = emptyList(),
+                    nextPage = null,
+                    isLoading = true,
+                    error = null
+                )
+            )
+        }
+
+        replyJobs[commentId] = viewModelScope.launch {
             try {
                 val result = videoRepository.getCommentReplies(videoId, parent)
-                _replies.value = result.items
-                nextRepliesPage = result.nextPage
+                if (currentVideoId != videoId) return@launch
+                _replyThreads.update { threads ->
+                    val current = threads[commentId] ?: CommentRepliesThreadState(isExpanded = true)
+                    threads + (
+                        commentId to current.copy(
+                            replies = result.items,
+                            nextPage = result.nextPage,
+                            isLoading = false,
+                            error = null
+                        )
+                    )
+                }
             } catch (e: Exception) {
                 PTLog.e("PlayerViewModel", "Error loading replies", e)
+                if (currentVideoId != videoId) return@launch
+                _replyThreads.update { threads ->
+                    val current = threads[commentId] ?: CommentRepliesThreadState(isExpanded = true)
+                    threads + (
+                        commentId to current.copy(
+                            isLoading = false,
+                            error = e.message ?: "Failed to load replies"
+                        )
+                    )
+                }
             } finally {
-                _isFetchingReplies.value = false
+                replyJobs.remove(commentId)
             }
         }
     }
 
-    fun loadNextRepliesPage() {
+    fun loadMoreCommentReplies(parent: CommentItem) {
         val videoId = currentVideoId ?: return
-        val parent = _activeReplyParent.value ?: return
-        val page = nextRepliesPage ?: return
-        if (_isFetchingReplies.value) return
+        val commentId = parent.commentId
+        val thread = _replyThreads.value[commentId] ?: return
+        val page = thread.nextPage ?: return
+        if (thread.isLoading) return
 
-        viewModelScope.launch {
-            _isFetchingReplies.value = true
+        _replyThreads.update { threads ->
+            val current = threads[commentId] ?: return@update threads
+            threads + (commentId to current.copy(isLoading = true, error = null))
+        }
+
+        replyJobs[commentId] = viewModelScope.launch {
             try {
-                val result = videoRepository.fetchNextCommentRepliesPage(videoId, parent.commentId, page)
-                _replies.value = _replies.value + result.items
-                nextRepliesPage = result.nextPage
+                val result = videoRepository.fetchNextCommentRepliesPage(videoId, commentId, page)
+                if (currentVideoId != videoId) return@launch
+                _replyThreads.update { threads ->
+                    val current = threads[commentId] ?: return@update threads
+                    val existingIds = current.replies.mapTo(HashSet()) { it.commentId }
+                    val appended = result.items.filter { it.commentId.isBlank() || it.commentId !in existingIds }
+                    threads + (
+                        commentId to current.copy(
+                            replies = current.replies + appended,
+                            nextPage = result.nextPage,
+                            isLoading = false,
+                            error = null
+                        )
+                    )
+                }
             } catch (e: Exception) {
                 PTLog.e("PlayerViewModel", "Error loading next replies page", e)
+                if (currentVideoId != videoId) return@launch
+                _replyThreads.update { threads ->
+                    val current = threads[commentId] ?: return@update threads
+                    threads + (
+                        commentId to current.copy(
+                            isLoading = false,
+                            error = e.message ?: "Failed to load replies"
+                        )
+                    )
+                }
             } finally {
-                _isFetchingReplies.value = false
+                replyJobs.remove(commentId)
             }
         }
-    }
-
-    fun closeReplies() {
-        _activeReplyParent.value = null
-        _replies.value = emptyList()
-        nextRepliesPage = null
     }
 
     fun prepareDownload(video: VideoItem? = null) {
@@ -2038,8 +2119,7 @@ class PlayerViewModel @Inject constructor(
         loadingJob?.cancel()
         retryJob?.cancel()
         preloadingJob?.cancel()
-        _replies.value = emptyList()
-        _activeReplyParent.value = null
+        clearReplyThreads()
         super.onCleared()
     }
 }

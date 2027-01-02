@@ -1372,7 +1372,12 @@ class VideoRepositoryImpl @Inject constructor(
             likeCount = item.likeCount,
             isHeartedByUploader = item.isHeartedByUploader,
             replyCount = item.replyCount,
-            commentId = item.commentId ?: ""
+            commentId = item.commentId ?: "",
+            isPinned = item.isPinned,
+            isChannelOwner = item.isChannelOwner,
+            hasCreatorReply = item.hasCreatorReply(),
+            isEdited = item.isEdited,
+            isUploaderVerified = item.isUploaderVerified
         )
     }
 

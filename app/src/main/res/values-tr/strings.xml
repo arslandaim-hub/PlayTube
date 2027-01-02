@@ -513,4 +513,13 @@
     <string name="music_backup_restore_confirm_msg">Bu işlem mevcut PlayTube Music çalma listelerinizi, beğenilerinizi, dinleme geçmişinizi, indirilen ses dosyalarınızı ve müzik ayarlarınızı değiştirecektir. PlayTube video verileri etkilenmez.</string>
     <string name="music_backup_progress_creating">Müzik Yedeği Oluşturuluyor</string>
     <string name="music_backup_progress_restoring">Müzik Yedeği Geri Yükleniyor</string>
+
+    <!-- Threaded Comments -->
+    <string name="comment_reply_singular">1 yanıt</string>
+    <string name="comment_replies_count">%1$s yanıt</string>
+    <string name="show_more_replies">Daha fazla yanıt göster</string>
+    <string name="hide_replies">Yanıtları gizle</string>
+    <string name="pinned_comment">Sabitlendi</string>
+    <string name="comment_edited">(düzenlendi)</string>
+    <string name="failed_to_load_replies">Yanıtlar yüklenemedi</string>
 </resources>

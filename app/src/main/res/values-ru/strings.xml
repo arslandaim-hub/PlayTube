@@ -511,4 +511,13 @@
     <string name="music_backup_restore_confirm_msg">Текущие плейлисты, понравившиеся треки, история прослушивания, скачанные аудиофайлы и настройки музыки будут заменены. Видеоданные PlayTube не будут затронуты.</string>
     <string name="music_backup_progress_creating">Создание резервной копии музыки</string>
     <string name="music_backup_progress_restoring">Восстановление резервной копии музыки</string>
+
+    <!-- Threaded Comments -->
+    <string name="comment_reply_singular">1 ответ</string>
+    <string name="comment_replies_count">%1$s ответов</string>
+    <string name="show_more_replies">Показать ещё ответы</string>
+    <string name="hide_replies">Скрыть ответы</string>
+    <string name="pinned_comment">Закреплён</string>
+    <string name="comment_edited">(изменено)</string>
+    <string name="failed_to_load_replies">Не удалось загрузить ответы</string>
 </resources>

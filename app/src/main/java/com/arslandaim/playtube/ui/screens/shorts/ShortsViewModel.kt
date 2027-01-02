@@ -17,6 +17,7 @@ import com.arslandaim.playtube.data.local.SubscriptionEntity
 import com.arslandaim.playtube.data.network.ClientGateTracker
 import com.arslandaim.playtube.di.ApplicationScope
 import com.arslandaim.playtube.domain.model.CommentItem
+import com.arslandaim.playtube.ui.screens.player.CommentRepliesThreadState
 import com.arslandaim.playtube.domain.model.ShortMetadata
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.StreamItem
@@ -175,7 +176,7 @@ class ShortsViewModel @Inject constructor(
     private var loadMoreJob: Job? = null
     private var handledStaleSinceResume: Boolean = false
     private var commentsJob: Job? = null
-    private var repliesJob: Job? = null
+    private val replyJobs = mutableMapOf<String, Job>()
     private var stalledShortVideoId: String? = null
     private var feedStalledOffline: Boolean = false
 
@@ -1062,6 +1063,8 @@ class ShortsViewModel @Inject constructor(
         }
 
         commentsJob?.cancel()
+        replyJobs.values.forEach { it.cancel() }
+        replyJobs.clear()
         _commentsState.value = ShortsCommentsState(
             isVisible = true,
             videoId = videoId,
@@ -1116,66 +1119,140 @@ class ShortsViewModel @Inject constructor(
         }
     }
 
-    fun openCommentReplies(parent: CommentItem) {
+    fun toggleCommentReplies(parent: CommentItem) {
+        val commentId = parent.commentId
+        if (commentId.isBlank()) return
+        val existing = _commentsState.value.replyThreads[commentId]
+        if (existing != null) {
+            if (existing.isExpanded) {
+                _commentsState.update { state ->
+                    val current = state.replyThreads[commentId] ?: return@update state
+                    state.copy(replyThreads = state.replyThreads + (commentId to current.copy(isExpanded = false)))
+                }
+                return
+            }
+            if (existing.replies.isNotEmpty() && existing.error == null) {
+                _commentsState.update { state ->
+                    val current = state.replyThreads[commentId] ?: return@update state
+                    state.copy(replyThreads = state.replyThreads + (commentId to current.copy(isExpanded = true)))
+                }
+                return
+            }
+        }
+        fetchInitialCommentReplies(parent)
+    }
+
+    fun retryCommentReplies(parent: CommentItem) {
+        fetchInitialCommentReplies(parent)
+    }
+
+    private fun fetchInitialCommentReplies(parent: CommentItem) {
         val videoId = _commentsState.value.videoId ?: return
-        repliesJob?.cancel()
-        _commentsState.update {
-            it.copy(
-                activeReplyParent = parent,
-                replies = emptyList(),
-                repliesNextPage = null,
-                isFetchingReplies = true
+        val commentId = parent.commentId
+        if (commentId.isBlank()) return
+        if (_commentsState.value.replyThreads[commentId]?.isLoading == true) return
+
+        replyJobs[commentId]?.cancel()
+        _commentsState.update { state ->
+            state.copy(
+                replyThreads = state.replyThreads + (
+                    commentId to CommentRepliesThreadState(
+                        isExpanded = true,
+                        replies = emptyList(),
+                        nextPage = null,
+                        isLoading = true,
+                        error = null
+                    )
+                )
             )
         }
-        repliesJob = viewModelScope.launch {
+        replyJobs[commentId] = viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { videoRepository.getCommentReplies(videoId, parent) }
-                _commentsState.update {
-                    it.copy(
-                        replies = result.items,
-                        repliesNextPage = result.nextPage,
-                        isFetchingReplies = false
+                _commentsState.update { state ->
+                    if (state.videoId != videoId) return@update state
+                    val current = state.replyThreads[commentId] ?: CommentRepliesThreadState(isExpanded = true)
+                    state.copy(
+                        replyThreads = state.replyThreads + (
+                            commentId to current.copy(
+                                replies = result.items,
+                                nextPage = result.nextPage,
+                                isLoading = false,
+                                error = null
+                            )
+                        )
                     )
                 }
             } catch (e: Exception) {
                 PTLog.w(TAG, "Failed to load replies: ${e.message}")
-                _commentsState.update { it.copy(isFetchingReplies = false) }
+                _commentsState.update { state ->
+                    if (state.videoId != videoId) return@update state
+                    val current = state.replyThreads[commentId] ?: CommentRepliesThreadState(isExpanded = true)
+                    state.copy(
+                        replyThreads = state.replyThreads + (
+                            commentId to current.copy(
+                                isLoading = false,
+                                error = e.message ?: "Failed to load replies"
+                            )
+                        )
+                    )
+                }
+            } finally {
+                replyJobs.remove(commentId)
             }
         }
     }
 
-    fun loadMoreReplies() {
+    fun loadMoreCommentReplies(parent: CommentItem) {
         val state = _commentsState.value
-        val parent = state.activeReplyParent ?: return
-        val page = state.repliesNextPage ?: return
         val videoId = state.videoId ?: return
-        if (state.isFetchingReplies) return
+        val commentId = parent.commentId
+        val thread = state.replyThreads[commentId] ?: return
+        val page = thread.nextPage ?: return
+        if (thread.isLoading) return
 
-        _commentsState.update { it.copy(isFetchingReplies = true) }
-        repliesJob = viewModelScope.launch {
+        _commentsState.update { cur ->
+            val current = cur.replyThreads[commentId] ?: return@update cur
+            cur.copy(replyThreads = cur.replyThreads + (commentId to current.copy(isLoading = true, error = null)))
+        }
+        replyJobs[commentId] = viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    videoRepository.fetchNextCommentRepliesPage(videoId, parent.commentId, page)
+                    videoRepository.fetchNextCommentRepliesPage(videoId, commentId, page)
                 }
                 _commentsState.update { cur ->
-                    val existingIds = cur.replies.mapTo(HashSet()) { it.commentId }
+                    if (cur.videoId != videoId) return@update cur
+                    val current = cur.replyThreads[commentId] ?: return@update cur
+                    val existingIds = current.replies.mapTo(HashSet()) { it.commentId }
+                    val appended = result.items.filter { it.commentId.isBlank() || it.commentId !in existingIds }
                     cur.copy(
-                        replies = cur.replies + result.items.filter { it.commentId !in existingIds },
-                        repliesNextPage = result.nextPage,
-                        isFetchingReplies = false
+                        replyThreads = cur.replyThreads + (
+                            commentId to current.copy(
+                                replies = current.replies + appended,
+                                nextPage = result.nextPage,
+                                isLoading = false,
+                                error = null
+                            )
+                        )
                     )
                 }
             } catch (e: Exception) {
                 PTLog.w(TAG, "Failed to load more replies: ${e.message}")
-                _commentsState.update { it.copy(isFetchingReplies = false) }
+                _commentsState.update { cur ->
+                    if (cur.videoId != videoId) return@update cur
+                    val current = cur.replyThreads[commentId] ?: return@update cur
+                    cur.copy(
+                        replyThreads = cur.replyThreads + (
+                            commentId to current.copy(
+                                isLoading = false,
+                                error = e.message ?: "Failed to load replies"
+                            )
+                        )
+                    )
+                }
+            } finally {
+                replyJobs.remove(commentId)
             }
-        }
-    }
-
-    fun closeCommentReplies() {
-        repliesJob?.cancel()
-        _commentsState.update {
-            it.copy(activeReplyParent = null, replies = emptyList(), repliesNextPage = null, isFetchingReplies = false)
         }
     }
 
@@ -1254,8 +1331,5 @@ data class ShortsCommentsState(
     val comments: List<CommentItem> = emptyList(),
     val nextPage: Page? = null,
     val isFetching: Boolean = false,
-    val activeReplyParent: CommentItem? = null,
-    val replies: List<CommentItem> = emptyList(),
-    val repliesNextPage: Page? = null,
-    val isFetchingReplies: Boolean = false
+    val replyThreads: Map<String, CommentRepliesThreadState> = emptyMap()
 )

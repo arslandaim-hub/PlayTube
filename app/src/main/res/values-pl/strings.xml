@@ -511,4 +511,13 @@
     <string name="music_backup_restore_confirm_msg">Spowoduje to zastąpienie obecnych playlist, polubionych utworów, historii słuchania, pobranych plików audio oraz ustawień muzyki. Dane wideo PlayTube pozostaną nietknięte.</string>
     <string name="music_backup_progress_creating">Tworzenie kopii zapasowej muzyki</string>
     <string name="music_backup_progress_restoring">Przywracanie kopii zapasowej muzyki</string>
+
+    <!-- Threaded Comments -->
+    <string name="comment_reply_singular">1 odpowiedź</string>
+    <string name="comment_replies_count">%1$s odpowiedzi</string>
+    <string name="show_more_replies">Pokaż więcej odpowiedzi</string>
+    <string name="hide_replies">Ukryj odpowiedzi</string>
+    <string name="pinned_comment">Przypięty</string>
+    <string name="comment_edited">(edytowano)</string>
+    <string name="failed_to_load_replies">Nie udało się załadować odpowiedzi</string>
 </resources>

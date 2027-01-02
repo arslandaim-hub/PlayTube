@@ -12,7 +12,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -846,7 +845,7 @@ private fun MusicTopBar(
 
         HorizontalDivider(
             thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
         )
     }
 }
@@ -894,12 +893,8 @@ private fun MusicHomeContent(
                             color = if (isSelected) {
                                 MaterialTheme.colorScheme.onBackground
                             } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                            },
-                            border = if (isSelected) null else BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            )
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            }
                         ) {
                             Text(
                                 text = chip.label,

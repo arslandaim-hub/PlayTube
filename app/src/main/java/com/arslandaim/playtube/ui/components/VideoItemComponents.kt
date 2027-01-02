@@ -8,10 +8,8 @@ import android.content.Intent
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -1035,11 +1033,6 @@ fun VideoItemRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .border(
-                    width = 0.5.dp, 
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), 
-                    shape = RoundedCornerShape(14.dp)
-                )
         ) {
             ThumbnailImage(
                 videoId = video.id,
@@ -1294,8 +1287,7 @@ fun VideoItemRow(
                         onClick = { onChannelClick?.invoke() }
                     ),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
             ) {
                 AsyncImage(
                     model = video.uploaderThumbnailUrl,

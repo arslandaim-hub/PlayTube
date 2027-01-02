@@ -512,4 +512,13 @@
     <string name="music_backup_restore_confirm_msg">Esto reemplazará tus listas, canciones con me gusta, historial de escucha, archivos de audio descargados y ajustes de música actuales. Los datos de vídeo de PlayTube no se verán afectados.</string>
     <string name="music_backup_progress_creating">Creando copia de seguridad de música</string>
     <string name="music_backup_progress_restoring">Restaurando copia de seguridad de música</string>
+
+    <!-- Threaded Comments -->
+    <string name="comment_reply_singular">1 respuesta</string>
+    <string name="comment_replies_count">%1$s respuestas</string>
+    <string name="show_more_replies">Mostrar más respuestas</string>
+    <string name="hide_replies">Ocultar respuestas</string>
+    <string name="pinned_comment">Fijado</string>
+    <string name="comment_edited">(editado)</string>
+    <string name="failed_to_load_replies">No se pudieron cargar las respuestas</string>
 </resources>

@@ -17,5 +17,10 @@ data class CommentItem(
     val likeCount: Int = 0,
     val isHeartedByUploader: Boolean = false,
     val replyCount: Int = 0,
-    val commentId: String
+    val commentId: String,
+    val isPinned: Boolean = false,
+    val isChannelOwner: Boolean = false,
+    val hasCreatorReply: Boolean = false,
+    val isEdited: Boolean = false,
+    val isUploaderVerified: Boolean = false
 )

@@ -453,12 +453,10 @@ fun ShortsScreen(
                 isFetching = commentsState.isFetching,
                 onLoadMore = { viewModel.loadMoreComments() },
                 onDismiss = { viewModel.dismissComments() },
-                activeReplyParent = commentsState.activeReplyParent,
-                replies = commentsState.replies,
-                isFetchingReplies = commentsState.isFetchingReplies,
-                onRepliesClick = { comment -> viewModel.openCommentReplies(comment) },
-                onLoadMoreReplies = { viewModel.loadMoreReplies() },
-                onCloseReplies = { viewModel.closeCommentReplies() }
+                replyThreads = commentsState.replyThreads,
+                onToggleReplies = { comment -> viewModel.toggleCommentReplies(comment) },
+                onLoadMoreReplies = { comment -> viewModel.loadMoreCommentReplies(comment) },
+                onRetryReplies = { comment -> viewModel.retryCommentReplies(comment) }
             )
         }
     }

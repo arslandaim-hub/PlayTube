@@ -505,7 +505,7 @@ private fun ChannelContent(
                                     edgePadding = 16.dp,
                                     divider = {
                                         HorizontalDivider(
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                         )
                                     },
                                     indicator = {

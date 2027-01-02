@@ -5,7 +5,6 @@
 */
 package com.arslandaim.playtube.ui.screens.music
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -191,8 +190,7 @@ internal fun MusicShelfSection(
                 Surface(
                     onClick = { onPlayAllClick(shelf.tracks) },
                     shape = RoundedCornerShape(50),
-                    color = Color.Transparent,
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Text(
                         text = stringResource(R.string.music_play_all),

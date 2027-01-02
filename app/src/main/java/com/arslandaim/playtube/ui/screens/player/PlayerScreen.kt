@@ -193,9 +193,7 @@ fun PlayerScreen(
     val playbackStatsState = viewModel.playbackStats.collectAsStateWithLifecycle()
     val comments by viewModel.comments.collectAsStateWithLifecycle()
     val isFetchingComments by viewModel.isFetchingComments.collectAsStateWithLifecycle()
-    val replies by viewModel.replies.collectAsStateWithLifecycle()
-    val isFetchingReplies by viewModel.isFetchingReplies.collectAsStateWithLifecycle()
-    val activeReplyParent by viewModel.activeReplyParent.collectAsStateWithLifecycle()
+    val replyThreads by viewModel.replyThreads.collectAsStateWithLifecycle()
     val currentPlaylist by viewModel.currentPlaylist.collectAsStateWithLifecycle()
     val playlistIndex by viewModel.playlistIndex.collectAsStateWithLifecycle()
     val isRelatedVideosCompact by viewModel.isRelatedVideosCompact.collectAsStateWithLifecycle()
@@ -305,12 +303,10 @@ fun PlayerScreen(
             isFetchingComments = isFetchingComments,
             onLoadComments = viewModel::loadComments,
             onLoadNextCommentsPage = viewModel::loadNextCommentsPage,
-            replies = replies,
-            isFetchingReplies = isFetchingReplies,
-            activeReplyParent = activeReplyParent,
-            onLoadReplies = viewModel::loadReplies,
-            onLoadNextRepliesPage = viewModel::loadNextRepliesPage,
-            onCloseReplies = viewModel::closeReplies,
+            replyThreads = replyThreads,
+            onToggleReplies = viewModel::toggleCommentReplies,
+            onLoadMoreReplies = viewModel::loadMoreCommentReplies,
+            onRetryReplies = viewModel::retryCommentReplies,
             currentPlaylist = currentPlaylist,
             playlistIndex = playlistIndex,
             isRelatedVideosCompact = isRelatedVideosCompact,
@@ -416,12 +412,10 @@ private fun PlayerContent(
     isFetchingComments: Boolean,
     onLoadComments: () -> Unit,
     onLoadNextCommentsPage: () -> Unit,
-    replies: List<com.arslandaim.playtube.domain.model.CommentItem>,
-    isFetchingReplies: Boolean,
-    activeReplyParent: com.arslandaim.playtube.domain.model.CommentItem?,
-    onLoadReplies: (com.arslandaim.playtube.domain.model.CommentItem) -> Unit,
-    onLoadNextRepliesPage: () -> Unit,
-    onCloseReplies: () -> Unit,
+    replyThreads: Map<String, CommentRepliesThreadState>,
+    onToggleReplies: (com.arslandaim.playtube.domain.model.CommentItem) -> Unit,
+    onLoadMoreReplies: (com.arslandaim.playtube.domain.model.CommentItem) -> Unit,
+    onRetryReplies: (com.arslandaim.playtube.domain.model.CommentItem) -> Unit,
     currentPlaylist: com.arslandaim.playtube.domain.model.PlaylistDetails?,
     playlistIndex: Int,
     isRelatedVideosCompact: Boolean,
@@ -717,9 +711,8 @@ private fun PlayerContent(
 
     if (showCommentsSheet && !hideComments) {
         ModalBottomSheet(
-            onDismissRequest = { 
+            onDismissRequest = {
                 showCommentsSheet = false
-                onCloseReplies()
             },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             scrimColor = Color.Black.copy(alpha = 0.25f)
@@ -728,16 +721,13 @@ private fun PlayerContent(
                 comments = comments,
                 isFetching = isFetchingComments,
                 onLoadMore = onLoadNextCommentsPage,
-                onDismiss = { 
+                onDismiss = {
                     showCommentsSheet = false
-                    onCloseReplies()
                 },
-                activeReplyParent = activeReplyParent,
-                replies = replies,
-                isFetchingReplies = isFetchingReplies,
-                onRepliesClick = onLoadReplies,
-                onLoadMoreReplies = onLoadNextRepliesPage,
-                onCloseReplies = onCloseReplies
+                replyThreads = replyThreads,
+                onToggleReplies = onToggleReplies,
+                onLoadMoreReplies = onLoadMoreReplies,
+                onRetryReplies = onRetryReplies
             )
         }
     }

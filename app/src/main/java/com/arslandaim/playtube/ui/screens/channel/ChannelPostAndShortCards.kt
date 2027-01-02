@@ -39,13 +39,11 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -255,12 +253,8 @@ fun ChannelPostCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        )
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(
             modifier = Modifier
@@ -361,8 +355,7 @@ fun ChannelPostCard(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    color = MaterialTheme.colorScheme.surfaceContainer
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -421,8 +414,6 @@ fun ChannelPostCard(
 
             // Footer metrics + Share
             Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -688,17 +679,17 @@ private fun PostPollAttachment(
             val isCorrectChoice = revealQuizResult && choice.isCorrect == true
             val isWrongSelected = revealQuizResult && isSelected && choice.isCorrect == false
 
-            val borderColor = when {
-                isCorrectChoice -> MaterialTheme.colorScheme.primary
-                isWrongSelected -> MaterialTheme.colorScheme.error
-                isSelected -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outlineVariant
+            val borderStroke = when {
+                isCorrectChoice -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                isWrongSelected -> BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+                isSelected -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                else -> null
             }
             val containerColor = when {
                 isCorrectChoice -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                 isWrongSelected -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
                 isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                else -> MaterialTheme.colorScheme.surfaceColorAtElevation(2.dp)
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh
             }
 
             Surface(
@@ -708,7 +699,7 @@ private fun PostPollAttachment(
                     .clickable { selectedChoiceIndex = index },
                 shape = RoundedCornerShape(12.dp),
                 color = containerColor,
-                border = BorderStroke(1.dp, borderColor)
+                border = borderStroke
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     Row(
@@ -790,8 +781,7 @@ private fun PostEmbeddedVideoCard(
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
@@ -911,8 +901,7 @@ private fun PostEmbeddedPlaylistCard(
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Row(
             modifier = Modifier.padding(10.dp),

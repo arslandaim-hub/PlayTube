@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -705,11 +704,6 @@ private fun ContinueWatchingCard(
                 .fillMaxWidth()
                 .height(112.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .border(
-                    width = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                    shape = RoundedCornerShape(14.dp)
-                )
         ) {
             com.arslandaim.playtube.ui.components.ThumbnailImage(
                 videoId = video.id,

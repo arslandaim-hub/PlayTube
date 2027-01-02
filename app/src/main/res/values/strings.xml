@@ -531,4 +531,13 @@
     <string name="music_backup_restore_confirm_msg">This will replace your current PlayTube Music playlists, liked songs, listening history, downloaded audio files, and music settings. PlayTube video data will not be affected.</string>
     <string name="music_backup_progress_creating">Creating Music Backup</string>
     <string name="music_backup_progress_restoring">Restoring Music Backup</string>
+
+    <!-- Threaded Comments -->
+    <string name="comment_reply_singular">1 reply</string>
+    <string name="comment_replies_count">%1$s replies</string>
+    <string name="show_more_replies">Show more replies</string>
+    <string name="hide_replies">Hide replies</string>
+    <string name="pinned_comment">Pinned</string>
+    <string name="comment_edited">(edited)</string>
+    <string name="failed_to_load_replies">Couldn\'t load replies</string>
 </resources>

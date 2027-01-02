@@ -7,10 +7,8 @@ package com.arslandaim.playtube.ui.screens.home
 
 import android.content.Intent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -177,7 +175,7 @@ fun HomeShortsShelf(
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 12.dp),
             thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
         )
     }
 }
@@ -211,13 +209,6 @@ private fun HomeShortCard(
             }
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF141414))
-            .border(
-                border = BorderStroke(
-                    width = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-                ),
-                shape = RoundedCornerShape(14.dp)
-            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -546,7 +537,7 @@ fun HomeShortsShelfSkeleton(
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 12.dp),
             thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
         )
     }
 }

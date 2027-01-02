@@ -9,7 +9,10 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
+import com.arslandaim.playtube.domain.model.CommentItem
+import com.arslandaim.playtube.domain.model.PaginatedList
 import com.arslandaim.playtube.domain.model.VideoItem
+import org.schabi.newpipe.extractor.Page
 import com.arslandaim.playtube.domain.repository.LibraryRepository
 import com.arslandaim.playtube.domain.repository.ShortsRepository
 import com.arslandaim.playtube.domain.repository.VideoRepository
@@ -402,5 +405,71 @@ class ShortsViewModelHandoffTest {
         )
         assertEquals(channelShorts[1].id, viewModel.pendingScrollRequest.value?.videoId)
         assertEquals(0, viewModel.pendingScrollRequest.value?.page)
+    }
+
+    @Test
+    fun `threaded replies expand, cache across collapse, paginate per comment, and reset on video switch`() = runBlocking {
+        val parentA = CommentItem(
+            authorName = "@AuthorA",
+            authorThumbnailUrl = null,
+            authorUrl = null,
+            commentText = "Top A",
+            publishedTime = "1h ago",
+            replyCount = 3,
+            commentId = "c_a"
+        )
+        val parentB = CommentItem(
+            authorName = "@AuthorB",
+            authorThumbnailUrl = null,
+            authorUrl = null,
+            commentText = "Top B",
+            publishedTime = "2h ago",
+            replyCount = 1,
+            commentId = "c_b"
+        )
+        val replyA1 = CommentItem("@User1", null, null, "First reply", "50m ago", commentId = "r_a1")
+        val replyA2 = CommentItem("@User2", null, null, "@User1 Nested reply", "30m ago", commentId = "r_a2")
+        val replyB1 = CommentItem("@User3", null, null, "Reply to B", "10m ago", commentId = "r_b1")
+        val page2 = Page("https://www.youtube.com/watch?v=shortVid001", "next_token_a")
+
+        coEvery { videoRepository.getComments("shortVid001") } returns PaginatedList(listOf(parentA, parentB), null)
+        coEvery { videoRepository.getCommentReplies("shortVid001", parentA) } returns PaginatedList(listOf(replyA1), page2)
+        coEvery { videoRepository.fetchNextCommentRepliesPage("shortVid001", parentA.commentId, page2) } returns PaginatedList(listOf(replyA2), null)
+        coEvery { videoRepository.getCommentReplies("shortVid001", parentB) } returns PaginatedList(listOf(replyB1), null)
+
+        viewModel.openComments("shortVid001")
+        delay(50)
+
+        // Expand parentA and parentB independently
+        viewModel.toggleCommentReplies(parentA)
+        viewModel.toggleCommentReplies(parentB)
+        delay(50)
+
+        val stateAfterExpand = viewModel.commentsState.value
+        assertTrue(stateAfterExpand.replyThreads[parentA.commentId]?.isExpanded == true)
+        assertEquals(listOf("r_a1"), stateAfterExpand.replyThreads[parentA.commentId]?.replies?.map { it.commentId })
+        assertTrue(stateAfterExpand.replyThreads[parentB.commentId]?.isExpanded == true)
+        assertEquals(listOf("r_b1"), stateAfterExpand.replyThreads[parentB.commentId]?.replies?.map { it.commentId })
+
+        // Paginate parentA without affecting parentB
+        viewModel.loadMoreCommentReplies(parentA)
+        delay(50)
+        assertEquals(
+            listOf("r_a1", "r_a2"),
+            viewModel.commentsState.value.replyThreads[parentA.commentId]?.replies?.map { it.commentId }
+        )
+
+        // Collapse and re-expand parentA uses cache (no duplicate repository call)
+        viewModel.toggleCommentReplies(parentA)
+        assertFalse(viewModel.commentsState.value.replyThreads[parentA.commentId]?.isExpanded == true)
+        viewModel.toggleCommentReplies(parentA)
+        assertTrue(viewModel.commentsState.value.replyThreads[parentA.commentId]?.isExpanded == true)
+        coVerify(exactly = 1) { videoRepository.getCommentReplies("shortVid001", parentA) }
+
+        // Switching to another Short resets replyThreads
+        coEvery { videoRepository.getComments("shortVid002") } returns PaginatedList(emptyList(), null)
+        viewModel.openComments("shortVid002")
+        delay(50)
+        assertTrue(viewModel.commentsState.value.replyThreads.isEmpty())
     }
 }
