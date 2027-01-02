@@ -66,6 +66,12 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
     open val isIncognitoMode: Flow<Boolean> = safeData.map { it[INCOGNITO_MODE] ?: false }
     open val isPlayerGesturesEnabled: Flow<Boolean> = safeData.map { it[PLAYER_GESTURES_ENABLED] ?: true }
     open val isInlinePlaybackEnabled: Flow<Boolean> = safeData.map { it[INLINE_PLAYBACK_ENABLED] ?: true }
+    open val isSponsorBlockSkipEnabled: Flow<Boolean> =
+        safeData.map { it[SPONSOR_BLOCK_SKIP_ENABLED] ?: true }.distinctUntilChanged()
+    open val isSponsorBlockFlagOnlyEnabled: Flow<Boolean> =
+        safeData.map { it[SPONSOR_BLOCK_FLAG_ONLY_ENABLED] ?: false }.distinctUntilChanged()
+    open val isSponsorBlockFlagPillVisible: Flow<Boolean> =
+        safeData.map { it[SPONSOR_BLOCK_FLAG_PILL_VISIBLE] ?: true }.distinctUntilChanged()
     open val preferredSubtitleLanguage: Flow<String?> = safeData.map { it[PREFERRED_SUBTITLE_LANGUAGE] }
     open val preferredQuality: Flow<String> = safeData.map { it[PREFERRED_QUALITY] ?: "Auto" }
     open val subtitleFontSize: Flow<Float> = safeData.map { it[SUBTITLE_FONT_SIZE] ?: 16f }
@@ -376,6 +382,30 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         }
     }
 
+    suspend fun setSponsorBlockSkipEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[SPONSOR_BLOCK_SKIP_ENABLED] = enabled
+            if (enabled) {
+                preferences[SPONSOR_BLOCK_FLAG_ONLY_ENABLED] = false
+            }
+        }
+    }
+
+    suspend fun setSponsorBlockFlagOnlyEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[SPONSOR_BLOCK_FLAG_ONLY_ENABLED] = enabled
+            if (enabled) {
+                preferences[SPONSOR_BLOCK_SKIP_ENABLED] = false
+            }
+        }
+    }
+
+    suspend fun setSponsorBlockFlagPillVisible(visible: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[SPONSOR_BLOCK_FLAG_PILL_VISIBLE] = visible
+        }
+    }
+
     companion object {
         val HISTORY_ENABLED = booleanPreferencesKey("history_enabled")
         val SEARCH_HISTORY_PAUSED = booleanPreferencesKey("search_history_paused")
@@ -404,6 +434,9 @@ open class PreferencesManager @Inject constructor(@ApplicationContext context: C
         val INCOGNITO_MODE = booleanPreferencesKey("incognito_mode")
         val PLAYER_GESTURES_ENABLED = booleanPreferencesKey("player_gestures_enabled")
         val INLINE_PLAYBACK_ENABLED = booleanPreferencesKey("inline_playback_enabled")
+        val SPONSOR_BLOCK_SKIP_ENABLED = booleanPreferencesKey("sponsor_block_skip_enabled")
+        val SPONSOR_BLOCK_FLAG_ONLY_ENABLED = booleanPreferencesKey("sponsor_block_flag_only_enabled")
+        val SPONSOR_BLOCK_FLAG_PILL_VISIBLE = booleanPreferencesKey("sponsor_block_flag_pill_visible")
         val PREFERRED_SUBTITLE_LANGUAGE = stringPreferencesKey("preferred_subtitle_language")
         val PREFERRED_QUALITY = stringPreferencesKey("preferred_quality")
         val SUBTITLE_FONT_SIZE = floatPreferencesKey("subtitle_font_size")

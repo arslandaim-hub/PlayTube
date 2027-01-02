@@ -254,6 +254,14 @@
     <string name="connection_lost_waiting">Conexión perdida. Esperando para reanudar...</string>
     <string name="no_previous_video">No hay video anterior en la sesión</string>
     <string name="skipped_segment">Se omitió %s</string>
+    <string name="settings_group_sponsorblock">SponsorBlock</string>
+    <string name="sponsorblock_skip_title">Omitir segmentos patrocinados</string>
+    <string name="sponsorblock_skip_desc">Omitir automáticamente segmentos patrocinados, intros y promociones</string>
+    <string name="sponsorblock_flag_only_title">Solo marcar partes patrocinadas</string>
+    <string name="sponsorblock_flag_only_desc">Resaltar las partes patrocinadas en la línea de tiempo sin omitirlas</string>
+    <string name="sponsorblock_flag_pill_toggle_title">Etiqueta de segmento patrocinado</string>
+    <string name="sponsorblock_flag_pill_toggle_desc">Mostrar una insignia en pantalla durante las partes patrocinadas marcadas</string>
+    <string name="sponsorblock_skip_action">Omitir</string>
     <string name="audio_track">Pista de audio</string>
     <string name="select_audio_track">Seleccionar pista de audio</string>
 

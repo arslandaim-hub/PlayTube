@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
@@ -207,6 +208,9 @@ fun PlayerScreen(
     }
     
     val sponsorSegments by viewModel.sponsorSegments.collectAsStateWithLifecycle()
+    val activeFlaggedSponsorSegment by viewModel.activeFlaggedSponsorSegment.collectAsStateWithLifecycle()
+    val sponsorBlockMode by viewModel.sponsorBlockMode.collectAsStateWithLifecycle()
+    val isSponsorBlockFlagPillVisible by viewModel.isSponsorBlockFlagPillVisible.collectAsStateWithLifecycle()
     
     // Memoize subtitle list to prevent redundant recompositions when other states change
     val memoizedSubtitles = remember(availableSubtitles) { availableSubtitles }
@@ -241,6 +245,11 @@ fun PlayerScreen(
             availableAudioStreams = availableAudioStreams,
             selectedAudioStream = selectedAudioStream,
             sponsorSegments = sponsorSegments,
+            activeFlaggedSponsorSegment = activeFlaggedSponsorSegment,
+            sponsorBlockMode = sponsorBlockMode,
+            isSponsorBlockFlagPillVisible = isSponsorBlockFlagPillVisible,
+            onSetSponsorBlockFlagPillVisible = viewModel::setSponsorBlockFlagPillVisible,
+            onSkipSponsorSegment = viewModel::skipSponsorSegment,
             currentPosition = { currentPositionState.value },
             bufferedPosition = { bufferedPositionState.value },
             duration = { durationState.value },
@@ -350,6 +359,11 @@ private fun PlayerContent(
     availableAudioStreams: List<com.arslandaim.playtube.domain.model.StreamItem>,
     selectedAudioStream: com.arslandaim.playtube.domain.model.StreamItem?,
     sponsorSegments: List<com.arslandaim.playtube.domain.model.SponsorSegment> = emptyList(),
+    activeFlaggedSponsorSegment: com.arslandaim.playtube.domain.model.SponsorSegment? = null,
+    sponsorBlockMode: com.arslandaim.playtube.domain.model.SponsorBlockMode = com.arslandaim.playtube.domain.model.SponsorBlockMode.SKIP,
+    isSponsorBlockFlagPillVisible: Boolean = true,
+    onSetSponsorBlockFlagPillVisible: (Boolean) -> Unit = {},
+    onSkipSponsorSegment: (com.arslandaim.playtube.domain.model.SponsorSegment) -> Unit = {},
     currentPosition: () -> Long,
     bufferedPosition: () -> Long,
     duration: () -> Long,
@@ -446,7 +460,8 @@ private fun PlayerContent(
         }
     }
 
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val view = LocalView.current
 
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
@@ -488,6 +503,12 @@ private fun PlayerContent(
 
     // Gesture states
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val activity = context as? Activity
+    val initialWindowBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness
+            ?: android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    }
+    var hasModifiedBrightness by remember { mutableStateOf(false) }
     var brightnessOverlayVisible by remember { mutableStateOf(false) }
     var volumeOverlayVisible by remember { mutableStateOf(false) }
     var brightnessLevel by remember { mutableFloatStateOf(0f) }
@@ -495,14 +516,30 @@ private fun PlayerContent(
     var isDragging by remember { mutableStateOf(false) }
     var isSpeedBoostActive by remember { mutableStateOf(false) }
 
-    // Initialize brightnessLevel
+    // Initialize brightnessLevel safely
     LaunchedEffect(Unit) {
-        val activity = context as? Activity
         val layoutParams = activity?.window?.attributes
-        brightnessLevel = if ((layoutParams?.screenBrightness ?: -1f) < 0) {
-            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
-        } else {
-            layoutParams?.screenBrightness ?: 0.5f
+        val systemBrightness = runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+        }.getOrNull()
+        brightnessLevel = resolveInitialBrightnessLevel(
+            windowBrightness = layoutParams?.screenBrightness
+                ?: android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE,
+            systemBrightness = systemBrightness
+        )
+    }
+
+    // Restore window brightness when entering PiP so the override doesn't affect other apps
+    val isInPipMode = activity?.isInPictureInPictureMode == true
+    LaunchedEffect(configuration, isInPipMode) {
+        if (isInPipMode && hasModifiedBrightness) {
+            val window = activity.window
+            if (window != null) {
+                val params = window.attributes
+                params.screenBrightness = initialWindowBrightness
+                window.attributes = params
+            }
+            hasModifiedBrightness = false
         }
     }
 
@@ -522,13 +559,18 @@ private fun PlayerContent(
 
     DisposableEffect(Unit) {
         onDispose {
+            val currentActivity = context as? Activity
             // Reset orientation on dispose
-            val activity = context as? Activity
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            
-            // Restore system bars on dispose
-            val window = activity?.window
+            currentActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+            // Restore window brightness & system bars on dispose (minimize / audio-only / close)
+            val window = currentActivity?.window
             if (window != null) {
+                if (hasModifiedBrightness) {
+                    val params = window.attributes
+                    params.screenBrightness = initialWindowBrightness
+                    window.attributes = params
+                }
                 WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
             }
         }
@@ -851,6 +893,23 @@ private fun PlayerContent(
                         showSleepTimerSheet = true
                     }
                 )
+                if (sponsorBlockMode == com.arslandaim.playtube.domain.model.SponsorBlockMode.FLAG_ONLY) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.sponsorblock_flag_pill_toggle_title)) },
+                        supportingContent = { Text(stringResource(R.string.sponsorblock_flag_pill_toggle_desc)) },
+                        trailingContent = {
+                            Switch(
+                                checked = isSponsorBlockFlagPillVisible,
+                                onCheckedChange = onSetSponsorBlockFlagPillVisible,
+                                colors = settingsSwitchColors()
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Default.Flag, null) },
+                        modifier = Modifier.clickable {
+                            onSetSponsorBlockFlagPillVisible(!isSponsorBlockFlagPillVisible)
+                        }
+                    )
+                }
                 ListItem(
                     headlineContent = { Text("Stats for Nerds") },
                     trailingContent = {
@@ -1093,11 +1152,14 @@ private fun PlayerContent(
                                     volumeLevel = currentVolume.toFloat() / maxVolume
                                 },
                                 onVerticalSwipeLeft = { dragPercentage ->
-                                    brightnessLevel = (brightnessLevel + dragPercentage).coerceIn(0f, 1f)
-                                    val activity = context as? Activity
-                                    val layoutParams = activity?.window?.attributes
-                                    layoutParams?.screenBrightness = brightnessLevel
-                                    activity?.window?.attributes = layoutParams
+                                    brightnessLevel = clampGestureBrightness(brightnessLevel + dragPercentage)
+                                    val window = (context as? Activity)?.window
+                                    if (window != null) {
+                                        val layoutParams = window.attributes
+                                        layoutParams.screenBrightness = brightnessLevel
+                                        window.attributes = layoutParams
+                                        hasModifiedBrightness = true
+                                    }
                                     
                                     brightnessOverlayVisible = true
                                     volumeOverlayVisible = false
@@ -1361,6 +1423,44 @@ private fun PlayerContent(
                                 amount = seekAmount,
                                 isForward = isSeekForward
                             )
+
+                            // In-player SponsorBlock Flag Pill (Flag-Only mode, can be hidden from Player Settings)
+                            var lastFlaggedSegment by remember {
+                                mutableStateOf<com.arslandaim.playtube.domain.model.SponsorSegment?>(null)
+                            }
+                            LaunchedEffect(activeFlaggedSponsorSegment) {
+                                if (activeFlaggedSponsorSegment != null) {
+                                    lastFlaggedSegment = activeFlaggedSponsorSegment
+                                }
+                            }
+                            val showSponsorFlagPill =
+                                sponsorBlockMode == com.arslandaim.playtube.domain.model.SponsorBlockMode.FLAG_ONLY &&
+                                    isSponsorBlockFlagPillVisible &&
+                                    activeFlaggedSponsorSegment != null &&
+                                    !isAudioOnlyMode
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showSponsorFlagPill,
+                                enter = fadeIn(animationSpec = tween(180)) +
+                                    slideInVertically(animationSpec = tween(180)) { it / 2 },
+                                exit = fadeOut(animationSpec = tween(150)) +
+                                    slideOutVertically(animationSpec = tween(150)) { it / 2 },
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier)
+                                    .padding(
+                                        end = 12.dp,
+                                        bottom = if (controlsVisible) 56.dp else 14.dp
+                                    )
+                            ) {
+                                val displayedSegment = activeFlaggedSponsorSegment ?: lastFlaggedSegment
+                                if (displayedSegment != null) {
+                                    SponsorFlagPill(
+                                        segment = displayedSegment,
+                                        onSkipClick = { onSkipSponsorSegment(displayedSegment) }
+                                    )
+                                }
+                            }
 
                             if (showStatsForNerds) {
                                 StatsForNerdsOverlay(
@@ -2122,4 +2222,92 @@ private fun PlayerTimestampAndChapterRow(
             )
         }
     }
+}
+
+@Composable
+private fun SponsorFlagPill(
+    segment: com.arslandaim.playtube.domain.model.SponsorSegment,
+    onSkipClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accentColor = remember(segment.category) {
+        when (segment.category.lowercase()) {
+            "sponsor" -> Color(0xFFFFD700)
+            "intro", "outro" -> Color(0xFF00E5FF)
+            "selfpromo", "interaction" -> Color(0xFF00E676)
+            "music_offtopic" -> Color(0xFFFF4081)
+            else -> Color(0xFFFFA000)
+        }
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Black.copy(alpha = 0.78f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)),
+        shadowElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Flag,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = segment.displayLabel(),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false
+            )
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .width(1.dp)
+                    .height(14.dp)
+                    .background(Color.White.copy(alpha = 0.25f))
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onSkipClick)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.sponsorblock_skip_action),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+internal const val MIN_GESTURE_BRIGHTNESS = 0.01f
+
+internal fun clampGestureBrightness(level: Float): Float {
+    return level.coerceIn(MIN_GESTURE_BRIGHTNESS, 1f)
+}
+
+internal fun resolveInitialBrightnessLevel(
+    windowBrightness: Float,
+    systemBrightness: Int?
+): Float {
+    if (windowBrightness >= 0f) {
+        return clampGestureBrightness(windowBrightness)
+    }
+    if (systemBrightness != null && systemBrightness >= 0) {
+        return clampGestureBrightness(systemBrightness / 255f)
+    }
+    return 0.5f
 }

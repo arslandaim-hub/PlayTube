@@ -169,8 +169,13 @@ class PlaybackManager internal constructor(
 
     private var sponsorSegments: List<com.arslandaim.playtube.domain.model.SponsorSegment> = emptyList()
     private val skippedSponsorSegmentIds = mutableSetOf<String>()
+    private var sponsorBlockMode: com.arslandaim.playtube.domain.model.SponsorBlockMode =
+        com.arslandaim.playtube.domain.model.SponsorBlockMode.SKIP
     private val _sponsorSegmentsFlow = MutableStateFlow<List<com.arslandaim.playtube.domain.model.SponsorSegment>>(emptyList())
     val sponsorSegmentsFlow: StateFlow<List<com.arslandaim.playtube.domain.model.SponsorSegment>> = _sponsorSegmentsFlow.asStateFlow()
+    private val _activeFlaggedSponsorSegment = MutableStateFlow<com.arslandaim.playtube.domain.model.SponsorSegment?>(null)
+    val activeFlaggedSponsorSegment: StateFlow<com.arslandaim.playtube.domain.model.SponsorSegment?> =
+        _activeFlaggedSponsorSegment.asStateFlow()
 
     private var managerScope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private var progressJob: Job? = null
@@ -366,6 +371,7 @@ class PlaybackManager internal constructor(
                 clearExternalSubtitleCues()
             }
             skippedSponsorSegmentIds.clear()
+            _activeFlaggedSponsorSegment.value = null
             if (mediaItem != null) {
                 if (newMediaId != null && newMediaId == queuedNextDashVideoId) {
                     isActiveDashAbr = queuedNextDashVideoStreams.isNotEmpty()
@@ -844,6 +850,7 @@ class PlaybackManager internal constructor(
         stopHeartbeat()
         stopBufferingWatchdog()
         skippedSponsorSegmentIds.clear()
+        _activeFlaggedSponsorSegment.value = null
         if (videoId != loadedSubtitleVideoId) {
             clearExternalSubtitleCues()
         }
@@ -977,6 +984,7 @@ class PlaybackManager internal constructor(
         stopBufferingWatchdog()
         stopHeartbeat()
         skippedSponsorSegmentIds.clear()
+        _activeFlaggedSponsorSegment.value = null
         if (videoId != loadedSubtitleVideoId) {
             clearExternalSubtitleCues()
         }
@@ -1009,6 +1017,7 @@ class PlaybackManager internal constructor(
         stopBufferingWatchdog()
         stopHeartbeat()
         skippedSponsorSegmentIds.clear()
+        _activeFlaggedSponsorSegment.value = null
         clearExternalSubtitleCues()
         awaitingFirstFrameReset = true
         _renderedVideoId.value = null
@@ -1243,13 +1252,74 @@ class PlaybackManager internal constructor(
         _abLoopState.value = ABLoopState()
     }
 
+    fun setSponsorBlockMode(mode: com.arslandaim.playtube.domain.model.SponsorBlockMode) {
+        sponsorBlockMode = mode
+        when (mode) {
+            com.arslandaim.playtube.domain.model.SponsorBlockMode.DISABLED -> {
+                sponsorSegments = emptyList()
+                skippedSponsorSegmentIds.clear()
+                _sponsorSegmentsFlow.value = emptyList()
+                _activeFlaggedSponsorSegment.value = null
+            }
+            com.arslandaim.playtube.domain.model.SponsorBlockMode.SKIP -> {
+                _activeFlaggedSponsorSegment.value = null
+            }
+            com.arslandaim.playtube.domain.model.SponsorBlockMode.FLAG_ONLY -> {
+                val pos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+                updateActiveFlaggedSponsorSegment(pos)
+            }
+        }
+    }
+
     fun setSponsorSegments(segments: List<com.arslandaim.playtube.domain.model.SponsorSegment>) {
+        if (sponsorBlockMode == com.arslandaim.playtube.domain.model.SponsorBlockMode.DISABLED) {
+            sponsorSegments = emptyList()
+            skippedSponsorSegmentIds.clear()
+            _sponsorSegmentsFlow.value = emptyList()
+            _activeFlaggedSponsorSegment.value = null
+            return
+        }
         sponsorSegments = segments
         skippedSponsorSegmentIds.clear()
         _sponsorSegmentsFlow.value = segments
+        if (sponsorBlockMode == com.arslandaim.playtube.domain.model.SponsorBlockMode.FLAG_ONLY) {
+            val pos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+            updateActiveFlaggedSponsorSegment(pos)
+        } else {
+            _activeFlaggedSponsorSegment.value = null
+        }
+    }
+
+    internal fun findActiveSponsorSegment(currentPos: Long): com.arslandaim.playtube.domain.model.SponsorSegment? {
+        if (sponsorSegments.isEmpty()) return null
+        return sponsorSegments.firstOrNull { segment ->
+            val durationMs = segment.endMs - segment.startMs
+            durationMs > 0L && currentPos >= segment.startMs && currentPos < segment.endMs
+        }
+    }
+
+    internal fun updateActiveFlaggedSponsorSegment(currentPos: Long): com.arslandaim.playtube.domain.model.SponsorSegment? {
+        val active = if (sponsorBlockMode == com.arslandaim.playtube.domain.model.SponsorBlockMode.FLAG_ONLY) {
+            findActiveSponsorSegment(currentPos)
+        } else {
+            null
+        }
+        if (_activeFlaggedSponsorSegment.value != active) {
+            _activeFlaggedSponsorSegment.value = active
+        }
+        return active
+    }
+
+    fun skipSponsorSegment(segment: com.arslandaim.playtube.domain.model.SponsorSegment) {
+        skippedSponsorSegmentIds.add(segment.UUID)
+        _activeFlaggedSponsorSegment.value = null
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+        player.seekTo(segment.endMs)
+        player.setSeekParameters(FAST_SEEK_PARAMETERS)
     }
 
     internal fun checkAndSkipSponsorSegment(currentPos: Long): com.arslandaim.playtube.domain.model.SponsorSegment? {
+        if (sponsorBlockMode != com.arslandaim.playtube.domain.model.SponsorBlockMode.SKIP) return null
         if (sponsorSegments.isEmpty()) return null
         val matchingSegment = sponsorSegments.firstOrNull { segment ->
             val durationMs = segment.endMs - segment.startMs
@@ -1612,9 +1682,24 @@ class PlaybackManager internal constructor(
                     )
                 }
 
-                // SponsorBlock Skipping Logic
-                checkAndSkipSponsorSegment(currentPos)?.let { matchingSegment ->
-                    _onSponsorSkipped.emit(matchingSegment)
+                // SponsorBlock Logic
+                when (sponsorBlockMode) {
+                    com.arslandaim.playtube.domain.model.SponsorBlockMode.SKIP -> {
+                        if (_activeFlaggedSponsorSegment.value != null) {
+                            _activeFlaggedSponsorSegment.value = null
+                        }
+                        checkAndSkipSponsorSegment(currentPos)?.let { matchingSegment ->
+                            _onSponsorSkipped.emit(matchingSegment)
+                        }
+                    }
+                    com.arslandaim.playtube.domain.model.SponsorBlockMode.FLAG_ONLY -> {
+                        updateActiveFlaggedSponsorSegment(currentPos)
+                    }
+                    com.arslandaim.playtube.domain.model.SponsorBlockMode.DISABLED -> {
+                        if (_activeFlaggedSponsorSegment.value != null) {
+                            _activeFlaggedSponsorSegment.value = null
+                        }
+                    }
                 }
 
                 // AB Loop Enforcement

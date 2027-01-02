@@ -121,4 +121,71 @@ class PlayerUiHelpersTest {
         )
         assertEquals("", formatSingleLineCommentPreview("   \n\t  "))
     }
+
+    @Test
+    fun resolveVerticalDragZone_usesFullWidthForFullscreenWhenSideGesturesDisabled() {
+        assertEquals(
+            VerticalDragZone.FULLSCREEN,
+            resolveVerticalDragZone(dragStartX = 10f, screenWidth = 1000, areVolumeBrightnessGesturesEnabled = false)
+        )
+        assertEquals(
+            VerticalDragZone.FULLSCREEN,
+            resolveVerticalDragZone(dragStartX = 500f, screenWidth = 1000, areVolumeBrightnessGesturesEnabled = false)
+        )
+        assertEquals(
+            VerticalDragZone.FULLSCREEN,
+            resolveVerticalDragZone(dragStartX = 990f, screenWidth = 1000, areVolumeBrightnessGesturesEnabled = false)
+        )
+    }
+
+    @Test
+    fun resolveVerticalDragZone_partitionsLeftCenterRightWhenSideGesturesEnabled() {
+        assertEquals(
+            VerticalDragZone.BRIGHTNESS,
+            resolveVerticalDragZone(dragStartX = 100f, screenWidth = 1000, areVolumeBrightnessGesturesEnabled = true)
+        )
+        assertEquals(
+            VerticalDragZone.FULLSCREEN,
+            resolveVerticalDragZone(dragStartX = 500f, screenWidth = 1000, areVolumeBrightnessGesturesEnabled = true)
+        )
+        assertEquals(
+            VerticalDragZone.VOLUME,
+            resolveVerticalDragZone(dragStartX = 900f, screenWidth = 1000, areVolumeBrightnessGesturesEnabled = true)
+        )
+    }
+
+    @Test
+    fun resolveInitialBrightnessLevel_normalizesSystemAndClampsOemRanges() {
+        assertEquals(0.75f, resolveInitialBrightnessLevel(windowBrightness = 0.75f, systemBrightness = 100), 0.0001f)
+        assertEquals(0.5f, resolveInitialBrightnessLevel(windowBrightness = -1f, systemBrightness = 128), 0.01f)
+        assertEquals(1.0f, resolveInitialBrightnessLevel(windowBrightness = -1f, systemBrightness = 4095), 0.0001f)
+        assertEquals(MIN_GESTURE_BRIGHTNESS, resolveInitialBrightnessLevel(windowBrightness = -1f, systemBrightness = 0), 0.0001f)
+        assertEquals(0.5f, resolveInitialBrightnessLevel(windowBrightness = -1f, systemBrightness = null), 0.0001f)
+        assertEquals(MIN_GESTURE_BRIGHTNESS, clampGestureBrightness(-0.5f), 0.0001f)
+        assertEquals(1.0f, clampGestureBrightness(1.5f), 0.0001f)
+    }
+
+    @Test
+    fun resolveSponsorBlockMode_mapsSkipFlagOnlyAndDisabledCleanly() {
+        assertEquals(
+            com.arslandaim.playtube.domain.model.SponsorBlockMode.SKIP,
+            com.arslandaim.playtube.domain.model.resolveSponsorBlockMode(skipEnabled = true, flagOnlyEnabled = false)
+        )
+        assertEquals(
+            com.arslandaim.playtube.domain.model.SponsorBlockMode.FLAG_ONLY,
+            com.arslandaim.playtube.domain.model.resolveSponsorBlockMode(skipEnabled = false, flagOnlyEnabled = true)
+        )
+        assertEquals(
+            com.arslandaim.playtube.domain.model.SponsorBlockMode.DISABLED,
+            com.arslandaim.playtube.domain.model.resolveSponsorBlockMode(skipEnabled = false, flagOnlyEnabled = false)
+        )
+        assertEquals(
+            "Sponsored",
+            com.arslandaim.playtube.domain.model.SponsorSegment("sponsor", listOf(0f, 5f), "u1").displayLabel()
+        )
+        assertEquals(
+            "Self-Promo",
+            com.arslandaim.playtube.domain.model.SponsorSegment("selfpromo", listOf(0f, 5f), "u2").displayLabel()
+        )
+    }
 }

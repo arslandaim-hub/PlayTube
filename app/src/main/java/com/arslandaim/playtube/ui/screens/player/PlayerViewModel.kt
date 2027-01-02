@@ -199,6 +199,21 @@ class PlayerViewModel @Inject constructor(
 
     val sponsorSegments: StateFlow<List<com.arslandaim.playtube.domain.model.SponsorSegment>> = playbackManager.sponsorSegmentsFlow
 
+    val activeFlaggedSponsorSegment: StateFlow<com.arslandaim.playtube.domain.model.SponsorSegment?> =
+        playbackManager.activeFlaggedSponsorSegment
+
+    val sponsorBlockMode: StateFlow<com.arslandaim.playtube.domain.model.SponsorBlockMode> = combine(
+        preferencesManager.isSponsorBlockSkipEnabled,
+        preferencesManager.isSponsorBlockFlagOnlyEnabled
+    ) { skipEnabled, flagOnlyEnabled ->
+        com.arslandaim.playtube.domain.model.resolveSponsorBlockMode(skipEnabled, flagOnlyEnabled)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.arslandaim.playtube.domain.model.SponsorBlockMode.SKIP)
+
+    val isSponsorBlockFlagPillVisible: StateFlow<Boolean> = preferencesManager.isSponsorBlockFlagPillVisible
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    private var sponsorSegmentsFetchedVideoId: String? = null
+
     private val _playbackPitch = MutableStateFlow(1f)
     val playbackPitch: StateFlow<Float> = _playbackPitch.asStateFlow()
 
@@ -420,6 +435,65 @@ class PlayerViewModel @Inject constructor(
                 _snackbarMessage.emit(context.getString(R.string.skipped_segment, segment.category))
             }
         }
+
+        viewModelScope.launch {
+            combine(
+                preferencesManager.isSponsorBlockSkipEnabled,
+                preferencesManager.isSponsorBlockFlagOnlyEnabled
+            ) { skipEnabled, flagOnlyEnabled ->
+                com.arslandaim.playtube.domain.model.resolveSponsorBlockMode(skipEnabled, flagOnlyEnabled)
+            }.collect { mode ->
+                playbackManager.setSponsorBlockMode(mode)
+                if (mode == com.arslandaim.playtube.domain.model.SponsorBlockMode.DISABLED) {
+                    sponsorSegmentsFetchedVideoId = null
+                } else {
+                    val activeId = currentVideoId
+                    if (!activeId.isNullOrBlank() && sponsorSegmentsFetchedVideoId != activeId) {
+                        fetchSponsorSegmentsIfNeeded(activeId, mode)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fetchSponsorSegmentsIfNeeded(
+        videoId: String,
+        mode: com.arslandaim.playtube.domain.model.SponsorBlockMode = sponsorBlockMode.value
+    ) {
+        if (videoId.isBlank() || mode == com.arslandaim.playtube.domain.model.SponsorBlockMode.DISABLED) {
+            return
+        }
+        if (sponsorSegmentsFetchedVideoId == videoId) return
+        sponsorSegmentsFetchedVideoId = videoId
+        viewModelScope.launch {
+            getSponsorSegmentsUseCase(videoId)
+                .onSuccess { segments ->
+                    val latestMode = com.arslandaim.playtube.domain.model.resolveSponsorBlockMode(
+                        skipEnabled = preferencesManager.isSponsorBlockSkipEnabled.first(),
+                        flagOnlyEnabled = preferencesManager.isSponsorBlockFlagOnlyEnabled.first()
+                    )
+                    if (currentVideoId == videoId &&
+                        latestMode != com.arslandaim.playtube.domain.model.SponsorBlockMode.DISABLED
+                    ) {
+                        playbackManager.setSponsorSegments(segments)
+                    }
+                }
+                .onFailure {
+                    if (sponsorSegmentsFetchedVideoId == videoId) {
+                        sponsorSegmentsFetchedVideoId = null
+                    }
+                }
+        }
+    }
+
+    fun setSponsorBlockFlagPillVisible(visible: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setSponsorBlockFlagPillVisible(visible)
+        }
+    }
+
+    fun skipSponsorSegment(segment: com.arslandaim.playtube.domain.model.SponsorSegment) {
+        playbackManager.skipSponsorSegment(segment)
     }
 
     private fun loadVideoMetadata(videoId: String) {
@@ -680,9 +754,11 @@ class PlayerViewModel @Inject constructor(
                 launch { isFavoriteUseCase(videoId).collectLatest { _isFavorite.value = it } }
                 launch { isSavedUseCase(videoId).collectLatest { _isSaved.value = it } }
                 launch {
-                    getSponsorSegmentsUseCase(videoId).onSuccess { segments ->
-                        playbackManager.setSponsorSegments(segments)
-                    }
+                    val mode = com.arslandaim.playtube.domain.model.resolveSponsorBlockMode(
+                        skipEnabled = preferencesManager.isSponsorBlockSkipEnabled.first(),
+                        flagOnlyEnabled = preferencesManager.isSponsorBlockFlagOnlyEnabled.first()
+                    )
+                    fetchSponsorSegmentsIfNeeded(videoId, mode)
                 }
                 val uploaderId = VideoUtils.extractChannelId(bundle.uploaderUrl) ?: bundle.uploaderUrl
                 uploaderId?.let { id -> launch { isSubscribedUseCase(id).collectLatest { _isSubscribed.value = it } } }
@@ -824,6 +900,7 @@ class PlayerViewModel @Inject constructor(
             _playlistIndex.value = -1
         }
 
+        sponsorSegmentsFetchedVideoId = null
         playbackManager.setSponsorSegments(emptyList())
         lastPauseTimestamp = 0L
         if (!sessionHistory.contains(videoId)) {

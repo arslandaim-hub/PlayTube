@@ -253,6 +253,14 @@
     <string name="connection_lost_waiting">Соединение потеряно. Ожидание возобновления...</string>
     <string name="no_previous_video">В текущей сессии нет предыдущего видео</string>
     <string name="skipped_segment">Пропущено %s</string>
+    <string name="settings_group_sponsorblock">SponsorBlock</string>
+    <string name="sponsorblock_skip_title">Пропускать спонсорские фрагменты</string>
+    <string name="sponsorblock_skip_desc">Автоматически пропускать рекламу, вступления и саморекламу</string>
+    <string name="sponsorblock_flag_only_title">Только отмечать спонсорские фрагменты</string>
+    <string name="sponsorblock_flag_only_desc">Выделять спонсорские фрагменты на шкале времени без их пропуска</string>
+    <string name="sponsorblock_flag_pill_toggle_title">Метка спонсорского фрагмента</string>
+    <string name="sponsorblock_flag_pill_toggle_desc">Показывать значок на экране во время отмеченных рекламных фрагментов</string>
+    <string name="sponsorblock_skip_action">Пропустить</string>
     <string name="audio_track">Аудиодорожка</string>
     <string name="select_audio_track">Выбрать аудиодорожку</string>
 

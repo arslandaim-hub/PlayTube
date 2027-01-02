@@ -233,6 +233,7 @@ class PlayerOfflineRecoveryTest {
         every { playbackManager.mediaItemTransition } returns MutableSharedFlow()
         every { playbackManager.playbackEnded } returns MutableSharedFlow()
         every { playbackManager.onSponsorSkipped } returns MutableSharedFlow()
+        every { playbackManager.activeFlaggedSponsorSegment } returns MutableStateFlow(null)
 
         val getVideoStreamsUseCase = mockk<GetVideoStreamsUseCase>()
         coEvery { getVideoStreamsUseCase(sampleVideo.id, any()) } returns Result.success(sampleBundle)
@@ -256,6 +257,9 @@ class PlayerOfflineRecoveryTest {
         every { preferencesManager.subtitleFontSize } returns flowOf(16f)
         every { preferencesManager.subtitleBackgroundOpacity } returns flowOf(0.65f)
         every { preferencesManager.isPlayerGesturesEnabled } returns flowOf(true)
+        every { preferencesManager.isSponsorBlockSkipEnabled } returns flowOf(true)
+        every { preferencesManager.isSponsorBlockFlagOnlyEnabled } returns flowOf(false)
+        every { preferencesManager.isSponsorBlockFlagPillVisible } returns flowOf(true)
         every { preferencesManager.isHistoryEnabled } returns flowOf(false)
         every { preferencesManager.lastPlayedVideoId } returns flowOf(null)
         every { preferencesManager.lastPlayedPosition } returns flowOf(0L)
@@ -399,6 +403,7 @@ class PlayerOfflineRecoveryTest {
         every { playbackManager.mediaItemTransition } returns MutableSharedFlow()
         every { playbackManager.playbackEnded } returns MutableSharedFlow()
         every { playbackManager.onSponsorSkipped } returns MutableSharedFlow()
+        every { playbackManager.activeFlaggedSponsorSegment } returns MutableStateFlow(null)
         every { playbackManager.selectAutoQualityStream(any()) } answers { firstArg<List<StreamItem>>().firstOrNull() }
 
         val getVideoStreamsUseCase = mockk<GetVideoStreamsUseCase>()
@@ -424,6 +429,9 @@ class PlayerOfflineRecoveryTest {
         every { preferencesManager.subtitleFontSize } returns flowOf(16f)
         every { preferencesManager.subtitleBackgroundOpacity } returns flowOf(0.65f)
         every { preferencesManager.isPlayerGesturesEnabled } returns flowOf(true)
+        every { preferencesManager.isSponsorBlockSkipEnabled } returns flowOf(true)
+        every { preferencesManager.isSponsorBlockFlagOnlyEnabled } returns flowOf(false)
+        every { preferencesManager.isSponsorBlockFlagPillVisible } returns flowOf(true)
         every { preferencesManager.isHistoryEnabled } returns flowOf(false)
         every { preferencesManager.lastPlayedVideoId } returns flowOf(null)
         every { preferencesManager.lastPlayedPosition } returns flowOf(0L)

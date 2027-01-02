@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
@@ -123,6 +125,8 @@ fun SettingsScreen(
     val updateInfo by updateViewModel.updateInfo.collectAsStateWithLifecycle()
     val isSubscriptionNotificationsEnabled by viewModel.isSubscriptionNotificationsEnabled.collectAsStateWithLifecycle()
     val subscriptionCheckIntervalMinutes by viewModel.subscriptionCheckIntervalMinutes.collectAsStateWithLifecycle()
+    val isSponsorBlockSkipEnabled by viewModel.isSponsorBlockSkipEnabled.collectAsStateWithLifecycle()
+    val isSponsorBlockFlagOnlyEnabled by viewModel.isSponsorBlockFlagOnlyEnabled.collectAsStateWithLifecycle()
 
     SettingsContent(
         isSearchHistoryPaused = isSearchHistoryPaused,
@@ -135,6 +139,8 @@ fun SettingsScreen(
         updateInfo = updateInfo,
         isSubscriptionNotificationsEnabled = isSubscriptionNotificationsEnabled,
         subscriptionCheckIntervalMinutes = subscriptionCheckIntervalMinutes,
+        isSponsorBlockSkipEnabled = isSponsorBlockSkipEnabled,
+        isSponsorBlockFlagOnlyEnabled = isSponsorBlockFlagOnlyEnabled,
         onSetSearchHistoryPaused = viewModel::setSearchHistoryPaused,
         onSetPipEnabled = viewModel::setPipEnabled,
         onSetBackgroundPlayEnabled = viewModel::setBackgroundPlayEnabled,
@@ -143,6 +149,8 @@ fun SettingsScreen(
         onSetAutoUpdateEnabled = updateViewModel::setAutoUpdateEnabled,
         onSetSubscriptionNotificationsEnabled = viewModel::setSubscriptionNotificationsEnabled,
         onSetSubscriptionCheckIntervalMinutes = viewModel::setSubscriptionCheckIntervalMinutes,
+        onSetSponsorBlockSkipEnabled = viewModel::setSponsorBlockSkipEnabled,
+        onSetSponsorBlockFlagOnlyEnabled = viewModel::setSponsorBlockFlagOnlyEnabled,
         onClearAllDownloads = viewModel::clearAllDownloads,
         onViewHistory = onViewHistory,
         onDataManagement = onDataManagement,
@@ -165,6 +173,8 @@ private fun SettingsContent(
     updateInfo: com.arslandaim.playtube.domain.repository.UpdateInfo,
     isSubscriptionNotificationsEnabled: Boolean,
     subscriptionCheckIntervalMinutes: Int,
+    isSponsorBlockSkipEnabled: Boolean,
+    isSponsorBlockFlagOnlyEnabled: Boolean,
     onSetSearchHistoryPaused: (Boolean) -> Unit,
     onSetPipEnabled: (Boolean) -> Unit,
     onSetBackgroundPlayEnabled: (Boolean) -> Unit,
@@ -173,6 +183,8 @@ private fun SettingsContent(
     onSetAutoUpdateEnabled: (Boolean) -> Unit,
     onSetSubscriptionNotificationsEnabled: (Boolean) -> Unit,
     onSetSubscriptionCheckIntervalMinutes: (Int) -> Unit,
+    onSetSponsorBlockSkipEnabled: (Boolean) -> Unit,
+    onSetSponsorBlockFlagOnlyEnabled: (Boolean) -> Unit,
     onClearAllDownloads: () -> Unit,
     onViewHistory: () -> Unit,
     onDataManagement: () -> Unit,
@@ -505,6 +517,31 @@ private fun SettingsContent(
                         icon = Icons.Default.AutoAwesome,
                         onClick = onRecommendationSettings,
                         trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight
+                    )
+                }
+            }
+
+            // SponsorBlock Category
+            item {
+                SettingsGroup(title = stringResource(R.string.settings_group_sponsorblock)) {
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.sponsorblock_skip_title),
+                        subtitle = stringResource(R.string.sponsorblock_skip_desc),
+                        icon = Icons.Default.FastForward,
+                        checked = isSponsorBlockSkipEnabled,
+                        onCheckedChange = onSetSponsorBlockSkipEnabled
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.sponsorblock_flag_only_title),
+                        subtitle = stringResource(R.string.sponsorblock_flag_only_desc),
+                        icon = Icons.Default.Flag,
+                        checked = isSponsorBlockFlagOnlyEnabled,
+                        onCheckedChange = onSetSponsorBlockFlagOnlyEnabled
                     )
                 }
             }

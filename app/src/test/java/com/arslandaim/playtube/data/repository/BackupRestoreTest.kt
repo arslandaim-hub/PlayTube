@@ -49,7 +49,10 @@ class BackupRestoreTest {
                 isHideCommentsEnabled = true,
                 isHideHomeShortsEnabled = true,
                 isSubscriptionNotificationsEnabled = false,
-                subscriptionCheckIntervalMinutes = 60
+                subscriptionCheckIntervalMinutes = 60,
+                isSponsorBlockSkipEnabled = false,
+                isSponsorBlockFlagOnlyEnabled = true,
+                isSponsorBlockFlagPillVisible = false
             )
         )
 
@@ -74,6 +77,9 @@ class BackupRestoreTest {
         assertEquals(true, deserialized.preferences?.isHideHomeShortsEnabled)
         assertEquals(false, deserialized.preferences?.isSubscriptionNotificationsEnabled)
         assertEquals(60, deserialized.preferences?.subscriptionCheckIntervalMinutes)
+        assertEquals(false, deserialized.preferences?.isSponsorBlockSkipEnabled)
+        assertEquals(true, deserialized.preferences?.isSponsorBlockFlagOnlyEnabled)
+        assertEquals(false, deserialized.preferences?.isSponsorBlockFlagPillVisible)
     }
 
     @Test
@@ -105,5 +111,8 @@ class BackupRestoreTest {
         assertNull(parsed.preferences?.isHideHomeShortsEnabled)
         assertNull(parsed.preferences?.isSubscriptionNotificationsEnabled)
         assertNull(parsed.preferences?.subscriptionCheckIntervalMinutes)
+        assertNull(parsed.preferences?.isSponsorBlockSkipEnabled)
+        assertNull(parsed.preferences?.isSponsorBlockFlagOnlyEnabled)
+        assertNull(parsed.preferences?.isSponsorBlockFlagPillVisible)
     }
 }

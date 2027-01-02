@@ -108,12 +108,16 @@ fun VideoPlayerGestureDetector(
             }
             .pointerInput(areVolumeBrightnessGesturesEnabled) {
                 var totalDrag = 0f
-                var dragStartX = 0f
+                var activeZone = VerticalDragZone.FULLSCREEN
                 detectVerticalDragGestures(
                     onDragStart = { offset ->
                         totalDrag = 0f
-                        dragStartX = offset.x
-                        if (areVolumeBrightnessGesturesEnabled) {
+                        activeZone = resolveVerticalDragZone(
+                            dragStartX = offset.x,
+                            screenWidth = size.width,
+                            areVolumeBrightnessGesturesEnabled = areVolumeBrightnessGesturesEnabled
+                        )
+                        if (activeZone != VerticalDragZone.FULLSCREEN) {
                             currentOnDragStart()
                         }
                     },
@@ -121,28 +125,17 @@ fun VideoPlayerGestureDetector(
                         change.consume()
                         totalDrag += dragAmount
 
-                        if (areVolumeBrightnessGesturesEnabled) {
-                            val screenHeight = size.height
-                            val screenWidth = size.width
-                            val dragPercentage = -dragAmount / screenHeight
-                            val sideMargin = screenWidth * 0.30f // 30% from each side
-
-                            if (change.position.x < sideMargin) {
-                                currentOnVerticalSwipeLeft(dragPercentage)
-                            } else if (change.position.x > screenWidth - sideMargin) {
-                                currentOnVerticalSwipeRight(dragPercentage)
+                        if (activeZone != VerticalDragZone.FULLSCREEN && size.height > 0) {
+                            val dragPercentage = -dragAmount / size.height
+                            when (activeZone) {
+                                VerticalDragZone.BRIGHTNESS -> currentOnVerticalSwipeLeft(dragPercentage)
+                                VerticalDragZone.VOLUME -> currentOnVerticalSwipeRight(dragPercentage)
+                                VerticalDragZone.FULLSCREEN -> Unit
                             }
                         }
                     },
                     onDragEnd = {
-                        val screenWidth = size.width
-                        val sideMargin = screenWidth * 0.30f
-
-                        // Only trigger minimize/maximize if the drag started in the center "dead zone"
-                        // to avoid conflicts with volume/brightness adjustments on the sides.
-                        val startedInCenter = dragStartX in sideMargin..(screenWidth - sideMargin)
-
-                        if (startedInCenter) {
+                        if (activeZone == VerticalDragZone.FULLSCREEN) {
                             if (totalDrag > 150) {
                                 currentOnSwipeDown()
                             } else if (totalDrag < -150) {
@@ -158,5 +151,27 @@ fun VideoPlayerGestureDetector(
             }
     ) {
         content()
+    }
+}
+
+internal enum class VerticalDragZone {
+    BRIGHTNESS,
+    VOLUME,
+    FULLSCREEN
+}
+
+internal fun resolveVerticalDragZone(
+    dragStartX: Float,
+    screenWidth: Int,
+    areVolumeBrightnessGesturesEnabled: Boolean
+): VerticalDragZone {
+    if (!areVolumeBrightnessGesturesEnabled || screenWidth <= 0) {
+        return VerticalDragZone.FULLSCREEN
+    }
+    val sideMargin = screenWidth * 0.30f
+    return when {
+        dragStartX < sideMargin -> VerticalDragZone.BRIGHTNESS
+        dragStartX > screenWidth - sideMargin -> VerticalDragZone.VOLUME
+        else -> VerticalDragZone.FULLSCREEN
     }
 }

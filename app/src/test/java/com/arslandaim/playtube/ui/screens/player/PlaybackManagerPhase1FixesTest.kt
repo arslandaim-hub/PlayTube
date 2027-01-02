@@ -124,6 +124,55 @@ class PlaybackManagerPhase1FixesTest {
     }
 
     @Test
+    fun `flag only mode flags active segment without auto skipping and supports manual skip`() {
+        val sponsor = SponsorSegment(
+            category = "sponsor",
+            segment = listOf(10.0f, 30.0f),
+            UUID = "seg-flag-1"
+        )
+        playbackManager.setSponsorBlockMode(com.arslandaim.playtube.domain.model.SponsorBlockMode.FLAG_ONLY)
+        playbackManager.setSponsorSegments(listOf(sponsor))
+
+        // Must NOT auto-skip in FLAG_ONLY mode
+        assertNull(playbackManager.checkAndSkipSponsorSegment(currentPos = 15_000L))
+        verify(exactly = 0) { player.seekTo(any<Long>()) }
+
+        // Flags active segment inside range and clears outside range
+        assertEquals("seg-flag-1", playbackManager.updateActiveFlaggedSponsorSegment(15_000L)?.UUID)
+        assertEquals("seg-flag-1", playbackManager.activeFlaggedSponsorSegment.value?.UUID)
+        assertNull(playbackManager.updateActiveFlaggedSponsorSegment(31_000L))
+        assertNull(playbackManager.activeFlaggedSponsorSegment.value)
+
+        // Manual skip seeks to segment end and clears active flag
+        playbackManager.updateActiveFlaggedSponsorSegment(12_000L)
+        playbackManager.skipSponsorSegment(sponsor)
+        assertNull(playbackManager.activeFlaggedSponsorSegment.value)
+        verifyOrder {
+            player.setSeekParameters(SeekParameters.EXACT)
+            player.seekTo(30_000L)
+            player.setSeekParameters(PlaybackManager.FAST_SEEK_PARAMETERS)
+        }
+    }
+
+    @Test
+    fun `disabled sponsorblock mode clears segments and never skips or flags`() {
+        val sponsor = SponsorSegment(
+            category = "selfpromo",
+            segment = listOf(5.0f, 20.0f),
+            UUID = "seg-disabled-1"
+        )
+        playbackManager.setSponsorSegments(listOf(sponsor))
+        assertEquals(1, playbackManager.sponsorSegmentsFlow.value.size)
+
+        playbackManager.setSponsorBlockMode(com.arslandaim.playtube.domain.model.SponsorBlockMode.DISABLED)
+        assertEquals(0, playbackManager.sponsorSegmentsFlow.value.size)
+        assertNull(playbackManager.checkAndSkipSponsorSegment(10_000L))
+        assertNull(playbackManager.updateActiveFlaggedSponsorSegment(10_000L))
+        assertNull(playbackManager.activeFlaggedSponsorSegment.value)
+        verify(exactly = 0) { player.seekTo(any<Long>()) }
+    }
+
+    @Test
     fun `playLocal respects disabled CC preference instead of forcing captions on`() {
         val offlineSub = SubtitleItem(
             id = "en:offline",

@@ -160,7 +160,10 @@ class DataManagerRepositoryImpl @Inject constructor(
                 subtitleBackgroundOpacity = preferencesManager.subtitleBackgroundOpacity.first(),
                 repeatMode = preferencesManager.repeatMode.first(),
                 isSubscriptionNotificationsEnabled = preferencesManager.isSubscriptionNotificationsEnabled.first(),
-                subscriptionCheckIntervalMinutes = preferencesManager.subscriptionCheckIntervalMinutes.first()
+                subscriptionCheckIntervalMinutes = preferencesManager.subscriptionCheckIntervalMinutes.first(),
+                isSponsorBlockSkipEnabled = preferencesManager.isSponsorBlockSkipEnabled.first(),
+                isSponsorBlockFlagOnlyEnabled = preferencesManager.isSponsorBlockFlagOnlyEnabled.first(),
+                isSponsorBlockFlagPillVisible = preferencesManager.isSponsorBlockFlagPillVisible.first()
             )
 
             val backup = PlayTubeBackup(
@@ -307,6 +310,17 @@ class DataManagerRepositoryImpl @Inject constructor(
                     prefs.isPlayerGesturesEnabled?.let { gestures ->
                         launch { preferencesManager.setPlayerGesturesEnabled(gestures) }
                     }
+                    if (prefs.isSponsorBlockFlagOnlyEnabled == true) {
+                        launch { preferencesManager.setSponsorBlockFlagOnlyEnabled(true) }
+                    } else if (prefs.isSponsorBlockSkipEnabled != null) {
+                        launch { preferencesManager.setSponsorBlockSkipEnabled(prefs.isSponsorBlockSkipEnabled) }
+                        if (prefs.isSponsorBlockFlagOnlyEnabled == false) {
+                            launch { preferencesManager.setSponsorBlockFlagOnlyEnabled(false) }
+                        }
+                    }
+                    prefs.isSponsorBlockFlagPillVisible?.let { showPill ->
+                        launch { preferencesManager.setSponsorBlockFlagPillVisible(showPill) }
+                    }
                     prefs.isDynamicColorEnabled?.let { dynamicColor ->
                         launch { preferencesManager.setDynamicColorEnabled(dynamicColor) }
                     }
@@ -431,5 +445,8 @@ data class PlayTubePreferences(
     @SerialName("subtitleBackgroundOpacity") val subtitleBackgroundOpacity: Float? = null,
     @SerialName("repeatMode") val repeatMode: String? = null,
     @SerialName("isSubscriptionNotificationsEnabled") val isSubscriptionNotificationsEnabled: Boolean? = null,
-    @SerialName("subscriptionCheckIntervalMinutes") val subscriptionCheckIntervalMinutes: Int? = null
+    @SerialName("subscriptionCheckIntervalMinutes") val subscriptionCheckIntervalMinutes: Int? = null,
+    @SerialName("isSponsorBlockSkipEnabled") val isSponsorBlockSkipEnabled: Boolean? = null,
+    @SerialName("isSponsorBlockFlagOnlyEnabled") val isSponsorBlockFlagOnlyEnabled: Boolean? = null,
+    @SerialName("isSponsorBlockFlagPillVisible") val isSponsorBlockFlagPillVisible: Boolean? = null
 )

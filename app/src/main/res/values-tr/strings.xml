@@ -55,6 +55,14 @@
     <string name="connection_lost_waiting">Bağlantı kesildi. Devam etmek için bekleniyor...</string>
     <string name="no_previous_video">Oturumda önceki video yok</string>
     <string name="skipped_segment">%s atlandı</string>
+    <string name="settings_group_sponsorblock">SponsorBlock</string>
+    <string name="sponsorblock_skip_title">Sponsorlu Bölümleri Atla</string>
+    <string name="sponsorblock_skip_desc">Sponsorlu bölümleri, girişleri ve tanıtımları otomatik olarak atla</string>
+    <string name="sponsorblock_flag_only_title">Yalnızca Sponsorlu Bölümleri İşaretle</string>
+    <string name="sponsorblock_flag_only_desc">Sponsorlu bölümleri atlamadan zaman çizelgesinde vurgula</string>
+    <string name="sponsorblock_flag_pill_toggle_title">Sponsor İşaret Etiketi</string>
+    <string name="sponsorblock_flag_pill_toggle_desc">İşaretlenen sponsorlu bölümlerde ekranda rozet göster</string>
+    <string name="sponsorblock_skip_action">Atla</string>
 
     <string name="like">Beğen</string>
     <string name="liked">Beğenildi</string>

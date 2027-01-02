@@ -114,6 +114,12 @@ class SettingsViewModel @Inject constructor(
     val isInlinePlaybackEnabled: StateFlow<Boolean> = preferencesManager.isInlinePlaybackEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    val isSponsorBlockSkipEnabled: StateFlow<Boolean> = preferencesManager.isSponsorBlockSkipEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    val isSponsorBlockFlagOnlyEnabled: StateFlow<Boolean> = preferencesManager.isSponsorBlockFlagOnlyEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
     val isRecommendationsPaused: StateFlow<Boolean> = preferencesManager.isRecommendationsPaused
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
@@ -301,6 +307,18 @@ class SettingsViewModel @Inject constructor(
     fun setInlinePlaybackEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferencesManager.setInlinePlaybackEnabled(enabled)
+        }
+    }
+
+    fun setSponsorBlockSkipEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setSponsorBlockSkipEnabled(enabled)
+        }
+    }
+
+    fun setSponsorBlockFlagOnlyEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesManager.setSponsorBlockFlagOnlyEnabled(enabled)
         }
     }
 
