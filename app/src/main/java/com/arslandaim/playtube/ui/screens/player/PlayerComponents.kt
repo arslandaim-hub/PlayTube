@@ -604,6 +604,7 @@ fun PlayerActionPill(
 fun LazyListScope.relatedVideosSection(
     relatedVideos: List<VideoItem>,
     isCompactLayout: Boolean,
+    isLoadingRelated: Boolean = false,
     onToggleLayout: () -> Unit,
     downloadedIds: Set<String>,
     favoriteIds: Set<String>,
@@ -670,6 +671,13 @@ fun LazyListScope.relatedVideosSection(
         }
     }
 
+    if (isLoadingRelated && uniqueRelatedVideos.isEmpty()) {
+        items(count = 3, key = { "related_placeholder_$it" }, contentType = { "related_placeholder" }) {
+            RelatedVideoLoadingPlaceholder(isCompactLayout = isCompactLayout)
+        }
+        return
+    }
+
     items(
         items = uniqueRelatedVideos,
         key = { it.id },
@@ -698,6 +706,78 @@ fun LazyListScope.relatedVideosSection(
                 onDownloadClick = { onDownloadClick(relatedVideo) },
                 onChannelClick = { onChannelClick(relatedVideo.uploaderUrl ?: "") },
                 onClick = { onVideoClick(relatedVideo) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RelatedVideoLoadingPlaceholder(isCompactLayout: Boolean) {
+    val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    if (isCompactLayout) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(152.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(placeholderColor)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(top = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(placeholderColor)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.68f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(placeholderColor.copy(alpha = 0.7f))
+                )
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(placeholderColor)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.82f)
+                    .height(15.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(placeholderColor)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.48f)
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(placeholderColor.copy(alpha = 0.7f))
             )
         }
     }

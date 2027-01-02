@@ -134,10 +134,11 @@ fun MiniPlayerUI(
         )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Live Video Stream
+            // Live Video Stream (TextureView-backed for clean rounded-corner clipping and smooth motion)
             VideoPlayerView(
                 player = player,
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                useTextureView = true,
                 modifier = Modifier.fillMaxSize()
             )
 

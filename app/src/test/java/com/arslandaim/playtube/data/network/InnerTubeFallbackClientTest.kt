@@ -106,6 +106,7 @@ class InnerTubeFallbackClientTest {
         assertTrue(bundle.dashVideoStreams.first().hasDashByteRanges)
         assertEquals(1, bundle.audioStreams.size)
         assertEquals(Constants.IOS_PRODUCER_USER_AGENT, bundle.clientUserAgent)
+        assertEquals(false, bundle.isMetadataEnriched)
         assertEquals(
             Constants.IOS_PRODUCER_USER_AGENT,
             Constants.resolveStreamUserAgent(bundle.videoStreams.first().url)

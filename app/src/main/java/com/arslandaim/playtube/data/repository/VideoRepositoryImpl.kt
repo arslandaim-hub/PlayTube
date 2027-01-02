@@ -16,9 +16,12 @@ import com.arslandaim.playtube.utils.Constants
 import com.arslandaim.playtube.utils.PTLog
 import com.arslandaim.playtube.utils.VideoUtils
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
@@ -67,9 +70,106 @@ class VideoRepositoryImpl @Inject constructor(
     private val videoDurationCache = LruCache<String, Long>(4000)
     private val knownShortIdsCache = LruCache<String, Boolean>(4000)
     private val longFormChannelCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<VideoItem>>>()
+    private val fastStreamCacheLock = Any()
+    private val fastStreamCache = object : LinkedHashMap<String, Pair<StreamBundle, Long>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<StreamBundle, Long>>?): Boolean {
+            return size > MAX_FAST_STREAM_CACHE_ENTRIES
+        }
+    }
+    private val inFlightFastRequests = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<StreamBundle?>>()
+    private val fastRequestMutex = Mutex()
+
+    private fun getFastCachedBundle(videoId: String): StreamBundle? = synchronized(fastStreamCacheLock) {
+        val entry = fastStreamCache[videoId] ?: return null
+        val (bundle, cachedAt) = entry
+        if (System.currentTimeMillis() - cachedAt > FAST_STREAM_CACHE_TTL_MS || bundle.isExpired()) {
+            fastStreamCache.remove(videoId)
+            return null
+        }
+        bundle
+    }
+
+    private fun putFastCachedBundle(videoId: String, bundle: StreamBundle) = synchronized(fastStreamCacheLock) {
+        fastStreamCache[videoId] = bundle to System.currentTimeMillis()
+    }
+
+    private fun evictFastCachedBundle(videoId: String) = synchronized(fastStreamCacheLock) {
+        fastStreamCache.remove(videoId)
+    }
 
     private suspend fun ensureInit() {
         initializer.ensureInitialized()
+    }
+
+    override suspend fun getFastPlayableStreamBundle(videoId: String, forceRefresh: Boolean): StreamBundle {
+        if (videoId.isBlank()) throw IllegalArgumentException("Video ID cannot be blank")
+
+        val isIncognito = preferencesManager.isIncognitoMode.first()
+        if (forceRefresh) {
+            resolvedStreamCache.evict(videoId)
+            evictFastCachedBundle(videoId)
+            return getStreamBundle(videoId, forceRefresh = true)
+        }
+
+        if (!isIncognito) {
+            resolvedStreamCache.get(videoId)?.let { return it }
+            getFastCachedBundle(videoId)?.let { return it }
+        }
+
+        if (clientGateTracker.isClientHealthy(FAST_PATH_CLIENT_PROFILE) && !clientGateTracker.isBotCheckCooldownActive()) {
+            val fastBundle = coalesceFastFetch(videoId)
+            if (fastBundle != null && (fastBundle.videoStreams.isNotEmpty() || fastBundle.dashVideoStreams.isNotEmpty())) {
+                if (!isIncognito) {
+                    putFastCachedBundle(videoId, fastBundle)
+                }
+                PTLog.d("VideoRepository", "Fast /player stream resolved for $videoId (skipping /next wait)")
+                return fastBundle
+            }
+        }
+
+        return getStreamBundle(videoId, forceRefresh = false)
+    }
+
+    override suspend fun cacheEnrichedStreamBundle(videoId: String, bundle: StreamBundle) {
+        if (videoId.isBlank() || bundle.videoStreams.isEmpty()) return
+        val isIncognito = preferencesManager.isIncognitoMode.first()
+        if (!isIncognito) {
+            resolvedStreamCache.put(videoId, bundle)
+            evictFastCachedBundle(videoId)
+        }
+    }
+
+    private suspend fun coalesceFastFetch(videoId: String): StreamBundle? {
+        inFlightFastRequests[videoId]?.let { return it.await() }
+
+        val newDeferred = CompletableDeferred<StreamBundle?>()
+        val existing = fastRequestMutex.withLock {
+            val current = inFlightFastRequests[videoId]
+            if (current != null) {
+                current
+            } else {
+                inFlightFastRequests[videoId] = newDeferred
+                null
+            }
+        }
+        if (existing != null) return existing.await()
+
+        return try {
+            val result = withContext(Dispatchers.IO) {
+                innerTubeFallbackClient.fetchStreamBundle(videoId)
+            }
+            newDeferred.complete(result)
+            result
+        } catch (e: CancellationException) {
+            newDeferred.cancel(e)
+            throw e
+        } catch (e: Throwable) {
+            newDeferred.complete(null)
+            PTLog.w("VideoRepository", "Fast /player fetch failed for $videoId: ${e.message}")
+            null
+        } finally {
+            inFlightFastRequests.remove(videoId, newDeferred)
+        }
     }
 
     override suspend fun getStreamBundle(videoId: String, forceRefresh: Boolean): StreamBundle {
@@ -80,6 +180,7 @@ class VideoRepositoryImpl @Inject constructor(
         
         if (forceRefresh) {
             resolvedStreamCache.evict(videoId)
+            evictFastCachedBundle(videoId)
         } else if (!isIncognito) {
             resolvedStreamCache.get(videoId)?.let { 
                 return it 
@@ -176,6 +277,7 @@ class VideoRepositoryImpl @Inject constructor(
 
                         if (!isIncognito && resolvedBundle.videoStreams.isNotEmpty()) {
                             resolvedStreamCache.put(videoId, resolvedBundle)
+                            evictFastCachedBundle(videoId)
                         }
                         clientGateTracker.clearBotCheckCooldown()
                         return@withContext resolvedBundle
@@ -1382,6 +1484,9 @@ class VideoRepositoryImpl @Inject constructor(
     }
 
     companion object {
+        private const val FAST_PATH_CLIENT_PROFILE = "IOS_PRODUCER"
+        private const val MAX_FAST_STREAM_CACHE_ENTRIES = 32
+        private const val FAST_STREAM_CACHE_TTL_MS = 15 * 60 * 1000L
         private const val LONG_FORM_CACHE_TTL_MS = 15 * 60 * 1000L
         private const val MAX_LONG_FORM_CHANNEL_CACHE_ENTRIES = 250
 

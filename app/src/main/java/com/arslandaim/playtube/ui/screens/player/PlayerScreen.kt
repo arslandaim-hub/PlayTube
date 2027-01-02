@@ -52,7 +52,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -142,6 +144,8 @@ fun PlayerScreen(
     videoId: String,
     initialTitle: String? = null,
     initialThumbnail: String? = null,
+    isExpanded: Boolean = true,
+    expandTransform: PlayerExpandTransform? = null,
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
     onVideoClick: (VideoItem) -> Unit,
@@ -198,6 +202,7 @@ fun PlayerScreen(
     val currentPlaylist by viewModel.currentPlaylist.collectAsStateWithLifecycle()
     val playlistIndex by viewModel.playlistIndex.collectAsStateWithLifecycle()
     val isRelatedVideosCompact by viewModel.isRelatedVideosCompact.collectAsStateWithLifecycle()
+    val isSecondaryContentReady by viewModel.isSecondaryContentReady.collectAsStateWithLifecycle()
     val syncTransition = rememberSyncShimmerTransition()
 
     val activeCues by viewModel.currentCues.collectAsStateWithLifecycle()
@@ -319,6 +324,9 @@ fun PlayerScreen(
             currentPlaylist = currentPlaylist,
             playlistIndex = playlistIndex,
             isRelatedVideosCompact = isRelatedVideosCompact,
+            isSecondaryContentReady = isSecondaryContentReady,
+            isExpanded = isExpanded,
+            expandTransform = expandTransform,
             onToggleRelatedVideosLayout = viewModel::toggleRelatedVideosLayout,
             onPlaylistVideoClick = { video ->
                 currentPlaylist?.let { viewModel.loadVideo(video, it.id, it.title) }
@@ -433,6 +441,9 @@ private fun PlayerContent(
     currentPlaylist: com.arslandaim.playtube.domain.model.PlaylistDetails?,
     playlistIndex: Int,
     isRelatedVideosCompact: Boolean,
+    isSecondaryContentReady: Boolean = true,
+    isExpanded: Boolean = true,
+    expandTransform: PlayerExpandTransform? = null,
     onToggleRelatedVideosLayout: () -> Unit,
     onPlaylistVideoClick: (VideoItem) -> Unit
 ) {
@@ -454,8 +465,8 @@ private fun PlayerContent(
 
     val hideComments = com.arslandaim.playtube.ui.theme.LocalVisualMetrics.current.hideComments
 
-    LaunchedEffect(videoId, hideComments) {
-        if (!hideComments) {
+    LaunchedEffect(videoId, hideComments, isSecondaryContentReady) {
+        if (!hideComments && isSecondaryContentReady) {
             onLoadComments()
         }
     }
@@ -540,6 +551,24 @@ private fun PlayerContent(
                 window.attributes = params
             }
             hasModifiedBrightness = false
+        }
+    }
+
+    // Restore window brightness & system bars immediately when minimize begins (even while shrink animation finishes)
+    LaunchedEffect(isExpanded) {
+        if (!isExpanded) {
+            val currentActivity = context as? Activity
+            currentActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            val window = currentActivity?.window
+            if (window != null) {
+                if (hasModifiedBrightness) {
+                    val params = window.attributes
+                    params.screenBrightness = initialWindowBrightness
+                    window.attributes = params
+                    hasModifiedBrightness = false
+                }
+                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
@@ -1020,14 +1049,21 @@ private fun PlayerContent(
         }
     }
 
+    val activeExpandTransform = if (!isLandscape) expandTransform else null
+    val backgroundAlpha = activeExpandTransform?.backgroundAlpha ?: 1f
+    val metadataAlpha = activeExpandTransform?.metadataAlpha ?: 1f
+    val metadataTranslationY = activeExpandTransform?.metadataTranslationY ?: 0f
+    val controlsTransitionAlpha = activeExpandTransform?.controlsAlpha ?: 1f
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0) // Force edge-to-edge
+        contentWindowInsets = WindowInsets(0, 0, 0, 0), // Force edge-to-edge
+        containerColor = Color.Transparent
     ) { paddingValues ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .background(MaterialTheme.colorScheme.background.copy(alpha = backgroundAlpha))
         ) {
 
             Column(
@@ -1035,14 +1071,37 @@ private fun PlayerContent(
                     .fillMaxSize()
                     .padding(paddingValues)
             ) {
-                // Player Area
+                if (!isLandscape) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsTopHeight(WindowInsets.statusBars)
+                            .background(Color.Black.copy(alpha = backgroundAlpha))
+                    )
+                }
+
+                // Player Area (pure 16:9 box in portrait so morph transforms align pixel-for-pixel with MiniPlayer)
                 Box(
                     modifier = Modifier
+                        .zIndex(2f)
                         .fillMaxWidth()
                         .then(
-                            if (isLandscape) Modifier.fillMaxHeight() 
-                            else Modifier.statusBarsPadding().aspectRatio(16f / 9f)
+                            if (isLandscape) Modifier.fillMaxHeight()
+                            else Modifier.aspectRatio(16f / 9f)
                         )
+                        .graphicsLayer {
+                            if (activeExpandTransform != null) {
+                                transformOrigin = TransformOrigin(0f, 0f)
+                                translationX = activeExpandTransform.videoTranslationX
+                                translationY = activeExpandTransform.videoTranslationY
+                                scaleX = activeExpandTransform.videoScaleX
+                                scaleY = activeExpandTransform.videoScaleY
+                                if (activeExpandTransform.videoCornerRadiusDp > 0.1f) {
+                                    clip = true
+                                    shape = RoundedCornerShape(activeExpandTransform.videoCornerRadiusDp.dp)
+                                }
+                            }
+                        }
                         .background(Color.Black)
                 ) {
                     when (uiState) {
@@ -1193,6 +1252,7 @@ private fun PlayerContent(
                                         player = player,
                                         resizeMode = resizeMode,
                                         keepScreenOn = isPlaying,
+                                        useTextureView = true,
                                         modifier = Modifier.fillMaxSize()
                                     )
 
@@ -1334,9 +1394,10 @@ private fun PlayerContent(
 
                             // Custom Controls Overlay
                             androidx.compose.animation.AnimatedVisibility(
-                                visible = controlsVisible,
+                                visible = controlsVisible && controlsTransitionAlpha > 0.05f,
                                 enter = androidx.compose.animation.fadeIn(),
-                                exit = androidx.compose.animation.fadeOut()
+                                exit = androidx.compose.animation.fadeOut(),
+                                modifier = Modifier.graphicsLayer { alpha = controlsTransitionAlpha }
                             ) {
                                 PlayerControlsOverlay(
                                     isPlaying = isPlaying,
@@ -1578,6 +1639,10 @@ private fun PlayerContent(
                         state = listState,
                         modifier = Modifier
                             .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = metadataAlpha
+                                translationY = metadataTranslationY
+                            }
                             .navigationBarsPadding()
                     ) {
                         when (uiState) {
@@ -1649,9 +1714,18 @@ private fun PlayerContent(
                                     )
                                 }
 
+                                val visibleRelatedVideos = if (isSecondaryContentReady) {
+                                    uiState.bundle.relatedVideos
+                                } else {
+                                    emptyList()
+                                }
+                                val isLoadingRelated = !isSecondaryContentReady ||
+                                    (!uiState.bundle.isMetadataEnriched && uiState.bundle.relatedVideos.isEmpty())
+
                                 relatedVideosSection(
-                                    relatedVideos = uiState.bundle.relatedVideos,
+                                    relatedVideos = visibleRelatedVideos,
                                     isCompactLayout = isRelatedVideosCompact,
+                                    isLoadingRelated = isLoadingRelated,
                                     onToggleLayout = onToggleRelatedVideosLayout,
                                     downloadedIds = downloadedIds,
                                     favoriteIds = favoriteIds,

@@ -235,8 +235,9 @@ class PlayerOfflineRecoveryTest {
         every { playbackManager.onSponsorSkipped } returns MutableSharedFlow()
         every { playbackManager.activeFlaggedSponsorSegment } returns MutableStateFlow(null)
 
-        val getVideoStreamsUseCase = mockk<GetVideoStreamsUseCase>()
+        val getVideoStreamsUseCase = mockk<GetVideoStreamsUseCase>(relaxed = true)
         coEvery { getVideoStreamsUseCase(sampleVideo.id, any()) } returns Result.success(sampleBundle)
+        coEvery { getVideoStreamsUseCase.fetchFastPlayable(sampleVideo.id, any()) } returns Result.success(sampleBundle)
 
         val downloadRepository = mockk<DownloadRepository>(relaxed = true)
         coEvery { downloadRepository.getDownloadByVideoIdResilient(any()) } returns null
@@ -406,9 +407,11 @@ class PlayerOfflineRecoveryTest {
         every { playbackManager.activeFlaggedSponsorSegment } returns MutableStateFlow(null)
         every { playbackManager.selectAutoQualityStream(any()) } answers { firstArg<List<StreamItem>>().firstOrNull() }
 
-        val getVideoStreamsUseCase = mockk<GetVideoStreamsUseCase>()
+        val getVideoStreamsUseCase = mockk<GetVideoStreamsUseCase>(relaxed = true)
         coEvery { getVideoStreamsUseCase(sampleVideo.id, false) } returns Result.success(initialBundle)
         coEvery { getVideoStreamsUseCase(sampleVideo.id, true) } returns Result.success(refreshedBundle)
+        coEvery { getVideoStreamsUseCase.fetchFastPlayable(sampleVideo.id, false) } returns Result.success(initialBundle)
+        coEvery { getVideoStreamsUseCase.fetchFastPlayable(sampleVideo.id, true) } returns Result.success(refreshedBundle)
 
         val downloadRepository = mockk<DownloadRepository>(relaxed = true)
         coEvery { downloadRepository.getDownloadByVideoIdResilient(any()) } returns null

@@ -13,13 +13,15 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.common.util.UnstableApi
 
+@android.annotation.SuppressLint("InflateParams")
 @UnstableApi
 @Composable
 fun VideoPlayerView(
     player: Player,
     modifier: Modifier = Modifier,
     resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT,
-    keepScreenOn: Boolean = false
+    keepScreenOn: Boolean = false,
+    useTextureView: Boolean = false
 ) {
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
@@ -40,7 +42,13 @@ fun VideoPlayerView(
 
     AndroidView(
         factory = { context ->
-            PlayerView(context).apply {
+            val view = if (useTextureView) {
+                android.view.LayoutInflater.from(context)
+                    .inflate(com.arslandaim.playtube.R.layout.view_inline_player, null, false) as PlayerView
+            } else {
+                PlayerView(context)
+            }
+            view.apply {
                 this.player = player
                 this.keepScreenOn = keepScreenOn
                 this.resizeMode = resizeMode

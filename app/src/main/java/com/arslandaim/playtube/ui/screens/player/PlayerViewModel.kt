@@ -244,6 +244,13 @@ class PlayerViewModel @Inject constructor(
     private val _replyThreads = MutableStateFlow<Map<String, CommentRepliesThreadState>>(emptyMap())
     val replyThreads: StateFlow<Map<String, CommentRepliesThreadState>> = _replyThreads.asStateFlow()
 
+    /**
+     * Gates related-video cards, comments, and Phase-2 `/next` enrichment until ExoPlayer renders
+     * the first video frame (or a short safety deadline) so startup bandwidth and CPU go 100% to playback.
+     */
+    private val _isSecondaryContentReady = MutableStateFlow(false)
+    val isSecondaryContentReady: StateFlow<Boolean> = _isSecondaryContentReady.asStateFlow()
+
     private var nextCommentsPage: Page? = null
     private val replyJobs = mutableMapOf<String, Job>()
 
@@ -272,6 +279,8 @@ class PlayerViewModel @Inject constructor(
     private var retryJob: Job? = null
     private var preloadingJob: Job? = null
     private var subtitleLoadJob: Job? = null
+    private var secondaryContentGateJob: Job? = null
+    private var metadataEnrichmentJob: Job? = null
     private var isPreloaded = false
     private val sessionHistory = mutableListOf<String>()
 
@@ -599,6 +608,7 @@ class PlayerViewModel @Inject constructor(
         
         val isSameVideo = currentVideoId == videoId && playbackManager.player.mediaItemCount > 0
         if (!forceRefresh && isSameVideo && _uiState.value is PlayerUiState.Success && !(uiState.value as PlayerUiState.Success).bundle.videoStreams.isEmpty()) {
+            _isSecondaryContentReady.value = true
             if (!preserveMiniPlayerState) {
                 expandFromMiniPlayer()
             }
@@ -685,11 +695,14 @@ class PlayerViewModel @Inject constructor(
                 }
             }
 
-            // Phase 4: Fast-Path Stream Extraction (/player vs /next decoupling)
-            getVideoStreamsUseCase(videoId, forceRefresh = forceRefresh).onSuccess { bundle ->
+            // Phase 1: Fast-Path Stream Extraction (/youtubei/v1/player first, skipping /next related-videos wait)
+            getVideoStreamsUseCase.fetchFastPlayable(videoId, forceRefresh = forceRefresh).onSuccess { bundle ->
                 com.arslandaim.playtube.utils.InstantPlaybackTracker.onStreamResolved(videoId)
                 if (bundle.isUpcoming) {
-                    if (currentVideoId == videoId) _isLoadingVideo.value = false
+                    if (currentVideoId == videoId) {
+                        _isLoadingVideo.value = false
+                        _isSecondaryContentReady.value = true
+                    }
                     _uiState.value = PlayerUiState.Upcoming(bundle.title, bundle.uploaderName, bundle.scheduledStartTime, bundle.thumbnailUrl)
                     miniPlayerManager.updateMetadata(
                         VideoItem(
@@ -709,11 +722,6 @@ class PlayerViewModel @Inject constructor(
                     return@onSuccess
                 }
 
-                currentBundle = bundle
-                nextRelatedPage = bundle.nextRelatedVideosPage
-                _uiState.value = PlayerUiState.Success(bundle.title, bundle.uploaderName, bundle)
-                syncAudioTrack(bundle)
-                
                 val preferred = preferredQuality.value
                 playbackManager.setAutoQualityEnabled(preferred == "Auto")
                 val stream = selectBestMatchingQuality(bundle.videoStreams, preferred)
@@ -730,51 +738,23 @@ class PlayerViewModel @Inject constructor(
                     return@onSuccess
                 }
 
+                // Start ExoPlayer FIRST before publishing related videos or firing secondary network requests
                 val resumePos = if (bundle.isLive) 0L else resumeDeferred.await()
                 playbackPrefetcher.cancelPrefetch(videoId)
                 if (!isSameVideo || playbackManager.player.playbackState == Player.STATE_IDLE) {
                     playbackManager.play(videoId, bundle, stream, resumePos)
                 }
+
+                currentBundle = bundle
+                nextRelatedPage = bundle.nextRelatedVideosPage
+                syncAudioTrack(bundle)
                 _currentQuality.value = stream.quality
+                _uiState.value = PlayerUiState.Success(bundle.title, bundle.uploaderName, bundle)
                 if (currentVideoId == videoId) _isLoadingVideo.value = false
 
-                // Resolve and load sanitized subtitle cues asynchronously without rebuilding MediaSource
-                launch {
-                    val activeBundle = resolveInitialSubtitles(videoId, bundle)
-                    if (currentVideoId == videoId) {
-                        currentBundle = activeBundle
-                        val currentState = _uiState.value
-                        if (currentState is PlayerUiState.Success) {
-                            _uiState.value = currentState.copy(bundle = activeBundle)
-                        }
-                    }
-                }
-
-                // Parallel non-blocking enrichment tasks
-                launch { isFavoriteUseCase(videoId).collectLatest { _isFavorite.value = it } }
-                launch { isSavedUseCase(videoId).collectLatest { _isSaved.value = it } }
-                launch {
-                    val mode = com.arslandaim.playtube.domain.model.resolveSponsorBlockMode(
-                        skipEnabled = preferencesManager.isSponsorBlockSkipEnabled.first(),
-                        flagOnlyEnabled = preferencesManager.isSponsorBlockFlagOnlyEnabled.first()
-                    )
-                    fetchSponsorSegmentsIfNeeded(videoId, mode)
-                }
-                val uploaderId = VideoUtils.extractChannelId(bundle.uploaderUrl) ?: bundle.uploaderUrl
-                uploaderId?.let { id -> launch { isSubscribedUseCase(id).collectLatest { _isSubscribed.value = it } } }
-                launch { 
-                    if (preferencesManager.isHistoryEnabled.first()) {
-                        addToHistoryUseCase(
-                            HistoryEntity(
-                                videoId = videoId, 
-                                title = bundle.title, 
-                                thumbnailUrl = bundle.thumbnailUrl ?: "", 
-                                uploaderName = bundle.uploaderName,
-                                progressMs = resumePos
-                            )
-                        ) 
-                    } 
-                }
+                // Phase 2: Wait for first rendered video frame (or short safety deadline) before hydrating
+                // related videos, comments, full /next metadata, SponsorBlock, and subtitles.
+                scheduleSecondaryContentAndEnrichment(videoId, bundle, resumePos)
             }.onFailure {
                 if (currentVideoId == videoId) _isLoadingVideo.value = false
                 val mappedError = PlayTubeError.fromThrowable(it)
@@ -785,6 +765,103 @@ class PlayerViewModel @Inject constructor(
                     }
                 }
                 _uiState.value = PlayerUiState.Error(mappedError)
+            }
+        }
+    }
+
+    private fun scheduleSecondaryContentAndEnrichment(
+        videoId: String,
+        initialBundle: StreamBundle,
+        resumePos: Long
+    ) {
+        secondaryContentGateJob?.cancel()
+        metadataEnrichmentJob?.cancel()
+        secondaryContentGateJob = viewModelScope.launch {
+            withTimeoutOrNull(SECONDARY_CONTENT_GATE_TIMEOUT_MS) {
+                combine(renderedVideoId, isAudioOnlyMode, isPlaying) { renderedId, audioOnly, playing ->
+                    renderedId == videoId || (audioOnly && playing)
+                }.first { it }
+            }
+            if (currentVideoId != videoId) return@launch
+
+            _isSecondaryContentReady.value = true
+
+            // Non-blocking secondary lookups (now that video playback is underway)
+            launch { isFavoriteUseCase(videoId).collectLatest { _isFavorite.value = it } }
+            launch { isSavedUseCase(videoId).collectLatest { _isSaved.value = it } }
+            launch {
+                val mode = com.arslandaim.playtube.domain.model.resolveSponsorBlockMode(
+                    skipEnabled = preferencesManager.isSponsorBlockSkipEnabled.first(),
+                    flagOnlyEnabled = preferencesManager.isSponsorBlockFlagOnlyEnabled.first()
+                )
+                fetchSponsorSegmentsIfNeeded(videoId, mode)
+            }
+            val initialUploaderId = VideoUtils.extractChannelId(initialBundle.uploaderUrl) ?: initialBundle.uploaderUrl
+            initialUploaderId?.let { id ->
+                launch { isSubscribedUseCase(id).collectLatest { _isSubscribed.value = it } }
+            }
+            launch {
+                if (preferencesManager.isHistoryEnabled.first()) {
+                    addToHistoryUseCase(
+                        HistoryEntity(
+                            videoId = videoId,
+                            title = initialBundle.title,
+                            thumbnailUrl = initialBundle.thumbnailUrl ?: "",
+                            uploaderName = initialBundle.uploaderName,
+                            progressMs = resumePos
+                        )
+                    )
+                }
+            }
+
+            if (!initialBundle.isMetadataEnriched) {
+                metadataEnrichmentJob = launch {
+                    getVideoStreamsUseCase(videoId, forceRefresh = false).onSuccess { enriched ->
+                        if (currentVideoId != videoId) return@onSuccess
+                        val base = currentBundle ?: initialBundle
+                        val merged = base.mergeEnrichedMetadata(enriched)
+                        currentBundle = merged
+                        nextRelatedPage = merged.nextRelatedVideosPage
+                        val currentState = _uiState.value
+                        if (currentState is PlayerUiState.Success) {
+                            _uiState.value = currentState.copy(
+                                title = merged.title,
+                                uploader = merged.uploaderName,
+                                bundle = merged
+                            )
+                        }
+                        getVideoStreamsUseCase.cacheEnriched(videoId, merged)
+
+                        val enrichedUploaderId = VideoUtils.extractChannelId(merged.uploaderUrl) ?: merged.uploaderUrl
+                        if (enrichedUploaderId != null && enrichedUploaderId != initialUploaderId) {
+                            launch { isSubscribedUseCase(enrichedUploaderId).collectLatest { _isSubscribed.value = it } }
+                        }
+
+                        // Resolve sanitized subtitle cues asynchronously without rebuilding MediaSource
+                        val withSubtitles = resolveInitialSubtitles(videoId, merged)
+                        if (currentVideoId == videoId) {
+                            currentBundle = withSubtitles
+                            val updatedState = _uiState.value
+                            if (updatedState is PlayerUiState.Success) {
+                                _uiState.value = updatedState.copy(bundle = withSubtitles)
+                            }
+                        }
+                    }.onFailure { e ->
+                        PTLog.w("PlayerViewModel", "Background metadata enrichment skipped for $videoId: ${e.message}")
+                    }
+                }
+            } else {
+                // Already enriched (cache hit or full fallback): resolve subtitle cues asynchronously
+                launch {
+                    val activeBundle = resolveInitialSubtitles(videoId, initialBundle)
+                    if (currentVideoId == videoId) {
+                        currentBundle = activeBundle
+                        val currentState = _uiState.value
+                        if (currentState is PlayerUiState.Success) {
+                            _uiState.value = currentState.copy(bundle = activeBundle)
+                        }
+                    }
+                }
             }
         }
     }
@@ -826,6 +903,7 @@ class PlayerViewModel @Inject constructor(
             subtitles = localSubtitles
         )
         currentBundle = localBundle
+        _isSecondaryContentReady.value = true
         _uiState.value = PlayerUiState.Success(downloadedVideo.title, downloadedVideo.uploaderName, localBundle)
 
         if (localSubtitles.isNotEmpty()) {
@@ -884,6 +962,11 @@ class PlayerViewModel @Inject constructor(
     private fun resetPlaybackState(videoId: String, video: VideoItem, keepPlaylist: Boolean = false) {
         subtitleLoadJob?.cancel()
         subtitleLoadJob = null
+        secondaryContentGateJob?.cancel()
+        secondaryContentGateJob = null
+        metadataEnrichmentJob?.cancel()
+        metadataEnrichmentJob = null
+        _isSecondaryContentReady.value = false
         _isFavorite.value = false
         _isSaved.value = false
         _isSubscribed.value = false
@@ -926,7 +1009,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun updateUiWithPlaceholder(video: VideoItem) {
-        val placeholderBundle = StreamBundle(videoStreams = emptyList(), audioStreams = emptyList(), title = video.title, uploaderName = video.uploaderName, uploaderUrl = video.uploaderUrl, uploaderThumbnailUrl = video.uploaderThumbnailUrl, description = null, viewCount = video.viewCount, uploadDate = video.uploadDate, thumbnailUrl = video.thumbnailUrl)
+        val placeholderBundle = StreamBundle(videoStreams = emptyList(), audioStreams = emptyList(), title = video.title, uploaderName = video.uploaderName, uploaderUrl = video.uploaderUrl, uploaderThumbnailUrl = video.uploaderThumbnailUrl, description = null, viewCount = video.viewCount, uploadDate = video.uploadDate, thumbnailUrl = video.thumbnailUrl, isMetadataEnriched = false)
         currentBundle = placeholderBundle
         _uiState.value = PlayerUiState.Success(video.title, video.uploaderName, placeholderBundle)
     }
@@ -2221,6 +2304,8 @@ sealed interface PlayerUiState {
     data class Upcoming(val title: String, val uploader: String, val scheduledTime: String?, val thumbnailUrl: String?) : PlayerUiState
     data class Error(val error: PlayTubeError) : PlayerUiState
 }
+
+internal const val SECONDARY_CONTENT_GATE_TIMEOUT_MS = 900L
 
 internal fun canSaveProgressForMedia(
     targetVideoId: String?,

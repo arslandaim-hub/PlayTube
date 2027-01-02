@@ -21,4 +21,17 @@ class GetVideoStreamsUseCase @Inject constructor(
             Result.failure(e)
         }
     }
+
+    suspend fun fetchFastPlayable(videoId: String, forceRefresh: Boolean = false): Result<StreamBundle> {
+        return try {
+            Result.success(repository.getFastPlayableStreamBundle(videoId, forceRefresh))
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cacheEnriched(videoId: String, bundle: StreamBundle) {
+        repository.cacheEnrichedStreamBundle(videoId, bundle)
+    }
 }

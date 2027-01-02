@@ -23,6 +23,9 @@ data class ChannelSubscriptionEnrichment(
 
 interface VideoRepository {
     suspend fun getStreamBundle(videoId: String, forceRefresh: Boolean = false): StreamBundle
+    suspend fun getFastPlayableStreamBundle(videoId: String, forceRefresh: Boolean = false): StreamBundle =
+        getStreamBundle(videoId, forceRefresh)
+    suspend fun cacheEnrichedStreamBundle(videoId: String, bundle: StreamBundle) {}
     suspend fun getCachedStreamBundle(videoId: String): StreamBundle?
     suspend fun preloadStreamBundle(videoId: String)
     suspend fun fetchNextRelatedPage(videoId: String, page: Page): PaginatedList<VideoItem>

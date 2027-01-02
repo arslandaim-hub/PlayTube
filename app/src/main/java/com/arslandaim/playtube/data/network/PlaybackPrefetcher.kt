@@ -59,8 +59,8 @@ class PlaybackPrefetcher @Inject constructor(
 
         val job = externalScope.launch(Dispatchers.IO) {
             try {
-                PTLog.d("PlaybackPrefetcher", "Immediate tap intercept stream resolve for video $videoId")
-                videoRepository.getStreamBundle(videoId, forceRefresh = false)
+                PTLog.d("PlaybackPrefetcher", "Immediate tap intercept fast stream resolve for video $videoId")
+                videoRepository.getFastPlayableStreamBundle(videoId, forceRefresh = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

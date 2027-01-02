@@ -37,11 +37,39 @@ data class StreamBundle(
     val durationMs: Long = 0L,
     val dashVideoStreams: List<StreamItem> = emptyList(),
     val category: String? = null,
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val isMetadataEnriched: Boolean = true
 ) {
     fun isExpired(): Boolean {
         // YouTube stream URLs typically expire in 6 hours. We use 5.5 hours to be safe.
         val expiryTimeMs = 5.5 * 60 * 60 * 1000
         return System.currentTimeMillis() - extractedAt > expiryTimeMs
+    }
+
+    /**
+     * Merges full `/next` metadata (related videos, channel avatar, subscriber count, likes,
+     * subtitles, tags, chapters/description) into a fast-started `/player`-only bundle while
+     * preserving the actively playing stream URLs and client User-Agent so ExoPlayer never resets.
+     */
+    fun mergeEnrichedMetadata(enriched: StreamBundle): StreamBundle {
+        return copy(
+            title = enriched.title.takeIf { it.isNotBlank() && it != "Unknown" } ?: title,
+            uploaderName = enriched.uploaderName.takeIf { it.isNotBlank() && it != "Unknown" } ?: uploaderName,
+            uploaderUrl = enriched.uploaderUrl ?: uploaderUrl,
+            uploaderThumbnailUrl = enriched.uploaderThumbnailUrl ?: uploaderThumbnailUrl,
+            uploaderSubscriberCount = enriched.uploaderSubscriberCount ?: uploaderSubscriberCount,
+            description = enriched.description?.takeIf { it.isNotBlank() } ?: description,
+            viewCount = if (enriched.viewCount >= 0L) enriched.viewCount else viewCount,
+            likeCount = if (enriched.likeCount >= 0L) enriched.likeCount else likeCount,
+            uploadDate = enriched.uploadDate ?: uploadDate,
+            thumbnailUrl = enriched.thumbnailUrl ?: thumbnailUrl,
+            relatedVideos = enriched.relatedVideos.ifEmpty { relatedVideos },
+            nextRelatedVideosPage = enriched.nextRelatedVideosPage ?: nextRelatedVideosPage,
+            subtitles = enriched.subtitles.ifEmpty { subtitles },
+            durationMs = if (durationMs > 0L) durationMs else enriched.durationMs,
+            category = enriched.category ?: category,
+            tags = enriched.tags.ifEmpty { tags },
+            isMetadataEnriched = true
+        )
     }
 }

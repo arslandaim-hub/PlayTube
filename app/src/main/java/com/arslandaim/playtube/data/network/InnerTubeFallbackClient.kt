@@ -306,7 +306,8 @@ class InnerTubeFallbackClient @Inject constructor(
             lowBitrateAudioStreamUrl = lowBitrateAudioUrl,
             clientUserAgent = Constants.IOS_PRODUCER_USER_AGENT,
             durationMs = durationMs,
-            dashVideoStreams = sortedDashStreams
+            dashVideoStreams = sortedDashStreams,
+            isMetadataEnriched = false
         )
     }
 
