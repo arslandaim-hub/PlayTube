@@ -9,6 +9,7 @@ import android.util.LruCache
 import com.arslandaim.playtube.data.local.PreferencesManager
 import com.arslandaim.playtube.data.network.NewPipeInitializer
 import com.arslandaim.playtube.domain.model.*
+import com.arslandaim.playtube.domain.repository.ChannelSubscriptionEnrichment
 import com.arslandaim.playtube.domain.repository.VideoRepository
 import com.arslandaim.playtube.utils.CaptionTrackResolver
 import com.arslandaim.playtube.utils.Constants
@@ -62,6 +63,8 @@ class VideoRepositoryImpl @Inject constructor(
 ) : VideoRepository {
     private val commentsCache = LruCache<String, CommentsInfoItem>(100)
     private val videoDurationCache = LruCache<String, Long>(4000)
+    private val knownShortIdsCache = LruCache<String, Boolean>(4000)
+    private val longFormChannelCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<VideoItem>>>()
 
     private suspend fun ensureInit() {
         initializer.ensureInitialized()
@@ -611,18 +614,19 @@ class VideoRepositoryImpl @Inject constructor(
         return videoDurationCache.get(videoId)
     }
 
+    override fun isKnownShort(videoId: String): Boolean {
+        if (videoId.isBlank()) return false
+        return knownShortIdsCache.get(videoId) == true
+    }
+
     override suspend fun getChannelVideoDurations(channelId: String): Map<String, Long> {
         ensureInit()
         return withContext(Dispatchers.IO) {
-            val cid = if (channelId.startsWith("UC") && !channelId.contains("/")) {
-                channelId
-            } else {
-                VideoUtils.extractChannelId(channelId)
-            }
+            val cid = normalizeChannelId(channelId)
 
             // Fast single-request path: YouTube's built-in UU<channelId> uploads playlist returns
             // up to 100 recent videos + Shorts with exact durations in 1 InnerTube request.
-            if (cid != null && cid.startsWith("UC") && cid.length > 2) {
+            if (cid != null) {
                 try {
                     val uploadsPlaylistUrl = "https://www.youtube.com/playlist?list=UU${cid.substring(2)}"
                     val info = PlaylistInfo.getInfo(ServiceList.YouTube, uploadsPlaylistUrl)
@@ -639,17 +643,8 @@ class VideoRepositoryImpl @Inject constructor(
 
             // Fallback: fetch only the /videos channel tab (skipping playlists)
             try {
-                val finalUrl = if (channelId.startsWith("UC") && !channelId.contains("/")) {
-                    Constants.YouTube.CHANNEL_URL_PREFIX + channelId
-                } else {
-                    channelId
-                }
-                val info = ChannelInfo.getInfo(ServiceList.YouTube, finalUrl)
-                val handler = info.tabs.find { it.url.endsWith("/videos") || it.url.contains("flow=grid") }
-                    ?: ServiceList.YouTube.channelTabLHFactory.fromUrl(info.url + "/videos")
-                val extractor = ServiceList.YouTube.getChannelTabExtractor(handler)
-                extractor.fetchPage()
-                extractAndCacheDurations(extractor.initialPage.items.filterIsInstance<StreamInfoItem>())
+                val items = fetchChannelVideosTabItems(channelId).first
+                extractAndCacheDurations(items)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -659,16 +654,204 @@ class VideoRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun extractAndCacheDurations(items: List<StreamInfoItem>): Map<String, Long> {
-        val result = HashMap<String, Long>(items.size)
-        for (item in items) {
-            val vId = VideoUtils.extractVideoId(item.url)
-            if (vId.isNotBlank() && item.duration > 0L) {
-                result[vId] = item.duration
-                videoDurationCache.put(vId, item.duration)
+    override suspend fun getChannelSubscriptionEnrichment(channelId: String): ChannelSubscriptionEnrichment {
+        ensureInit()
+        return withContext(Dispatchers.IO) {
+            val cid = normalizeChannelId(channelId)
+            var uushShortIds: Set<String> = emptySet()
+
+            if (cid != null) {
+                val uploadsDeferred = async {
+                    try {
+                        val uploadsPlaylistUrl = "https://www.youtube.com/playlist?list=UU${cid.substring(2)}"
+                        val info = PlaylistInfo.getInfo(ServiceList.YouTube, uploadsPlaylistUrl)
+                        extractSubscriptionEnrichment(info.relatedItems.filterIsInstance<StreamInfoItem>())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        PTLog.d("VideoRepository", "UU uploads enrichment fallback for $cid: ${e.message}")
+                        null
+                    }
+                }
+
+                // Authoritative server-side Shorts playlist for the channel (catches untagged 1-3 min Shorts).
+                // Channels with zero Shorts may return 404/ContentNotAvailableException, which is expected.
+                val shortsDeferred = async {
+                    try {
+                        val shortsPlaylistUrl = "https://www.youtube.com/playlist?list=UUSH${cid.substring(2)}"
+                        val info = PlaylistInfo.getInfo(ServiceList.YouTube, shortsPlaylistUrl)
+                        val ids = HashSet<String>()
+                        for (item in info.relatedItems.filterIsInstance<StreamInfoItem>()) {
+                            val vId = VideoUtils.extractVideoId(item.url)
+                            if (vId.isNotBlank()) {
+                                ids.add(vId)
+                                knownShortIdsCache.put(vId, true)
+                            }
+                        }
+                        ids
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptySet()
+                    }
+                }
+
+                val uploadsResult = uploadsDeferred.await()
+                uushShortIds = shortsDeferred.await()
+                if (uploadsResult != null && (uploadsResult.durations.isNotEmpty() || uploadsResult.shortVideoIds.isNotEmpty())) {
+                    return@withContext ChannelSubscriptionEnrichment(
+                        durations = uploadsResult.durations,
+                        shortVideoIds = uploadsResult.shortVideoIds + uushShortIds
+                    )
+                }
+            }
+
+            try {
+                val items = fetchChannelVideosTabItems(channelId).first
+                val fallback = extractSubscriptionEnrichment(items)
+                ChannelSubscriptionEnrichment(
+                    durations = fallback.durations,
+                    shortVideoIds = fallback.shortVideoIds + uushShortIds
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                PTLog.w("VideoRepository", "Failed to fetch subscription enrichment for $channelId: ${e.message}")
+                ChannelSubscriptionEnrichment(shortVideoIds = uushShortIds)
             }
         }
-        return result
+    }
+
+    override suspend fun getChannelLongFormVideos(channelId: String, limit: Int): List<VideoItem> {
+        if (limit <= 0) return emptyList()
+        ensureInit()
+        return withContext(Dispatchers.IO) {
+            val cid = normalizeChannelId(channelId)
+            val cacheKey = cid ?: channelId.trim()
+            val now = System.currentTimeMillis()
+
+            longFormChannelCache[cacheKey]?.let { (cachedAt, cachedVideos) ->
+                if (now - cachedAt <= LONG_FORM_CACHE_TTL_MS) {
+                    return@withContext cachedVideos
+                        .filter { !it.isShort && !VideoUtils.isShort(it) && !isKnownShort(it.id) }
+                        .take(limit)
+                }
+            }
+
+            var resolved: List<VideoItem> = emptyList()
+
+            // Fast single-request path: UULF<channelId> contains strictly long-form channel videos (no Shorts).
+            if (cid != null) {
+                try {
+                    val longFormPlaylistUrl = "https://www.youtube.com/playlist?list=UULF${cid.substring(2)}"
+                    val info = PlaylistInfo.getInfo(ServiceList.YouTube, longFormPlaylistUrl)
+                    val fallbackUploaderUrl = info.uploaderUrl?.takeIf { it.isNotBlank() }
+                        ?: (Constants.YouTube.CHANNEL_URL_PREFIX + cid)
+                    val fallbackUploaderName = info.uploaderName?.takeIf { it.isNotBlank() }
+                    val fallbackAvatar = info.uploaderAvatars?.firstOrNull()?.url
+
+                    resolved = info.relatedItems
+                        .filterIsInstance<StreamInfoItem>()
+                        .map { item ->
+                            val mapped = mapToVideoItem(item, fallbackAvatar)
+                            mapped.copy(
+                                uploaderUrl = mapped.uploaderUrl?.takeIf { it.isNotBlank() } ?: fallbackUploaderUrl,
+                                uploaderName = if (mapped.uploaderName == "Unknown" && fallbackUploaderName != null) {
+                                    fallbackUploaderName
+                                } else {
+                                    mapped.uploaderName
+                                }
+                            )
+                        }
+                        .filter { !it.isShort && !VideoUtils.isShort(it) && !isKnownShort(it.id) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    PTLog.d("VideoRepository", "UULF long-form playlist fallback for $cid: ${e.message}")
+                }
+            }
+
+            // Fallback (or when channel only has livestreams/VODs not in UULF): query /videos tab only (no /playlists).
+            if (resolved.isEmpty()) {
+                try {
+                    val (items, avatar) = fetchChannelVideosTabItems(channelId)
+                    val fallbackUrl = if (cid != null) Constants.YouTube.CHANNEL_URL_PREFIX + cid else channelId
+                    resolved = items
+                        .map { item ->
+                            val mapped = mapToVideoItem(item, avatar)
+                            mapped.copy(uploaderUrl = mapped.uploaderUrl?.takeIf { it.isNotBlank() } ?: fallbackUrl)
+                        }
+                        .filter { !it.isShort && !VideoUtils.isShort(it) && !isKnownShort(it.id) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    PTLog.w("VideoRepository", "Failed to fetch long-form videos for $channelId: ${e.message}")
+                }
+            }
+
+            if (longFormChannelCache.size >= MAX_LONG_FORM_CHANNEL_CACHE_ENTRIES) {
+                val cutoff = now - LONG_FORM_CACHE_TTL_MS
+                val expiredKeys = longFormChannelCache.entries
+                    .filter { it.value.first < cutoff }
+                    .map { it.key }
+                expiredKeys.forEach { longFormChannelCache.remove(it) }
+                if (longFormChannelCache.size >= MAX_LONG_FORM_CHANNEL_CACHE_ENTRIES) {
+                    longFormChannelCache.keys.firstOrNull()?.let { longFormChannelCache.remove(it) }
+                }
+            }
+            longFormChannelCache[cacheKey] = now to resolved.take(50)
+            resolved.take(limit)
+        }
+    }
+
+    private fun normalizeChannelId(channelIdOrUrl: String): String? {
+        val trimmed = channelIdOrUrl.trim()
+        val cid = if (trimmed.startsWith("UC") && !trimmed.contains("/")) {
+            trimmed
+        } else {
+            VideoUtils.extractChannelId(trimmed)
+        }
+        return cid?.takeIf { it.startsWith("UC") && it.length > 2 }
+    }
+
+    private fun fetchChannelVideosTabItems(channelIdOrUrl: String): Pair<List<StreamInfoItem>, String?> {
+        val finalUrl = if (channelIdOrUrl.startsWith("UC") && !channelIdOrUrl.contains("/")) {
+            Constants.YouTube.CHANNEL_URL_PREFIX + channelIdOrUrl
+        } else {
+            channelIdOrUrl
+        }
+        val info = ChannelInfo.getInfo(ServiceList.YouTube, finalUrl)
+        val avatar = info.avatars?.find { it.width in 150..300 }?.url ?: info.avatars?.firstOrNull()?.url
+        val handler = info.tabs.find { it.url.endsWith("/videos") || it.url.contains("flow=grid") }
+            ?: ServiceList.YouTube.channelTabLHFactory.fromUrl(info.url + "/videos")
+        val extractor = ServiceList.YouTube.getChannelTabExtractor(handler)
+        extractor.fetchPage()
+        return extractor.initialPage.items.filterIsInstance<StreamInfoItem>() to avatar
+    }
+
+    private fun extractAndCacheDurations(items: List<StreamInfoItem>): Map<String, Long> {
+        return extractSubscriptionEnrichment(items).durations
+    }
+
+    private fun extractSubscriptionEnrichment(items: List<StreamInfoItem>): ChannelSubscriptionEnrichment {
+        val durations = HashMap<String, Long>(items.size)
+        val shortIds = HashSet<String>()
+        for (item in items) {
+            val vId = VideoUtils.extractVideoId(item.url)
+            if (vId.isBlank()) continue
+            if (item.duration > 0L) {
+                durations[vId] = item.duration
+                videoDurationCache.put(vId, item.duration)
+            }
+            if (VideoUtils.isShort(item)) {
+                shortIds.add(vId)
+                knownShortIdsCache.put(vId, true)
+            }
+        }
+        return ChannelSubscriptionEnrichment(
+            durations = durations,
+            shortVideoIds = shortIds
+        )
     }
 
     override suspend fun getChannelDetails(channelUrl: String): ChannelDetails {
@@ -713,7 +896,12 @@ class VideoRepositoryImpl @Inject constructor(
         ensureInit()
         return withContext(Dispatchers.IO) {
             try {
-                val handler = ServiceList.YouTube.channelTabLHFactory.fromUrl(channelUrl + "/videos")
+                val finalUrl = if (channelUrl.startsWith("UC") && !channelUrl.contains("/")) {
+                    Constants.YouTube.CHANNEL_URL_PREFIX + channelUrl
+                } else {
+                    channelUrl
+                }
+                val handler = ServiceList.YouTube.channelTabLHFactory.fromUrl(finalUrl.trimEnd('/') + "/videos")
                 val nextPage = ServiceList.YouTube.getChannelTabExtractor(handler).getPage(page)
                 PaginatedList(nextPage.items.filterIsInstance<StreamInfoItem>().map { mapToVideoItem(it) }, if (nextPage.hasNextPage()) nextPage.nextPage else null)
             } catch (e: Exception) { PTLog.e("VideoRepository", "Error fetching next channel page", e); PaginatedList(emptyList(), null) }
@@ -874,7 +1062,10 @@ class VideoRepositoryImpl @Inject constructor(
         val isLive = streamType == StreamType.LIVE_STREAM ||
             streamType == StreamType.AUDIO_LIVE_STREAM ||
             streamType?.name == "LIVE"
-        val isShort = !isLive && VideoUtils.isShort(item)
+        val isShort = !isLive && (VideoUtils.isShort(item) || isKnownShort(vId))
+        if (isShort && vId.isNotBlank()) {
+            knownShortIdsCache.put(vId, true)
+        }
         val thumbnailUrl = if (isShort) {
             item.thumbnails.maxByOrNull { it.width }?.url?.takeIf { it.isNotBlank() }
                 ?: VideoUtils.getThumbnailForList(vId)
@@ -979,6 +1170,9 @@ class VideoRepositoryImpl @Inject constructor(
     }
 
     companion object {
+        private const val LONG_FORM_CACHE_TTL_MS = 15 * 60 * 1000L
+        private const val MAX_LONG_FORM_CHANNEL_CACHE_ENTRIES = 250
+
         internal fun isUpcomingStream(
             isLive: Boolean,
             hasPlayableStreams: Boolean,

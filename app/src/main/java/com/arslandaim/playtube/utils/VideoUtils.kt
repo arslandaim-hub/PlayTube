@@ -283,6 +283,27 @@ object VideoUtils {
         return now - (amount * multiplier)
     }
 
+    private val SHORTS_HASHTAG_REGEX = Regex(
+        "#(?:shorts?|ytshorts?|youtubeshorts?)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val SHORTS_WORD_REGEX = Regex(
+        "\\bshorts?\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val SHORTS_VERTICAL_THUMB_REGEX = Regex(
+        "/oar(?:default|\\d+)?\\.(?:jpg|webp)(?:\\?|$)",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun hasShortsHashtag(text: String?): Boolean {
+        return !text.isNullOrBlank() && SHORTS_HASHTAG_REGEX.containsMatchIn(text)
+    }
+
+    fun isVerticalShortsThumbnailUrl(url: String?): Boolean {
+        return !url.isNullOrBlank() && SHORTS_VERTICAL_THUMB_REGEX.containsMatchIn(url)
+    }
+
     fun isShort(item: org.schabi.newpipe.extractor.stream.StreamInfoItem): Boolean {
         val streamType = item.streamType
         if (streamType == org.schabi.newpipe.extractor.stream.StreamType.LIVE_STREAM ||
@@ -295,8 +316,14 @@ object VideoUtils {
         val url = item.url ?: ""
         if (url.contains("/shorts/", ignoreCase = true)) return true
         val name = item.name ?: ""
-        if (name.contains("#shorts", ignoreCase = true) || name.contains("#short", ignoreCase = true) || name.contains("#ytshorts", ignoreCase = true)) return true
-        if (item.duration in 1..60 && (name.contains("shorts", ignoreCase = true) || name.contains("short", ignoreCase = true) || url.contains("shorts", ignoreCase = true))) return true
+        if (hasShortsHashtag(name)) return true
+        val hasPortraitThumb = runCatching {
+            item.thumbnails.any { thumb ->
+                isVerticalShortsThumbnailUrl(thumb.url) || (thumb.width > 0 && thumb.height > thumb.width)
+            }
+        }.getOrDefault(false)
+        if (hasPortraitThumb) return true
+        if (item.duration in 1..60 && (SHORTS_WORD_REGEX.containsMatchIn(name) || url.contains("shorts", ignoreCase = true))) return true
         return false
     }
 
@@ -304,8 +331,9 @@ object VideoUtils {
         if (video.isLive) return false
         if (video.isShort) return true
         val title = video.title
-        if (title.contains("#shorts", ignoreCase = true) || title.contains("#short", ignoreCase = true) || title.contains("#ytshorts", ignoreCase = true)) return true
-        if (video.duration in 1..60 && (title.contains("shorts", ignoreCase = true) || title.contains("short", ignoreCase = true))) return true
+        if (hasShortsHashtag(title)) return true
+        if (isVerticalShortsThumbnailUrl(video.thumbnailUrl)) return true
+        if (video.duration in 1..60 && SHORTS_WORD_REGEX.containsMatchIn(title)) return true
         return false
     }
 }

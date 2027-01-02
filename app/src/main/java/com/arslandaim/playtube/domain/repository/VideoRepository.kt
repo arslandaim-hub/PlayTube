@@ -14,6 +14,11 @@ import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.VideoItem
 import org.schabi.newpipe.extractor.Page
 
+data class ChannelSubscriptionEnrichment(
+    val durations: Map<String, Long> = emptyMap(),
+    val shortVideoIds: Set<String> = emptySet()
+)
+
 interface VideoRepository {
     suspend fun getStreamBundle(videoId: String, forceRefresh: Boolean = false): StreamBundle
     suspend fun getCachedStreamBundle(videoId: String): StreamBundle?
@@ -22,7 +27,11 @@ interface VideoRepository {
     suspend fun getChannelDetails(channelUrl: String): ChannelDetails
     suspend fun getChannelInfo(channelUrl: String): ChannelInfoBasic
     suspend fun getChannelVideoDurations(channelId: String): Map<String, Long> = emptyMap()
+    suspend fun getChannelSubscriptionEnrichment(channelId: String): ChannelSubscriptionEnrichment =
+        ChannelSubscriptionEnrichment(durations = getChannelVideoDurations(channelId))
+    suspend fun getChannelLongFormVideos(channelId: String, limit: Int = 10): List<VideoItem> = emptyList()
     fun getCachedVideoDuration(videoId: String): Long? = null
+    fun isKnownShort(videoId: String): Boolean = false
     suspend fun fetchNextChannelVideosPage(channelUrl: String, page: Page): PaginatedList<VideoItem>
     suspend fun getTrendingVideos(): PaginatedList<VideoItem>
     suspend fun fetchNextTrendingPage(page: Page): PaginatedList<VideoItem>

@@ -138,4 +138,72 @@ class SubscriptionNotificationWorkerTest {
         assertEquals(listOf("v1", "v2", "v3"), result.newVideosToNotify.map { it.id })
         assertEquals(nowMs - TimeUnit.MINUTES.toMillis(10), result.updatedState.lastSeenPublishedAt)
     }
+
+    @Test
+    fun skipsShortsAndNotifiesOnlyRegularVideosAndLivestreams() = runBlocking {
+        val lastSeen = nowMs - TimeUnit.HOURS.toMillis(4)
+        val previousState = ChannelNotificationStateEntity(
+            channelId = channelId,
+            lastSeenPublishedAt = lastSeen,
+            lastSeenVideoId = "v0",
+            lastCheckedAt = lastSeen
+        )
+
+        val regularNewTime = nowMs - TimeUnit.HOURS.toMillis(1)
+        val liveNewTime = nowMs - TimeUnit.MINUTES.toMillis(30)
+        val shortNewestTime = nowMs - TimeUnit.MINUTES.toMillis(5)
+
+        val videos = listOf(
+            makeVideo("short_flagged", shortNewestTime).copy(isShort = true, duration = 45L),
+            makeVideo("short_hashtag", nowMs - TimeUnit.MINUTES.toMillis(10)).copy(title = "Quick update #shorts", duration = 0L),
+            makeVideo("short_uush", nowMs - TimeUnit.MINUTES.toMillis(15)).copy(duration = 130L),
+            makeVideo("live_stream", liveNewTime).copy(title = "Live Stream #shorts", isLive = true, duration = 0L),
+            makeVideo("regular_video", regularNewTime)
+        )
+
+        val result = SubscriptionNotificationWorker.evaluateChannelFeed(
+            channelId = channelId,
+            feedVideos = videos,
+            previousState = previousState,
+            nowMs = nowMs,
+            isKnownShort = { it == "short_uush" },
+            isAlreadyNotified = { false },
+            isAlreadyWatched = { false }
+        )
+
+        assertEquals(listOf("live_stream", "regular_video"), result.newVideosToNotify.map { it.id })
+        assertEquals(liveNewTime, result.updatedState.lastSeenPublishedAt)
+        assertEquals("live_stream", result.updatedState.lastSeenVideoId)
+        assertEquals(listOf("live_stream", "regular_video"), result.videoIdsToRecord)
+    }
+
+    @Test
+    fun channelUploadingOnlyShortsProducesZeroNotificationsAndPreservesHighWaterMark() = runBlocking {
+        val lastSeen = nowMs - TimeUnit.HOURS.toMillis(2)
+        val previousState = ChannelNotificationStateEntity(
+            channelId = channelId,
+            lastSeenPublishedAt = lastSeen,
+            lastSeenVideoId = "last_regular_vid",
+            lastCheckedAt = lastSeen
+        )
+
+        val onlyShorts = listOf(
+            makeVideo("s1", nowMs - TimeUnit.MINUTES.toMillis(10)).copy(isShort = true),
+            makeVideo("s2", nowMs - TimeUnit.MINUTES.toMillis(20)).copy(title = "Teaser #ytshorts")
+        )
+
+        val result = SubscriptionNotificationWorker.evaluateChannelFeed(
+            channelId = channelId,
+            feedVideos = onlyShorts,
+            previousState = previousState,
+            nowMs = nowMs,
+            isAlreadyNotified = { false },
+            isAlreadyWatched = { false }
+        )
+
+        assertTrue(result.newVideosToNotify.isEmpty())
+        assertTrue(result.videoIdsToRecord.isEmpty())
+        assertEquals(lastSeen, result.updatedState.lastSeenPublishedAt)
+        assertEquals("last_regular_vid", result.updatedState.lastSeenVideoId)
+    }
 }

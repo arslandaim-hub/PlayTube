@@ -18,10 +18,13 @@ import com.arslandaim.playtube.data.local.SubscriptionDao
 import com.arslandaim.playtube.data.local.SubscriptionEntity
 import com.arslandaim.playtube.data.network.ChannelRssParser
 import com.arslandaim.playtube.domain.model.VideoItem
+import com.arslandaim.playtube.domain.repository.VideoRepository
 import com.arslandaim.playtube.utils.PTLog
 import com.arslandaim.playtube.utils.PlayTubeNotificationManager
+import com.arslandaim.playtube.utils.VideoUtils
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -40,6 +43,7 @@ class SubscriptionNotificationWorker @AssistedInject constructor(
     private val notificationStateDao: NotificationStateDao,
     private val historyDao: HistoryDao,
     private val channelRssParser: ChannelRssParser,
+    private val videoRepository: VideoRepository,
     private val preferencesManager: PreferencesManager,
     private val notificationManager: PlayTubeNotificationManager
 ) : CoroutineWorker(appContext, workerParams) {
@@ -50,6 +54,14 @@ class SubscriptionNotificationWorker @AssistedInject constructor(
         private const val MAX_NOTIFICATIONS_PER_CYCLE = 5
         private val MAX_VIDEO_AGE_MS = TimeUnit.HOURS.toMillis(48)
         private val PRUNE_RETENTION_MS = TimeUnit.DAYS.toMillis(30)
+
+        internal fun isEligibleVideoForNotification(
+            video: VideoItem,
+            isKnownShort: (String) -> Boolean = { false }
+        ): Boolean {
+            if (video.isLive) return true
+            return !VideoUtils.isShort(video) && !isKnownShort(video.id)
+        }
 
         internal data class ChannelEvaluationResult(
             val newVideosToNotify: List<VideoItem>,
@@ -64,10 +76,14 @@ class SubscriptionNotificationWorker @AssistedInject constructor(
             nowMs: Long,
             maxVideoAgeMs: Long = MAX_VIDEO_AGE_MS,
             maxPerChannel: Int = MAX_NOTIFICATIONS_PER_CHANNEL,
+            isKnownShort: (String) -> Boolean = { false },
             isAlreadyNotified: suspend (String) -> Boolean,
             isAlreadyWatched: suspend (String) -> Boolean
         ): ChannelEvaluationResult {
-            val newestEntry = feedVideos.maxByOrNull { it.rawUploadDate ?: 0L }
+            val eligibleVideos = feedVideos.filter { video ->
+                isEligibleVideoForNotification(video, isKnownShort)
+            }
+            val newestEntry = eligibleVideos.maxByOrNull { it.rawUploadDate ?: 0L }
             val newestPublishedAt = newestEntry?.rawUploadDate?.takeIf { it > 0L }
 
             // First-run / newly-subscribed silent baseline seeding to prevent notification flood
@@ -81,12 +97,12 @@ class SubscriptionNotificationWorker @AssistedInject constructor(
                         lastSeenVideoId = newestEntry?.id,
                         lastCheckedAt = nowMs
                     ),
-                    videoIdsToRecord = feedVideos.map { it.id }
+                    videoIdsToRecord = eligibleVideos.map { it.id }
                 )
             }
 
             val minEligibleTimestamp = nowMs - maxVideoAgeMs
-            val candidates = feedVideos
+            val candidates = eligibleVideos
                 .filter { video ->
                     val publishedAt = video.rawUploadDate ?: 0L
                     publishedAt > previousState.lastSeenPublishedAt &&
@@ -164,7 +180,7 @@ class SubscriptionNotificationWorker @AssistedInject constructor(
 
             notificationStateDao.pruneOldNotifiedVideos(nowMs - PRUNE_RETENTION_MS)
             Result.success()
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             PTLog.e("SubNotifWorker", "Subscription notification check failed", e)
@@ -184,19 +200,68 @@ class SubscriptionNotificationWorker @AssistedInject constructor(
                 return emptyList()
             }
 
+            // Only if there is at least one brand-new unverified RSS upload that passed RSS Short checks,
+            // verify against the channel's UUSH/UU enrichment so untagged 1-3 min Shorts never trigger notifications.
+            var verifiedFeedVideos = feedVideos
+            val suppressedUntaggedShortIds = HashSet<String>()
+            if (previousState != null) {
+                val minEligibleTimestamp = nowMs - MAX_VIDEO_AGE_MS
+                val pendingCandidates = feedVideos.filter { video ->
+                    val publishedAt = video.rawUploadDate ?: 0L
+                    publishedAt > previousState.lastSeenPublishedAt &&
+                        publishedAt >= minEligibleTimestamp &&
+                        isEligibleVideoForNotification(video, videoRepository::isKnownShort) &&
+                        !video.isLive &&
+                        video.duration <= 0L &&
+                        !notificationStateDao.isVideoNotified(video.id) &&
+                        historyDao.getHistoryById(video.id) == null
+                }
+
+                if (pendingCandidates.isNotEmpty()) {
+                    val enrichment = try {
+                        videoRepository.getChannelSubscriptionEnrichment(subscription.channelId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (enrichment != null) {
+                        for (candidate in pendingCandidates) {
+                            val dur = enrichment.durations[candidate.id]
+                            val hydrated = if (dur != null && dur > 0L) candidate.copy(duration = dur) else candidate
+                            if (candidate.id in enrichment.shortVideoIds || VideoUtils.isShort(hydrated)) {
+                                suppressedUntaggedShortIds.add(candidate.id)
+                            }
+                        }
+                        verifiedFeedVideos = feedVideos.map { video ->
+                            val dur = enrichment.durations[video.id]
+                            if (dur != null && dur > 0L && video.duration <= 0L && !video.isLive) {
+                                video.copy(duration = dur)
+                            } else {
+                                video
+                            }
+                        }
+                    }
+                }
+            }
+
             val evaluation = evaluateChannelFeed(
                 channelId = subscription.channelId,
-                feedVideos = feedVideos,
+                feedVideos = verifiedFeedVideos,
                 previousState = previousState,
                 nowMs = nowMs,
+                isKnownShort = { id ->
+                    id in suppressedUntaggedShortIds || videoRepository.isKnownShort(id)
+                },
                 isAlreadyNotified = { videoId -> notificationStateDao.isVideoNotified(videoId) },
                 isAlreadyWatched = { videoId -> historyDao.getHistoryById(videoId) != null }
             )
 
             notificationStateDao.upsertChannelState(evaluation.updatedState)
-            if (evaluation.videoIdsToRecord.isNotEmpty()) {
+            val allIdsToRecord = (evaluation.videoIdsToRecord + suppressedUntaggedShortIds).distinct()
+            if (allIdsToRecord.isNotEmpty()) {
                 notificationStateDao.insertNotifiedVideos(
-                    evaluation.videoIdsToRecord.map { id ->
+                    allIdsToRecord.map { id ->
                         NotifiedVideoEntity(
                             videoId = id,
                             channelId = subscription.channelId,
@@ -207,6 +272,8 @@ class SubscriptionNotificationWorker @AssistedInject constructor(
             }
 
             evaluation.newVideosToNotify.map { video -> subscription to video }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             PTLog.w("SubNotifWorker", "Failed RSS check for ${subscription.name}: ${e.message}")
             emptyList()

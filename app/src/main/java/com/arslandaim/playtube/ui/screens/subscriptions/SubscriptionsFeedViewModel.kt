@@ -13,6 +13,7 @@ import com.arslandaim.playtube.data.local.SubscriptionEntity
 import com.arslandaim.playtube.data.local.PreferencesManager
 import com.arslandaim.playtube.domain.model.StreamBundle
 import com.arslandaim.playtube.domain.model.VideoItem
+import com.arslandaim.playtube.domain.repository.ChannelSubscriptionEnrichment
 import com.arslandaim.playtube.domain.repository.LibraryRepository
 import com.arslandaim.playtube.domain.repository.VideoRepository
 import com.arslandaim.playtube.domain.usecase.DownloadVideoUseCase
@@ -53,6 +54,7 @@ class SubscriptionsFeedViewModel @Inject constructor(
         private const val DURATION_ENRICHMENT_WAVE_SIZE = 6
         private const val DURATION_ENRICHMENT_MAX_CHANNELS = 60
         private const val DURATION_ENRICHMENT_CHANNEL_TIMEOUT_MS = 6_000L
+        private const val MAX_SHORT_ONLY_PAGE_SKIPS = 2
 
         internal fun resetSyncStateForTests() {
             lastSyncTimeMs = 0L
@@ -101,6 +103,7 @@ class SubscriptionsFeedViewModel @Inject constructor(
             }
         }
         val hydratedVideos = activeFeed.videos
+            .filter(::isSubscriptionEligibleVideo)
             .distinctBy { it.id }
             .map { video ->
                 if (video.uploaderThumbnailUrl.isNullOrBlank()) {
@@ -155,6 +158,11 @@ class SubscriptionsFeedViewModel @Inject constructor(
         return System.currentTimeMillis() - lastSyncTimeMs > SYNC_TTL_MS
     }
 
+    private fun isSubscriptionEligibleVideo(video: VideoItem): Boolean {
+        if (video.isLive) return true
+        return !VideoUtils.isShort(video) && !videoRepository.isKnownShort(video.id)
+    }
+
     init {
         viewModelScope.launch {
             libraryRepository.getSubscriptions().collect { subs ->
@@ -174,18 +182,24 @@ class SubscriptionsFeedViewModel @Inject constructor(
             }
         }
 
-        // Phase 1: Load cached "All" feed immediately
+        // Phase 1: Load cached "All" feed immediately (sanitizing any legacy cached Shorts)
         viewModelScope.launch {
             libraryRepository.getCachedFeed("subs_all").collect { cache ->
                 if (cache != null && _allFeedState.value.videos.isEmpty()) {
-                    val hydrated = cache.videos.map { video ->
+                    val eligibleCached = cache.videos.filter(::isSubscriptionEligibleVideo)
+                    val hydrated = eligibleCached.map { video ->
                         if (video.duration <= 0L && !video.isLive) {
                             val cachedDur = videoRepository.getCachedVideoDuration(video.id)
                             if (cachedDur != null && cachedDur > 0L) video.copy(duration = cachedDur) else video
                         } else {
                             video
                         }
+                    }.filter(::isSubscriptionEligibleVideo)
+
+                    if (hydrated.size != cache.videos.size) {
+                        libraryRepository.updateCachedFeed("subs_all", hydrated)
                     }
+
                     _allFeedState.update { it.copy(videos = hydrated) }
                     if (hydrated.any { it.duration <= 0L && !it.isLive }) {
                         enrichMissingDurations(hydrated)
@@ -212,11 +226,15 @@ class SubscriptionsFeedViewModel @Inject constructor(
             }
             val cachedState = _channelFeedsCache.getOrPut(channelId) { MutableStateFlow(FeedState()) }
             
-            // Phase 1: Load channel cache immediately
+            // Phase 1: Load channel cache immediately (sanitizing any legacy cached Shorts)
             viewModelScope.launch {
                 libraryRepository.getCachedFeed("subs_channel_$channelId").firstOrNull()?.let { cache ->
-                    if (cachedState.value.videos.isEmpty()) {
-                        cachedState.update { it.copy(videos = cache.videos) }
+                    val eligibleCached = cache.videos.filter(::isSubscriptionEligibleVideo)
+                    if (eligibleCached.size != cache.videos.size) {
+                        libraryRepository.updateCachedFeed("subs_channel_$channelId", eligibleCached)
+                    }
+                    if (cachedState.value.videos.isEmpty() && eligibleCached.isNotEmpty()) {
+                        cachedState.update { it.copy(videos = eligibleCached) }
                     }
                 }
             }
@@ -305,18 +323,35 @@ class SubscriptionsFeedViewModel @Inject constructor(
                                 try {
                                     withTimeoutOrNull(PER_CHANNEL_SYNC_TIMEOUT_MS) {
                                         val rssVideos = channelRssParser.fetchChannelFeed(sub.channelId)
-                                        if (rssVideos.isNotEmpty()) {
-                                            rssVideos.take(10).map { video ->
-                                                val cachedDur = if (video.duration <= 0L && !video.isLive) {
-                                                    videoRepository.getCachedVideoDuration(video.id)
-                                                } else null
-                                                video.copy(
-                                                    duration = if (cachedDur != null && cachedDur > 0L) cachedDur else video.duration,
-                                                    uploaderThumbnailUrl = video.uploaderThumbnailUrl ?: sub.thumbnailUrl
-                                                )
-                                            }
+                                        val eligibleRss = rssVideos.filter(::isSubscriptionEligibleVideo)
+                                        val rawCandidates = if (eligibleRss.isNotEmpty()) {
+                                            eligibleRss.take(10)
                                         } else {
-                                            videoRepository.getChannelDetails(sub.channelId).videos.take(10)
+                                            // Either RSS failed OR all 15 recent RSS items were Shorts:
+                                            // fetch long-form channel videos directly so active channels don't vanish.
+                                            val longForm = videoRepository.getChannelLongFormVideos(sub.channelId, limit = 10)
+                                                .filter(::isSubscriptionEligibleVideo)
+                                            if (longForm.isNotEmpty()) {
+                                                longForm.take(10)
+                                            } else if (rssVideos.isEmpty()) {
+                                                videoRepository.getChannelDetails(sub.channelId).videos
+                                                    .filter(::isSubscriptionEligibleVideo)
+                                                    .take(10)
+                                            } else {
+                                                emptyList()
+                                            }
+                                        }
+
+                                        rawCandidates.mapNotNull { video ->
+                                            val cachedDur = if (video.duration <= 0L && !video.isLive) {
+                                                videoRepository.getCachedVideoDuration(video.id)
+                                            } else null
+                                            val hydrated = video.copy(
+                                                duration = if (cachedDur != null && cachedDur > 0L) cachedDur else video.duration,
+                                                uploaderThumbnailUrl = video.uploaderThumbnailUrl?.takeIf { it.isNotBlank() }
+                                                    ?: sub.thumbnailUrl
+                                            )
+                                            hydrated.takeIf(::isSubscriptionEligibleVideo)
                                         }
                                     }.orEmpty()
                                 } catch (e: CancellationException) {
@@ -334,18 +369,23 @@ class SubscriptionsFeedViewModel @Inject constructor(
 
                 _allFeedState.update { state ->
                     val existingById = state.videos.associateBy { it.id }
-                    val mergedFresh = allVideos.map { fresh ->
-                        val existing = existingById[fresh.id]
-                        if (existing != null) {
-                            fresh.copy(
-                                duration = if (fresh.duration > 0L) fresh.duration else existing.duration,
-                                uploaderThumbnailUrl = fresh.uploaderThumbnailUrl ?: existing.uploaderThumbnailUrl
-                            )
-                        } else {
-                            fresh
+                    val mergedFresh = allVideos
+                        .filter(::isSubscriptionEligibleVideo)
+                        .map { fresh ->
+                            val existing = existingById[fresh.id]
+                            if (existing != null) {
+                                fresh.copy(
+                                    duration = if (fresh.duration > 0L) fresh.duration else existing.duration,
+                                    uploaderThumbnailUrl = fresh.uploaderThumbnailUrl ?: existing.uploaderThumbnailUrl
+                                )
+                            } else {
+                                fresh
+                            }
                         }
-                    }
+                        .filter(::isSubscriptionEligibleVideo)
+
                     val retainedExisting = state.videos.filter { existing ->
+                        if (!isSubscriptionEligibleVideo(existing)) return@filter false
                         val cid = extractChannelIdFromVideo(existing)
                         cid == null || cid in targetIds
                     }
@@ -409,40 +449,62 @@ class SubscriptionsFeedViewModel @Inject constructor(
             try {
                 var anyUpdated = false
                 for (wave in channelsNeedingDurations.chunked(DURATION_ENRICHMENT_WAVE_SIZE)) {
-                    val waveDurations = coroutineScope {
+                    val waveResults = coroutineScope {
                         wave.map { channelId ->
                             async(Dispatchers.IO) {
                                 withTimeoutOrNull(DURATION_ENRICHMENT_CHANNEL_TIMEOUT_MS) {
                                     try {
-                                        videoRepository.getChannelVideoDurations(channelId)
+                                        val enrichment = videoRepository.getChannelSubscriptionEnrichment(channelId)
+                                        if (enrichment.durations.isEmpty() && enrichment.shortVideoIds.isEmpty()) {
+                                            ChannelSubscriptionEnrichment(
+                                                durations = videoRepository.getChannelVideoDurations(channelId)
+                                            )
+                                        } else {
+                                            enrichment
+                                        }
                                     } catch (e: CancellationException) {
                                         throw e
-                                    } catch (e: Exception) {
-                                        emptyMap()
+                                    } catch (_: Exception) {
+                                        ChannelSubscriptionEnrichment()
                                     }
-                                }.orEmpty()
+                                } ?: ChannelSubscriptionEnrichment()
                             }
                         }.awaitAll()
-                    }.fold(HashMap<String, Long>()) { acc, map ->
-                        acc.putAll(map)
-                        acc
                     }
 
-                    if (waveDurations.isNotEmpty()) {
+                    val waveDurations = HashMap<String, Long>()
+                    val waveShortIds = HashSet<String>()
+                    for (result in waveResults) {
+                        waveDurations.putAll(result.durations)
+                        waveShortIds.addAll(result.shortVideoIds)
+                    }
+
+                    if (waveDurations.isNotEmpty() || waveShortIds.isNotEmpty()) {
                         var waveChanged = false
                         _allFeedState.update { state ->
                             var changedInAttempt = false
-                            val updatedVideos = state.videos.map { video ->
-                                if (video.duration <= 0L && !video.isLive) {
-                                    val dur = waveDurations[video.id]
-                                    if (dur != null && dur > 0L) {
+                            val updatedVideos = buildList(state.videos.size) {
+                                for (video in state.videos) {
+                                    if (!video.isLive && (video.id in waveShortIds || !isSubscriptionEligibleVideo(video))) {
                                         changedInAttempt = true
-                                        video.copy(duration = dur)
+                                        continue
+                                    }
+                                    val updatedVideo = if (video.duration <= 0L && !video.isLive) {
+                                        val dur = waveDurations[video.id]
+                                        if (dur != null && dur > 0L) {
+                                            changedInAttempt = true
+                                            video.copy(duration = dur)
+                                        } else {
+                                            video
+                                        }
                                     } else {
                                         video
                                     }
-                                } else {
-                                    video
+                                    if (!isSubscriptionEligibleVideo(updatedVideo)) {
+                                        changedInAttempt = true
+                                        continue
+                                    }
+                                    add(updatedVideo)
                                 }
                             }
                             waveChanged = changedInAttempt
@@ -506,11 +568,33 @@ class SubscriptionsFeedViewModel @Inject constructor(
                     if (isRefresh) {
                         val details = videoRepository.getChannelDetails(selectedId)
                         updatedNextPage = details.nextVideosPage
-                        newVideos.addAll(details.videos)
+                        newVideos.addAll(details.videos.filter(::isSubscriptionEligibleVideo))
+
+                        var skips = 0
+                        var pageCursor = updatedNextPage
+                        while (newVideos.isEmpty() && pageCursor != null && skips < MAX_SHORT_ONLY_PAGE_SKIPS) {
+                            val nextResult = videoRepository.fetchNextChannelVideosPage(selectedId, pageCursor)
+                            pageCursor = nextResult.nextPage
+                            updatedNextPage = pageCursor
+                            newVideos.addAll(nextResult.items.filter(::isSubscriptionEligibleVideo))
+                            skips++
+                        }
+
+                        if (newVideos.isEmpty()) {
+                            val longFormFallback = videoRepository.getChannelLongFormVideos(selectedId, limit = 30)
+                                .filter(::isSubscriptionEligibleVideo)
+                            newVideos.addAll(longFormFallback)
+                        }
                     } else {
-                        val result = videoRepository.fetchNextChannelVideosPage(selectedId, currentNextPage!!)
-                        updatedNextPage = result.nextPage
-                        newVideos.addAll(result.items)
+                        var pageToFetch = currentNextPage
+                        var attempts = 0
+                        while (newVideos.isEmpty() && pageToFetch != null && attempts <= MAX_SHORT_ONLY_PAGE_SKIPS) {
+                            val result = videoRepository.fetchNextChannelVideosPage(selectedId, pageToFetch)
+                            pageToFetch = result.nextPage
+                            updatedNextPage = pageToFetch
+                            newVideos.addAll(result.items.filter(::isSubscriptionEligibleVideo))
+                            attempts++
+                        }
                     }
                 }
             } else {
@@ -527,8 +611,18 @@ class SubscriptionsFeedViewModel @Inject constructor(
                     val deferredVideos = channelsToFetch.map { sub ->
                         async(Dispatchers.IO) {
                             try {
-                                videoRepository.getChannelDetails(sub.channelId).videos.take(10)
-                            } catch (e: Exception) {
+                                val longForm = videoRepository.getChannelLongFormVideos(sub.channelId, limit = 10)
+                                    .filter(::isSubscriptionEligibleVideo)
+                                if (longForm.isNotEmpty()) {
+                                    longForm.take(10)
+                                } else {
+                                    videoRepository.getChannelDetails(sub.channelId).videos
+                                        .filter(::isSubscriptionEligibleVideo)
+                                        .take(10)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
                                 emptyList()
                             }
                         }
@@ -538,15 +632,17 @@ class SubscriptionsFeedViewModel @Inject constructor(
             }
 
             stateFlow.update { state ->
+                val cleanExisting = state.videos.filter(::isSubscriptionEligibleVideo)
+                val cleanNew = newVideos.filter(::isSubscriptionEligibleVideo)
                 val updatedVideos = if (isRefresh) {
-                    if (selectedId != null) newVideos else {
-                        (state.videos + newVideos).distinctBy { it.id }.sortedByDescending { it.rawUploadDate ?: 0L }
+                    if (selectedId != null) cleanNew else {
+                        (cleanExisting + cleanNew).distinctBy { it.id }.sortedByDescending { it.rawUploadDate ?: 0L }
                     }
                 } else {
-                    val sortedNew = newVideos
-                        .filter { nv -> state.videos.none { it.id == nv.id } }
+                    val sortedNew = cleanNew
+                        .filter { nv -> cleanExisting.none { it.id == nv.id } }
                         .sortedByDescending { it.rawUploadDate ?: 0L }
-                    state.videos + sortedNew
+                    cleanExisting + sortedNew
                 }
                 
                 state.copy(

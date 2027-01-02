@@ -5,24 +5,30 @@
 */
 package com.arslandaim.playtube.data.network
 
-import android.util.Xml
 import com.arslandaim.playtube.domain.model.VideoItem
 import com.arslandaim.playtube.utils.Constants
 import com.arslandaim.playtube.utils.VideoUtils
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.xmlpull.v1.XmlPullParser
+import org.xml.sax.Attributes
+import org.xml.sax.InputSource
+import org.xml.sax.helpers.DefaultHandler
 import java.io.StringReader
 import java.time.OffsetDateTime
 import javax.inject.Inject
 import javax.inject.Singleton
+import javax.xml.parsers.SAXParserFactory
 
 @Singleton
 class ChannelRssParser @Inject constructor(
     private val okHttpClient: OkHttpClient
 ) {
     suspend fun fetchChannelFeed(channelId: String): List<VideoItem> {
-        val cid = if (channelId.startsWith("UC") && !channelId.contains("/")) channelId else VideoUtils.extractChannelId(channelId) ?: channelId
+        val cid = if (channelId.startsWith("UC") && !channelId.contains("/")) {
+            channelId
+        } else {
+            VideoUtils.extractChannelId(channelId) ?: channelId
+        }
         val url = "https://www.youtube.com/feeds/videos.xml?channel_id=$cid"
 
         val request = Request.Builder()
@@ -33,80 +39,144 @@ class ChannelRssParser @Inject constructor(
         return try {
             okHttpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return emptyList()
-                val xmlString = response.body?.string() ?: return emptyList()
+                val xmlString = response.body.string()
                 parseFeedXml(xmlString, cid)
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             emptyList()
         }
     }
 
     internal fun parseFeedXml(xml: String, channelId: String): List<VideoItem> {
+        if (xml.isBlank()) return emptyList()
         val videos = mutableListOf<VideoItem>()
-        val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(StringReader(xml))
 
-        var eventType = parser.eventType
-        var inEntry = false
+        val factory = SAXParserFactory.newInstance().apply {
+            isNamespaceAware = true
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+        }
 
-        var videoId = ""
-        var title = ""
-        var authorName = ""
-        var publishedIso = ""
-        var thumbnailUrl = ""
-        var viewCount = 0L
-        var isShort = false
+        val handler = object : DefaultHandler() {
+            private var inEntry = false
+            private var currentTag = ""
+            private val textBuffer = StringBuilder()
 
-        while (eventType != XmlPullParser.END_DOCUMENT) {
-            val tagName = parser.name
-            when (eventType) {
-                XmlPullParser.START_TAG -> {
-                    if (tagName == "entry") {
-                        inEntry = true
-                        videoId = ""
-                        title = ""
-                        authorName = ""
-                        publishedIso = ""
-                        thumbnailUrl = ""
-                        viewCount = 0L
-                        isShort = false
-                    } else if (inEntry) {
-                        when (tagName) {
-                            "yt:videoId" -> videoId = parser.nextText().trim()
-                            "title" -> title = parser.nextText().trim()
-                            "name" -> if (authorName.isEmpty()) authorName = parser.nextText().trim()
-                            "published" -> publishedIso = parser.nextText().trim()
-                            "link" -> {
-                                val rel = parser.getAttributeValue(null, "rel")
-                                val href = parser.getAttributeValue(null, "href")
-                                if ((rel == null || rel == "alternate") && href?.contains("/shorts/") == true) {
-                                    isShort = true
-                                }
-                            }
-                            "media:thumbnail" -> {
-                                val url = parser.getAttributeValue(null, "url")
-                                if (!url.isNullOrBlank() && thumbnailUrl.isEmpty()) {
-                                    thumbnailUrl = url
-                                }
-                            }
-                            "media:statistics" -> {
-                                val views = parser.getAttributeValue(null, "views")
-                                viewCount = views?.toLongOrNull() ?: 0L
-                            }
+            private var videoId = ""
+            private var title = ""
+            private var description = ""
+            private var authorName = ""
+            private var publishedIso = ""
+            private var thumbnailUrl = ""
+            private var viewCount = 0L
+            private var isShort = false
+
+            private fun resolveTagName(localName: String?, qName: String?): String {
+                return qName?.takeIf { it.isNotBlank() }
+                    ?: localName?.takeIf { it.isNotBlank() }
+                    ?: ""
+            }
+
+            override fun startElement(
+                uri: String?,
+                localName: String?,
+                qName: String?,
+                attributes: Attributes
+            ) {
+                val tagName = resolveTagName(localName, qName)
+                currentTag = tagName
+                textBuffer.setLength(0)
+
+                if (tagName == "entry" || localName == "entry") {
+                    inEntry = true
+                    videoId = ""
+                    title = ""
+                    description = ""
+                    authorName = ""
+                    publishedIso = ""
+                    thumbnailUrl = ""
+                    viewCount = 0L
+                    isShort = false
+                    return
+                }
+
+                if (!inEntry) return
+
+                when {
+                    tagName == "link" || localName == "link" -> {
+                        val rel = attributes.getValue("rel")
+                        val href = attributes.getValue("href")
+                        if ((rel == null || rel.equals("alternate", ignoreCase = true)) &&
+                            href?.contains("/shorts/", ignoreCase = true) == true
+                        ) {
+                            isShort = true
                         }
                     }
+                    tagName == "media:thumbnail" || localName == "thumbnail" -> {
+                        val url = attributes.getValue("url")
+                        val thumbWidth = attributes.getValue("width")?.toIntOrNull()
+                        val thumbHeight = attributes.getValue("height")?.toIntOrNull()
+                        if (thumbWidth != null && thumbHeight != null && thumbWidth > 0 && thumbHeight > thumbWidth) {
+                            isShort = true
+                        }
+                        if (VideoUtils.isVerticalShortsThumbnailUrl(url)) {
+                            isShort = true
+                        }
+                        if (!url.isNullOrBlank() && thumbnailUrl.isEmpty()) {
+                            thumbnailUrl = url
+                        }
+                    }
+                    tagName == "media:statistics" || localName == "statistics" -> {
+                        val views = attributes.getValue("views")
+                        viewCount = views?.toLongOrNull() ?: 0L
+                    }
                 }
-                XmlPullParser.END_TAG -> {
-                    if (tagName == "entry") {
+            }
+
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                if (inEntry && currentTag.isNotEmpty()) {
+                    textBuffer.append(ch, start, length)
+                }
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String?) {
+                if (!inEntry) return
+                val tagName = resolveTagName(localName, qName)
+                val value = textBuffer.toString().trim()
+
+                when {
+                    tagName == "yt:videoId" || localName == "videoId" -> {
+                        if (value.isNotEmpty()) videoId = value
+                    }
+                    tagName == "title" || localName == "title" -> {
+                        if (title.isEmpty() && value.isNotEmpty()) title = value
+                    }
+                    tagName == "media:description" || localName == "description" -> {
+                        if (description.isEmpty() && value.isNotEmpty()) description = value
+                    }
+                    tagName == "name" || localName == "name" -> {
+                        if (authorName.isEmpty() && value.isNotEmpty()) authorName = value
+                    }
+                    tagName == "published" || localName == "published" -> {
+                        if (publishedIso.isEmpty() && value.isNotEmpty()) publishedIso = value
+                    }
+                    tagName == "entry" || localName == "entry" -> {
                         if (videoId.isNotBlank() && title.isNotBlank()) {
                             val rawDate = try {
                                 OffsetDateTime.parse(publishedIso).toInstant().toEpochMilli()
-                            } catch (e: Exception) {
+                            } catch (_: Exception) {
                                 System.currentTimeMillis()
                             }
                             val formattedDate = VideoUtils.formatRelativeTime(publishedIso)
-                            val finalThumb = if (thumbnailUrl.isNotBlank()) thumbnailUrl else VideoUtils.getThumbnailForList(videoId)
+                            val finalThumb = if (thumbnailUrl.isNotBlank()) {
+                                thumbnailUrl
+                            } else {
+                                VideoUtils.getThumbnailForList(videoId)
+                            }
+                            val detectedShort = isShort ||
+                                VideoUtils.hasShortsHashtag(title) ||
+                                VideoUtils.hasShortsHashtag(description)
 
                             videos.add(
                                 VideoItem(
@@ -119,16 +189,19 @@ class ChannelRssParser @Inject constructor(
                                     uploadDate = formattedDate,
                                     rawUploadDate = rawDate,
                                     duration = 0L,
-                                    isShort = isShort
+                                    isShort = detectedShort
                                 )
                             )
                         }
                         inEntry = false
                     }
                 }
+                currentTag = ""
+                textBuffer.setLength(0)
             }
-            eventType = parser.next()
         }
+
+        factory.newSAXParser().parse(InputSource(StringReader(xml)), handler)
         return videos
     }
 }
