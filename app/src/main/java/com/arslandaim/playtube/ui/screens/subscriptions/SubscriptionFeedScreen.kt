@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.*
@@ -40,6 +41,7 @@ import com.arslandaim.playtube.ui.components.DownloadSelectionSheet
 import com.arslandaim.playtube.ui.components.SubscriptionFeedSkeleton
 import com.arslandaim.playtube.ui.components.VideoList
 import com.arslandaim.playtube.ui.components.EmptyState
+import com.arslandaim.playtube.ui.theme.LocalTopChromeHeight
 import com.arslandaim.playtube.utils.PlayTubeError
 import com.arslandaim.playtube.utils.rememberScrollVisibilityConnection
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -155,6 +157,7 @@ private fun SubscriptionFeedContent(
 
     val scrollVisibilityConnection = rememberScrollVisibilityConnection(onBarsVisibilityChange)
     val bubbleListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val topChromeHeight = LocalTopChromeHeight.current
 
     Box(
         modifier = Modifier
@@ -166,6 +169,15 @@ private fun SubscriptionFeedContent(
             isRefreshing = isRefreshing,
             onRefresh = onRefresh,
             state = pullToRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullToRefreshState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = topChromeHeight)
+                )
+            },
             modifier = Modifier.fillMaxSize().nestedScroll(scrollVisibilityConnection),
             contentAlignment = Alignment.TopCenter
         ) {
@@ -175,9 +187,11 @@ private fun SubscriptionFeedContent(
                 
                 if (isLoadingInitial) {
                     if (state.subscriptions.isEmpty()) {
-                        SubscriptionFeedSkeleton()
+                        Box(modifier = Modifier.padding(top = topChromeHeight)) {
+                            SubscriptionFeedSkeleton()
+                        }
                     } else {
-                        Column {
+                        Column(modifier = Modifier.padding(top = topChromeHeight)) {
                             SubscriptionFilterBar(
                                 subscriptions = state.subscriptions,
                                 selectedChannelId = state.selectedChannelId,
@@ -192,36 +206,40 @@ private fun SubscriptionFeedContent(
                     val isOfflineError = activeFeed.error is PlayTubeError.Network
                     val isNetworkError = activeFeed.error.isNetworkRelated
                     
-                    EmptyState(
-                        icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
-                        title = activeFeed.error.getTitle(),
-                        description = if (isOfflineError) "Check your connection and try again, or watch your saved downloads." else activeFeed.error.getMessage(),
-                        actionText = if (activeFeed.error.isRetryable) stringResource(R.string.retry) else null,
-                        onActionClick = if (activeFeed.error.isRetryable) onRefresh else null,
-                        secondaryActionText = if (isOfflineError) "Downloads" else null,
-                        onSecondaryActionClick = if (isOfflineError) onNavigateToDownloads else null
-                    )
+                    Box(modifier = Modifier.fillMaxSize().padding(top = topChromeHeight)) {
+                        EmptyState(
+                            icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
+                            title = activeFeed.error.getTitle(),
+                            description = if (isOfflineError) "Check your connection and try again, or watch your saved downloads." else activeFeed.error.getMessage(),
+                            actionText = if (activeFeed.error.isRetryable) stringResource(R.string.retry) else null,
+                            onActionClick = if (activeFeed.error.isRetryable) onRefresh else null,
+                            secondaryActionText = if (isOfflineError) "Downloads" else null,
+                            onSecondaryActionClick = if (isOfflineError) onNavigateToDownloads else null
+                        )
+                    }
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
                         if (activeFeed.videos.isEmpty() && !activeFeed.isLoading && !state.isThoroughSearching && activeFeed.error == null) {
-                            if (state.subscriptions.isNotEmpty()) {
-                                SubscriptionFilterBar(
-                                    subscriptions = state.subscriptions,
-                                    selectedChannelId = state.selectedChannelId,
-                                    onChannelSelected = onChannelSelected,
-                                    onViewAllClick = onNavigateToSubscriptionsList,
-                                    listState = bubbleListState
+                            Column(modifier = Modifier.fillMaxSize().padding(top = topChromeHeight)) {
+                                if (state.subscriptions.isNotEmpty()) {
+                                    SubscriptionFilterBar(
+                                        subscriptions = state.subscriptions,
+                                        selectedChannelId = state.selectedChannelId,
+                                        onChannelSelected = onChannelSelected,
+                                        onViewAllClick = onNavigateToSubscriptionsList,
+                                        listState = bubbleListState
+                                    )
+                                }
+                                EmptyState(
+                                    icon = Icons.Default.ErrorOutline,
+                                    title = stringResource(R.string.no_subscriptions_videos),
+                                    description = if (state.subscriptions.isEmpty()) "Subscribe to channels to see their latest videos here." else "No new videos from your subscriptions yet.",
+                                    actionText = if (state.subscriptions.isEmpty()) "Explore Content" else stringResource(R.string.retry),
+                                    onActionClick = onRefresh
                                 )
                             }
-                            EmptyState(
-                                icon = Icons.Default.ErrorOutline,
-                                title = stringResource(R.string.no_subscriptions_videos),
-                                description = if (state.subscriptions.isEmpty()) "Subscribe to channels to see their latest videos here." else "No new videos from your subscriptions yet.",
-                                actionText = if (state.subscriptions.isEmpty()) "Explore Content" else stringResource(R.string.retry),
-                                onActionClick = onRefresh
-                            )
                         } else if (state.isThoroughSearching && activeFeed.videos.isEmpty()) {
-                            Column(modifier = Modifier.fillMaxSize()) {
+                            Column(modifier = Modifier.fillMaxSize().padding(top = topChromeHeight)) {
                                 if (state.subscriptions.isNotEmpty()) {
                                     SubscriptionFilterBar(
                                         subscriptions = state.subscriptions,
@@ -294,7 +312,7 @@ private fun SubscriptionFeedContent(
                                     }
                                 },
                                 contentPadding = PaddingValues(
-                                    top = 0.dp,
+                                    top = topChromeHeight,
                                     bottom = 100.dp
                                 )
                             )

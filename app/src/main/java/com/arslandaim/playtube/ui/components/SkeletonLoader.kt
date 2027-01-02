@@ -307,12 +307,13 @@ fun ContinuePlayingSkeleton(
 @Composable
 fun HomeFeedSkeleton(
     modifier: Modifier = Modifier,
-    showContinuePlaying: Boolean = true
+    showContinuePlaying: Boolean = true,
+    topPadding: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val transition = rememberSyncShimmerTransition()
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 100.dp),
+        contentPadding = PaddingValues(top = topPadding, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         if (showContinuePlaying) {

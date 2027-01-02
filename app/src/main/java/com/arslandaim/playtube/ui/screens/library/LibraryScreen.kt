@@ -113,6 +113,7 @@ private fun LibraryDashboard(
     onPlaylistClick: (String) -> Unit
 ) {
     val scrollVisibilityConnection = rememberScrollVisibilityConnection(onBarsVisibilityChange)
+    val topChromeHeight = com.arslandaim.playtube.ui.theme.LocalTopChromeHeight.current
 
     Box(
         modifier = Modifier
@@ -123,7 +124,7 @@ private fun LibraryDashboard(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(scrollVisibilityConnection),
-            contentPadding = PaddingValues(bottom = 100.dp)
+            contentPadding = PaddingValues(top = topChromeHeight, bottom = 100.dp)
         ) {
             // 2. Profile & Stats (Redesigned)
             item {

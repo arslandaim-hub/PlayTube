@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -58,6 +59,7 @@ import com.arslandaim.playtube.utils.rememberScrollVisibilityConnection
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.Color
+import com.arslandaim.playtube.ui.theme.LocalTopChromeHeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import com.arslandaim.playtube.ui.theme.GlassAlpha
@@ -228,98 +230,96 @@ fun HomeScreen(
                         val feedState = state.categoryFeeds[activeOverflowCategory.lowercase()]
                             ?: CategoryFeedState(isLoading = true)
 
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                        CategoryFeedPage(
+                            feedState = feedState,
+                            homeState = state,
+                            isAllTab = false,
+                            downloadedIds = downloadedIds,
+                            favoriteIds = favoriteIds,
+                            savedVideoIds = savedVideoIds,
+                            inlinePlayback = if (isPageActive) inlinePlaybackBinding else null,
+                            barsConnection = barsConnection,
+                            onRefresh = {
+                                viewModel.stopInlinePlayback()
+                                viewModel.refresh(activeOverflowCategory)
+                            },
+                            onLoadMore = { viewModel.loadNextTrendingPage(activeOverflowCategory) },
+                            onFavoriteClick = viewModel::toggleFavorite,
+                            onNotInterestedClick = viewModel::markNotInterested,
+                            onShortNotInterestedClick = viewModel::markShortNotInterested,
+                            onBlockChannelClick = viewModel::blockChannel,
+                            onDownloadClick = viewModel::prepareDownload,
+                            onAddToPlaylistClick = onAddToPlaylistClick,
+                            onVideoClick = onVideoClick,
+                            onShortClick = { short ->
+                                viewModel.stopInlinePlayback()
+                                viewModel.stageShortForPlayback(short)
+                                onShortClick(short)
+                            },
+                            onSeeAllShortsClick = {
+                                viewModel.stopInlinePlayback()
+                                onSeeAllShortsClick()
+                            },
+                            onChannelClick = { url ->
+                                viewModel.stopInlinePlayback()
+                                onChannelClick(url)
+                            },
+                            onNavigateToDownloads = {
+                                viewModel.stopInlinePlayback()
+                                onNavigateToDownloads()
+                            },
+                            topBanner = {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    if (overflowMeta != null) {
-                                        Icon(
-                                            imageVector = overflowMeta.icon,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                    }
-                                    Text(
-                                        text = overflowMeta?.let { stringResource(it.labelRes) }
-                                            ?: activeOverflowCategory,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(
-                                        onClick = {
-                                            viewModel.stopInlinePlayback()
-                                            onShowMoreOptions()
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(32.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Tune,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                        if (overflowMeta != null) {
+                                            Icon(
+                                                imageVector = overflowMeta.icon,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                        }
                                         Text(
-                                            text = stringResource(R.string.more),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold
+                                            text = overflowMeta?.let { stringResource(it.labelRes) }
+                                                ?: activeOverflowCategory,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        TextButton(
+                                            onClick = {
+                                                viewModel.stopInlinePlayback()
+                                                onShowMoreOptions()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Tune,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = stringResource(R.string.more),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 }
                             }
-
-                            CategoryFeedPage(
-                                feedState = feedState,
-                                homeState = state,
-                                isAllTab = false,
-                                downloadedIds = downloadedIds,
-                                favoriteIds = favoriteIds,
-                                savedVideoIds = savedVideoIds,
-                                inlinePlayback = if (isPageActive) inlinePlaybackBinding else null,
-                                barsConnection = barsConnection,
-                                onRefresh = {
-                                    viewModel.stopInlinePlayback()
-                                    viewModel.refresh(activeOverflowCategory)
-                                },
-                                onLoadMore = { viewModel.loadNextTrendingPage(activeOverflowCategory) },
-                                onFavoriteClick = viewModel::toggleFavorite,
-                                onNotInterestedClick = viewModel::markNotInterested,
-                                onShortNotInterestedClick = viewModel::markShortNotInterested,
-                                onBlockChannelClick = viewModel::blockChannel,
-                                onDownloadClick = viewModel::prepareDownload,
-                                onAddToPlaylistClick = onAddToPlaylistClick,
-                                onVideoClick = onVideoClick,
-                                onShortClick = { short ->
-                                    viewModel.stopInlinePlayback()
-                                    viewModel.stageShortForPlayback(short)
-                                    onShortClick(short)
-                                },
-                                onSeeAllShortsClick = {
-                                    viewModel.stopInlinePlayback()
-                                    onSeeAllShortsClick()
-                                },
-                                onChannelClick = { url ->
-                                    viewModel.stopInlinePlayback()
-                                    onChannelClick(url)
-                                },
-                                onNavigateToDownloads = {
-                                    viewModel.stopInlinePlayback()
-                                    onNavigateToDownloads()
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        )
                     } else {
                         MoreTabOptionsPage(
                             activeCategoryKey = activeOverflowCategory,
@@ -520,10 +520,12 @@ private fun CategoryFeedPage(
     onSeeAllShortsClick: () -> Unit,
     onChannelClick: (String) -> Unit,
     onNavigateToDownloads: () -> Unit,
+    topBanner: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val pullToRefreshState = rememberPullToRefreshState()
     val haptic = LocalHapticFeedback.current
+    val topChromeHeight = LocalTopChromeHeight.current
 
     PullToRefreshBox(
         isRefreshing = feedState.isRefreshing,
@@ -532,6 +534,15 @@ private fun CategoryFeedPage(
             onRefresh()
         },
         state = pullToRefreshState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullToRefreshState,
+                isRefreshing = feedState.isRefreshing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = topChromeHeight)
+            )
+        },
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(barsConnection)
@@ -540,28 +551,53 @@ private fun CategoryFeedPage(
         val isLoading = feedState.isLoading
 
         if (isLoading && videos.isEmpty()) {
-            HomeFeedSkeleton(showContinuePlaying = isAllTab)
+            if (topBanner != null) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Spacer(modifier = Modifier.height(topChromeHeight))
+                    topBanner()
+                    HomeFeedSkeleton(showContinuePlaying = isAllTab)
+                }
+            } else {
+                HomeFeedSkeleton(
+                    showContinuePlaying = isAllTab,
+                    topPadding = topChromeHeight
+                )
+            }
         } else if (feedState.error != null && videos.isEmpty()) {
             val isOfflineError = feedState.error is PlayTubeError.Network
             val isNetworkError = feedState.error.isNetworkRelated
 
-            EmptyState(
-                icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
-                title = feedState.error.getTitle(),
-                description = if (isOfflineError) "Check your connection and try again, or watch your saved downloads." else feedState.error.getMessage(),
-                actionText = if (feedState.error.isRetryable) stringResource(R.string.retry) else null,
-                onActionClick = if (feedState.error.isRetryable) onRefresh else null,
-                secondaryActionText = if (isOfflineError) "Downloads" else null,
-                onSecondaryActionClick = if (isOfflineError) onNavigateToDownloads else null
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = topChromeHeight)
+            ) {
+                topBanner?.invoke()
+                EmptyState(
+                    icon = if (isNetworkError) Icons.Default.WifiOff else Icons.Default.ErrorOutline,
+                    title = feedState.error.getTitle(),
+                    description = if (isOfflineError) "Check your connection and try again, or watch your saved downloads." else feedState.error.getMessage(),
+                    actionText = if (feedState.error.isRetryable) stringResource(R.string.retry) else null,
+                    onActionClick = if (feedState.error.isRetryable) onRefresh else null,
+                    secondaryActionText = if (isOfflineError) "Downloads" else null,
+                    onSecondaryActionClick = if (isOfflineError) onNavigateToDownloads else null
+                )
+            }
         } else if (!isLoading && videos.isEmpty()) {
-            EmptyState(
-                icon = Icons.Default.ErrorOutline,
-                title = stringResource(R.string.no_videos_found),
-                description = "Couldn't find any videos right now. Try refreshing later.",
-                actionText = stringResource(R.string.retry),
-                onActionClick = onRefresh
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = topChromeHeight)
+            ) {
+                topBanner?.invoke()
+                EmptyState(
+                    icon = Icons.Default.ErrorOutline,
+                    title = stringResource(R.string.no_videos_found),
+                    description = "Couldn't find any videos right now. Try refreshing later.",
+                    actionText = stringResource(R.string.retry),
+                    onActionClick = onRefresh
+                )
+            }
         } else {
             val firstShelfShorts = remember(homeState.shortsShelfVideos) {
                 homeState.shortsShelfVideos.take(4)
@@ -640,6 +676,7 @@ private fun CategoryFeedPage(
                 onLoadMore = onLoadMore,
                 isLoadingMore = feedState.isLoadingMore,
                 header = {
+                    topBanner?.invoke()
                     if (isAllTab) {
                         ContinuePlayingSection(
                             videos = homeState.continuePlayingVideos,
@@ -652,7 +689,7 @@ private fun CategoryFeedPage(
                 interleavedSlots = shortsSlots,
                 inlinePlayback = inlinePlayback,
                 contentPadding = PaddingValues(
-                    top = 0.dp,
+                    top = topChromeHeight,
                     bottom = 100.dp
                 )
             )

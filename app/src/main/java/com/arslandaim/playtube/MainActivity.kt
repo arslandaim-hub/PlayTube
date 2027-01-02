@@ -52,7 +52,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -62,7 +62,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.util.Consumer
@@ -103,6 +102,7 @@ import com.arslandaim.playtube.ui.screens.player.PlayerOverlay
 import com.arslandaim.playtube.ui.screens.player.shouldAllowBackgroundPlayback
 import com.arslandaim.playtube.ui.screens.settings.UpdateViewModel
 import com.arslandaim.playtube.ui.theme.IncognitoPurple
+import com.arslandaim.playtube.ui.theme.LocalTopChromeHeight
 import com.arslandaim.playtube.ui.theme.PlayTubeTheme
 import com.arslandaim.playtube.utils.ConnectivityObserver
 import com.arslandaim.playtube.utils.PTLog
@@ -397,7 +397,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 
-                val barsVisibilityProgress by animateFloatAsState(
+                val barsVisibilityProgressState = animateFloatAsState(
                     targetValue = if (showBars && uiState.isBarsVisible) 1f else 0f,
                     animationSpec = tween(
                         durationMillis = 260,
@@ -457,10 +457,11 @@ class MainActivity : AppCompatActivity() {
                         .background(MaterialTheme.colorScheme.background)
                         .clipToBounds()
                 ) {
-                    Layout(
-                        modifier = Modifier.fillMaxSize(),
-                        content = {
-                            // 0: Collapsible top chrome (kept composed while showTopBarActual is true so height never snaps)
+                    SubcomposeLayout(
+                        modifier = Modifier.fillMaxSize()
+                    ) { constraints ->
+                        val topBarPlaceables = subcompose("topBar") {
+                            // Collapsible top chrome overlay (slides off via GPU layer without shifting feed content)
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 if (showTopBarActual) {
                                     GlassSurface(
@@ -538,78 +539,85 @@ class MainActivity : AppCompatActivity() {
                                     }
                                 }
                             }
+                        }.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
 
-                            // 1: Status bar mask so sliding top chrome cleanly tucks beneath system status icons
+                        val topBarHeightPx = topBarPlaceables.maxOfOrNull { it.height } ?: 0
+                        val hasTopBar = showTopBarActual && topBarHeightPx > 0
+                        val effectiveStatusBarHeight = if (hasTopBar) statusBarHeightPx else 0
+                        val staticTopChromeHeightDp = if (hasTopBar) topBarHeightPx.toDp() else 0.dp
+
+                        val statusBarScrimPlaceables = subcompose("statusBarScrim") {
+                            // Status bar mask so sliding top chrome cleanly tucks beneath system status icons
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(MaterialTheme.colorScheme.background)
                             )
-
-                            // 2: Main screen content anchored firmly to the bottom of the screen
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                NavGraph(
-                                    navController = navController,
-                                    startDestination = startDestination,
-                                    actionTabsPagerState = actionTabsPagerState,
-                                    activeOverflowCategory = activeOverflowCategory,
-                                    showMoreCategoryFeed = showMoreCategoryFeed,
-                                    onOverflowCategorySelected = { category ->
-                                        activeOverflowCategory = category
-                                        showMoreCategoryFeed = true
-                                        homeViewModel.selectCategory(category)
-                                    },
-                                    onShowMoreOptions = {
-                                        showMoreCategoryFeed = false
-                                    },
-                                    onBarsVisibilityChange = { mainViewModel.setBarsVisibility(it) }
+                        }.map {
+                            it.measure(
+                                constraints.copy(
+                                    minHeight = effectiveStatusBarHeight,
+                                    maxHeight = effectiveStatusBarHeight
                                 )
-                            }
-                        }
-                    ) { measurables, constraints ->
-                        val topBarPlaceable = measurables[0].measure(
-                            constraints.copy(minWidth = 0, minHeight = 0)
-                        )
-                        val hasTopBar = showTopBarActual && topBarPlaceable.height > 0
-                        val effectiveStatusBarHeight = if (hasTopBar) statusBarHeightPx else 0
-                        val statusBarScrimPlaceable = measurables[1].measure(
-                            constraints.copy(
-                                minHeight = effectiveStatusBarHeight,
-                                maxHeight = effectiveStatusBarHeight
                             )
-                        )
-                        val currentTopInset = if (hasTopBar) {
-                            (effectiveStatusBarHeight + (topBarPlaceable.height * barsVisibilityProgress).roundToInt())
-                                .coerceIn(0, constraints.maxHeight)
-                        } else {
-                            0
                         }
-                        val contentHeight = (constraints.maxHeight - currentTopInset).coerceAtLeast(0)
-                        val contentPlaceable = measurables[2].measure(
-                            constraints.copy(minHeight = contentHeight, maxHeight = contentHeight)
-                        )
+
+                        val contentHeight = (constraints.maxHeight - effectiveStatusBarHeight).coerceAtLeast(0)
+                        val contentPlaceables = subcompose("content") {
+                            // Main screen content stays fixed in height & position; screens consume LocalTopChromeHeight as list contentPadding
+                            CompositionLocalProvider(LocalTopChromeHeight provides staticTopChromeHeightDp) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    NavGraph(
+                                        navController = navController,
+                                        startDestination = startDestination,
+                                        actionTabsPagerState = actionTabsPagerState,
+                                        activeOverflowCategory = activeOverflowCategory,
+                                        showMoreCategoryFeed = showMoreCategoryFeed,
+                                        onOverflowCategorySelected = { category ->
+                                            activeOverflowCategory = category
+                                            showMoreCategoryFeed = true
+                                            homeViewModel.selectCategory(category)
+                                        },
+                                        onShowMoreOptions = {
+                                            showMoreCategoryFeed = false
+                                        },
+                                        onBarsVisibilityChange = { mainViewModel.setBarsVisibility(it) }
+                                    )
+                                }
+                            }
+                        }.map {
+                            it.measure(
+                                constraints.copy(
+                                    minHeight = contentHeight,
+                                    maxHeight = contentHeight
+                                )
+                            )
+                        }
 
                         layout(constraints.maxWidth, constraints.maxHeight) {
-                            contentPlaceable.placeRelative(0, currentTopInset)
-                            if (hasTopBar && barsVisibilityProgress > 0.001f) {
-                                topBarPlaceable.placeRelativeWithLayer(0, effectiveStatusBarHeight) {
-                                    translationY = -topBarPlaceable.height * (1f - barsVisibilityProgress)
+                            val progress = barsVisibilityProgressState.value
+                            contentPlaceables.forEach { it.placeRelative(0, effectiveStatusBarHeight) }
+                            if (hasTopBar && progress > 0.001f) {
+                                topBarPlaceables.forEach {
+                                    it.placeRelativeWithLayer(0, effectiveStatusBarHeight) {
+                                        translationY = -topBarHeightPx * (1f - progress)
+                                    }
                                 }
                             }
                             if (effectiveStatusBarHeight > 0) {
-                                statusBarScrimPlaceable.placeRelative(0, 0)
+                                statusBarScrimPlaceables.forEach { it.placeRelative(0, 0) }
                             }
                         }
                     }
 
-                    // Independent bottom navigation bar layer: slides straight down off-screen at full opacity without flicker
+                    // Independent bottom navigation bar layer: slides straight down off-screen at full opacity without pushing content
                     if (showBars) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .graphicsLayer {
-                                    translationY = size.height * (1f - barsVisibilityProgress)
+                                    translationY = size.height * (1f - barsVisibilityProgressState.value)
                                 }
                         ) {
                             GlassSurface(
@@ -623,7 +631,7 @@ class MainActivity : AppCompatActivity() {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     HorizontalDivider(
                                         thickness = 0.5.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                                     )
                                     Box(
                                         modifier = Modifier
@@ -632,7 +640,7 @@ class MainActivity : AppCompatActivity() {
                                     ) {
                                         PlayTubeBottomBar(
                                             navController = navController,
-                                            isInteractive = barsVisibilityProgress > 0.1f,
+                                            isInteractive = uiState.isBarsVisible,
                                             onHomeReselected = {
                                                 if (actionTabsPagerState.currentPage != ACTION_TAB_HOME_INDEX) {
                                                     homeViewModel.stopInlinePlayback()
@@ -651,23 +659,25 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 if (!isShortsRoute || isExpanded) {
-                    PlayerOverlay(
-                        isExpanded = isExpanded,
-                        currentVideo = currentVideo,
-                        bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgress else 0.dp,
-                        isIncognito = isIncognitoMode,
-                        viewModel = playerViewModel,
-                        navController = navController,
-                        onClose = { miniPlayerManager.close { playerViewModel.stopPlayback() } },
-                        onMaximize = { playerViewModel.expandFromMiniPlayer() },
-                        onMinimize = { currentVideo?.let { miniPlayerManager.minimize(it) } },
-                        onChannelClick = { url ->
-                            currentVideo?.let { miniPlayerManager.minimize(it) }
-                            navController.navigate(Destination.Channel(url))
-                        },
-                        onVideoClick = { playerViewModel.loadVideo(it) },
-                        onAddToPlaylistClick = { mainViewModel.showPlaylistSelection(it) }
-                    )
+                    BarAnimatedOverlaySlot {
+                        PlayerOverlay(
+                            isExpanded = isExpanded,
+                            currentVideo = currentVideo,
+                            bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgressState.value else 0.dp,
+                            isIncognito = isIncognitoMode,
+                            viewModel = playerViewModel,
+                            navController = navController,
+                            onClose = { miniPlayerManager.close { playerViewModel.stopPlayback() } },
+                            onMaximize = { playerViewModel.expandFromMiniPlayer() },
+                            onMinimize = { currentVideo?.let { miniPlayerManager.minimize(it) } },
+                            onChannelClick = { url ->
+                                currentVideo?.let { miniPlayerManager.minimize(it) }
+                                navController.navigate(Destination.Channel(url))
+                            },
+                            onVideoClick = { playerViewModel.loadVideo(it) },
+                            onAddToPlaylistClick = { mainViewModel.showPlaylistSelection(it) }
+                        )
+                    }
                 }
 
                 val isVideoPlayerActive = playerVisibility != com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Hidden
@@ -690,30 +700,32 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                MusicPlayerOverlay(
-                    playbackManager = musicPlaybackManager,
-                    downloadManager = musicDownloadManager,
-                    musicRepository = musicRepository,
-                    bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgress else 0.dp,
-                    isVideoPlayerActive = isVideoPlayerActive,
-                    navController = navController,
-                    onWatchVideo = { videoId ->
-                        musicPlaybackManager.suspendForVideoMode()
-                        playerViewModel.loadVideo(
-                            VideoItem(
-                                id = videoId,
-                                title = "Loading...",
-                                thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-                                uploaderName = "",
-                                uploaderUrl = null,
-                                viewCount = 0L,
-                                uploadDate = null,
-                                duration = 0L,
-                                isShort = false
+                BarAnimatedOverlaySlot {
+                    MusicPlayerOverlay(
+                        playbackManager = musicPlaybackManager,
+                        downloadManager = musicDownloadManager,
+                        musicRepository = musicRepository,
+                        bottomBarHeight = if (showBars) BOTTOM_BAR_HEIGHT * barsVisibilityProgressState.value else 0.dp,
+                        isVideoPlayerActive = isVideoPlayerActive,
+                        navController = navController,
+                        onWatchVideo = { videoId ->
+                            musicPlaybackManager.suspendForVideoMode()
+                            playerViewModel.loadVideo(
+                                VideoItem(
+                                    id = videoId,
+                                    title = "Loading...",
+                                    thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                                    uploaderName = "",
+                                    uploaderUrl = null,
+                                    viewCount = 0L,
+                                    uploadDate = null,
+                                    duration = 0L,
+                                    isShort = false
+                                )
                             )
-                        )
-                    }
-                )
+                        }
+                    )
+                }
 
                 // Global Offline Notification (stays visible until reconnected or dismissed; hidden on Downloads & Player)
                 var offlineBannerDismissed by remember { mutableStateOf(false) }
@@ -724,28 +736,30 @@ class MainActivity : AppCompatActivity() {
                 val showOfflineBanner = isOffline && !offlineBannerDismissed && !isPlayerExpanded && currentScreen !is Destination.Downloads
 
                 val isMiniPlayerActive = playerVisibility == com.arslandaim.playtube.ui.screens.player.MiniPlayerVisibility.Minimized
-                Box(modifier = Modifier.fillMaxSize().zIndex(200f)) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(
-                                bottom = if (showBars) {
-                                    (BOTTOM_BAR_HEIGHT * barsVisibilityProgress) + 20.dp
-                                } else {
-                                    16.dp
-                                }
+                BarAnimatedOverlaySlot {
+                    Box(modifier = Modifier.fillMaxSize().zIndex(200f)) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(
+                                    bottom = if (showBars) {
+                                        (BOTTOM_BAR_HEIGHT * barsVisibilityProgressState.value) + 20.dp
+                                    } else {
+                                        16.dp
+                                    }
+                                )
+                                .then(if (isMiniPlayerActive) Modifier.padding(bottom = 80.dp) else Modifier)
+                                .navigationBarsPadding(),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            OfflineBottomBanner(
+                                visible = showOfflineBanner,
+                                onNavigateToDownloads = {
+                                    navController.navigate(Destination.Downloads) { launchSingleTop = true }
+                                },
+                                onDismiss = { offlineBannerDismissed = true }
                             )
-                            .then(if (isMiniPlayerActive) Modifier.padding(bottom = 80.dp) else Modifier)
-                            .navigationBarsPadding(),
-                        contentAlignment = Alignment.BottomCenter
-                    ) {
-                        OfflineBottomBanner(
-                            visible = showOfflineBanner,
-                            onNavigateToDownloads = {
-                                navController.navigate(Destination.Downloads) { launchSingleTop = true }
-                            },
-                            onDismiss = { offlineBannerDismissed = true }
-                        )
+                        }
                     }
                 }
 
@@ -1045,6 +1059,11 @@ class MainActivity : AppCompatActivity() {
         }
         intent.action = null
     }
+}
+
+@Composable
+private fun BarAnimatedOverlaySlot(content: @Composable () -> Unit) {
+    content()
 }
 
 private data class BottomNavTab(
